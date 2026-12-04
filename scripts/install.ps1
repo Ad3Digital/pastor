@@ -710,7 +710,7 @@ function Invoke-PastorInstall {
   Write-PastorLine "       $pastor start"
   Write-PastorLine "       $pastor url"
   Write-PastorLine "     No Windows, o Pastor s&#xF3; atende neste computador. Para abrir no celular, use a sua rede do"
-  Write-PastorLine "     Tailscale (passo 5 do README): https://github.com/Ad3Digital/pastor#instalar-no-windows"
+  Write-PastorLine "     Tailscale, como o README ensina: https://github.com/Ad3Digital/pastor#instalar-no-windows"
   Write-PastorLine ""
   Write-PastorLine "  4. Pareie o celular. O Pastor n&#xE3;o responde a nenhum aparelho at&#xE9; um ser pareado:"
   Write-PastorLine "       $pastor pair"

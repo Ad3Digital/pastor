@@ -17,6 +17,10 @@ install. Check the result with `pastor version`. The phone app updates itself wi
 
 ## [Unreleased]
 
+### Docs
+
+- **The Windows install teaches Tailscale and both kinds of Herdr.** The installer's last steps point at the README without a step number, and the README now installs Tailscale with winget, then offers the Herdr app or Herdr in a terminal for a slow PC.
+
 ## [1.25.0] - 2026-11-27
 
 ### Added
