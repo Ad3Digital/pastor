@@ -84,7 +84,7 @@ const HERDR_APP_CAPABILITIES = declareCapabilities({
   // The core announces a terminal appearing, ending, being removed, relabelled and retitled.
   topologyLatency: { kind: "push" },
   notes: {
-    paneGrid: "herdr-core hands over a pane's screen as plain text, so the mirror shows no colour.",
+    paneGrid: "Colours require a herdr-core build with ANSI terminal reads. Older cores return plain text.",
     agentSessionRef:
       "herdr-core does not know an agent's session. A pane carries one only when something wrote it on the terminal as the resume.session label.",
     typeText:
@@ -226,14 +226,13 @@ export class HerdrAppMux implements MuxAdapter {
   async readGrid(paneId: string, request: MuxGridRequest): Promise<MuxOutcome<MuxGrid>> {
     const history = request.scope === "viewport" ? 0 : Math.min(HISTORY_CEILING, Math.max(0, request.lines));
     try {
-      const read = await this.rpc.readTerminal(paneId, history);
-      // The core's text is plain already, so `strip` and `preserve` are the same read.
+      const read = await this.rpc.readTerminal(paneId, history, request.styling);
       const text = read.text.replace(/\n+$/u, "");
       return muxOk({
         paneId,
         text,
         truncated: !read.complete,
-        revision: this.advanceRevision(paneId, `${request.scope}|${String(history)}`, text),
+        revision: this.advanceRevision(paneId, `${request.scope}|${String(history)}|${request.styling}`, text),
       });
     } catch (err) {
       return refusalFor(err);

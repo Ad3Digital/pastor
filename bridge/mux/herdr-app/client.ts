@@ -255,9 +255,11 @@ export class HcClient {
     return terminal;
   }
 
-  /** The screen, plus `lines` of history above it, as plain text. */
-  async readTerminal(address: string, lines: number): Promise<WireRead> {
-    const answer = asObject(await this.read("terminal.read", { terminal: address, lines: Math.max(0, Math.trunc(lines)) }));
+  /** The screen, plus `lines` of history above it. Older cores ignore the optional ANSI format. */
+  async readTerminal(address: string, lines: number, styling: "preserve" | "strip"): Promise<WireRead> {
+    const params: JsonObject = { terminal: address, lines: Math.max(0, Math.trunc(lines)) };
+    if (styling === "preserve") params.format = "ansi";
+    const answer = asObject(await this.read("terminal.read", params));
     return { text: str(answer, "text"), complete: answer.complete !== false };
   }
 

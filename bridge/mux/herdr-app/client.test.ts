@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
+import { HerdrAppMux } from "./adapter.ts";
+
 import type { JsonObject, JsonValue } from "../../json.ts";
 import {
   HC_HELD_TEXT_MS,
@@ -131,6 +133,23 @@ describe("text goes in together with Enter", () => {
 });
 
 describe("reading the core's records", () => {
+  test("styled grids request ANSI and plain grids omit the format", async () => {
+    const { wire, client } = clientAt({ now: 0 });
+    const mux = new HerdrAppMux(client);
+    const text = "\u001b[31mred\u001b[0m";
+    wire.answers.set("terminal.read", { text, complete: true });
+    await expect(mux.readGrid("t7", { scope: "recent", lines: 20, styling: "preserve" }))
+      .resolves.toMatchObject({ value: { text, truncated: false } });
+    wire.answers.set("terminal.read", { text: "red", complete: true });
+    await expect(mux.readGrid("t7", { scope: "recent", lines: 20, styling: "strip" }))
+      .resolves.toMatchObject({ value: { text: "red" } });
+    expect(wire.calls.map((call) => call.params)).toEqual([
+      { terminal: "t7", lines: 20, format: "ansi" },
+      { terminal: "t7", lines: 20 },
+    ]);
+  });
+
+
   test("a terminal is read field by field, with a default where the core said nothing", async () => {
     const wire = new ScriptedWire();
     wire.answers.set("terminal.list", {

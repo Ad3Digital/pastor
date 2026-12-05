@@ -17,6 +17,14 @@ install. Check the result with `pastor version`. The phone app updates itself wi
 
 ## [Unreleased]
 
+### Changed
+
+- **Pastor has a redesigned shepherd’s crook.** The new silhouette and amber grip carry through the app and its icons.
+
+### Fixed
+
+- **The Herdr app mirror preserves colours when the core supplies them.** Pastor requests ANSI for styled terminal reads and remains compatible with older herdr-core builds.
+
 ### Docs
 
 - **The Windows install teaches Tailscale and both kinds of Herdr.** The installer's last steps point at the README without a step number, and the README now installs Tailscale with winget, then offers the Herdr app or Herdr in a terminal for a slow PC.

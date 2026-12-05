@@ -15,15 +15,15 @@ import type { CSSProperties } from "react";
 const TURN = { live: 1.8, rest: 48 } as const;
 
 const STYLE =
-  ".cm-b{transform-origin:37px 24px;transform-box:view-box}" +
-  ".cm-sway{transform-origin:25px 57px;transform-box:view-box}" +
+  ".cm-b{transform-origin:34px 22px;transform-box:view-box}" +
+  ".cm-sway{transform-origin:19px 55px;transform-box:view-box}" +
   ".cm-live .cm-b{animation:cm-orbit var(--cm-turn) linear infinite}" +
   ".cm-live .cm-sway{animation:cm-sway calc(var(--cm-turn) * 2) ease-in-out infinite}" +
   "@keyframes cm-orbit{to{transform:rotate(360deg)}}" +
   "@keyframes cm-sway{0%,100%{transform:rotate(0deg)}50%{transform:rotate(-4deg)}}" +
   "@media (prefers-reduced-motion: reduce){.cm-b,.cm-sway{animation:none!important}}";
 
-const CROOK = "M25 57 V23 a12 12 0 0 1 24 0 v2.5 a5.5 5.5 0 0 1 -9.5 3.8";
+const CROOK = "M19 55 V23 C19 14 25 8 34 8 C42 8 48 14 48 22 C48 29 44 34 38 34 C34 34 31 32 30 29";
 
 const vars = (loading: boolean, paper: string): CSSProperties => {
   const set = {
@@ -67,7 +67,7 @@ export function PastorMark({
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"
-      viewBox={header ? "10 6 48 54" : "0 0 64 64"}
+      viewBox={header ? "10 0 48 61" : "0 0 64 64"}
       width={size}
       height={size}
       className={classes}
@@ -87,15 +87,15 @@ export function PastorMark({
           strokeLinecap="round"
           strokeLinejoin="round"
         />
-        <circle cx="39.3" cy="29.6" r="3.9" fill="var(--cm-a1)" />
+        <path d="M19 44 V50" stroke="var(--cm-a1)" strokeWidth={header ? 7.5 : 6.5} strokeLinecap="round" />
       </g>
       <g className="cm-b cm-b1">
-        <circle cx="37" cy="5" r="3" fill="var(--cm-a1)" stroke="var(--cm-paper)" strokeWidth="1.5" />
-        <circle cx="37" cy="5" r="3" fill="var(--cm-a1)" opacity="0" />
+        <circle cx="48" cy="6" r="3" fill="var(--cm-a1)" stroke="var(--cm-paper)" strokeWidth="1.5" />
+        <circle cx="48" cy="6" r="3" fill="var(--cm-a1)" opacity="0" />
       </g>
       <g className="cm-b cm-b2">
-        <circle cx="37" cy="43" r="2.4" fill="var(--cm-a2)" stroke="var(--cm-paper)" strokeWidth="1.5" />
-        <circle cx="37" cy="43" r="2.4" fill="var(--cm-a2)" opacity="0" />
+        <circle cx="34" cy="42" r="2.4" fill="var(--cm-a2)" stroke="var(--cm-paper)" strokeWidth="1.5" />
+        <circle cx="34" cy="42" r="2.4" fill="var(--cm-a2)" opacity="0" />
       </g>
     </svg>
   );

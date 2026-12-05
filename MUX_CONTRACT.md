@@ -385,7 +385,7 @@ PASTOR_MUX=herdr-app pastor start
 
 | Capability | herdr-core |
 | --- | --- |
-| `paneGrid` | `terminal.read`, plain text. The core hands over no colour, so `preserve` and `strip` are the same read |
+| `paneGrid` | `terminal.read` with `format: "ansi"` for `preserve`; `strip` uses the default plain text. Older cores ignore the format and return plain text. Cores with ANSI support may return only the visible screen for full-screen apps |
 | `gridScrollback` | `terminal.read {lines}`, the screen plus that many lines of history. The core reports no depth, so `readableLines` is absent |
 | `agentDetection` | the `app` of the status a program reported (`claude-code` reads as `claude`), else the name of the foreground program, mapped to a Pastor harness; a shell in the foreground reads as a shell whatever an agent that exited left behind. `status.state` is `idle`, `working`, `blocked` or `done` |
 | `agentSessionRef` | the `resume.session` label, when something wrote one. The core itself knows no agent session |
