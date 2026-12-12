@@ -3,8 +3,9 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { VitePWA } from "vite-plugin-pwa";
 import { execSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { brotliCompressSync, constants } from "node:zlib";
 import {
   channelFor,
   includeAssetsFor,
@@ -237,6 +238,29 @@ const mountReadyShellPlugin: Plugin = {
   },
 };
 
+// Only content-addressed assets get a second representation. Keep index.html
+// editable for mounted paths and leave the worker and runtime data alone.
+const compressAssets: Plugin = {
+  name: "pastor-static-brotli",
+  apply: "build",
+  enforce: "post",
+  // Vite finalizes lazy-import preload lists during generateBundle. Only
+  // compress the bytes written to disk, after those replacements are done.
+  writeBundle({ dir }, bundle) {
+    if (!dir) return;
+    for (const name of Object.keys(bundle)) {
+      if (!/^assets\/(?:lang\/)?[^/]+\.(?:js|css)$/u.test(name)) continue;
+      const path = resolve(dir, name);
+      const raw = readFileSync(path);
+      if (raw.length < 4096) continue;
+      const compressed = brotliCompressSync(raw, {
+        params: { [constants.BROTLI_PARAM_QUALITY]: 10, [constants.BROTLI_PARAM_MODE]: constants.BROTLI_MODE_TEXT },
+      });
+      if (compressed.length < raw.length) writeFileSync(path + ".br", compressed);
+    }
+  },
+};
+
 export default defineConfig({
   // The shell is root-absolute and the bridge mounts it (ADR 0052, above).
   base: "/",
@@ -251,6 +275,7 @@ export default defineConfig({
     tailwindcss(),
     buildInfoPlugin,
     channelIconsPlugin,
+    compressAssets,
     VitePWA({
       // Build the manifest + service worker. We use `injectManifest` (not the default generateSW)
       // because we hand-write the SW in `src/sw.ts` to add `push` + `notificationclick` handlers a

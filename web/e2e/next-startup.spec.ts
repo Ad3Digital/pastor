@@ -1,3 +1,7 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { brotliDecompressSync } from "node:zlib";
 import { expect, test } from "@playwright/test";
 
 import { pt } from "@/lib/i18n/messages/pt";
@@ -7,6 +11,19 @@ import { installApiStub, pinLocale } from "./fixtures/api";
 test.beforeEach(async ({ page }) => {
   await installApiStub(page);
   await pinLocale(page, "pt");
+});
+
+test("the compressed build contains the final lazy-import paths, byte for byte", () => {
+  const dir = fileURLToPath(new URL("../dist/assets/", import.meta.url));
+  const files = readdirSync(dir, { recursive: true, encoding: "utf8" }).filter((file) => file.endsWith(".br"));
+  expect(files.some((name) => /^shell-.*\.js\.br$/u.test(name))).toBe(true);
+  expect(files.some((name) => name.endsWith(".css.br"))).toBe(true);
+  for (const file of files) {
+    const plain = readFileSync(join(dir, file.slice(0, -3)));
+    const compressed = readFileSync(join(dir, file));
+    expect(compressed.length, file).toBeLessThan(plain.length);
+    expect(brotliDecompressSync(compressed).equals(plain), file).toBe(true);
+  }
 });
 
 test.describe("mobile startup", () => {

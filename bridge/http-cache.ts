@@ -9,6 +9,26 @@
 // deflate overhead and header cost outweigh the savings.
 const GZIP_MIN_BYTES = 256;
 
+// An explicit offer wins over the wildcard, including an explicit refusal.
+function quality(header: string | null, encoding: "br" | "gzip"): number {
+  if (!header) return 0;
+  let fallback = 0;
+  for (const item of header.split(",")) {
+    const [name, weight] = item.trim().toLowerCase().split(/\s*;\s*/u);
+    if (name !== encoding && name !== "*") continue;
+    const q = weight === undefined ? 1 : Number(weight.replace(/^q\s*=\s*/u, ""));
+    const valid = q >= 0 && q <= 1 ? q : 0;
+    if (name === encoding) return valid;
+    fallback = valid;
+  }
+  return fallback;
+}
+
+export function prefersBrotli(header: string | null): boolean {
+  const br = quality(header, "br");
+  return br > 0 && br >= quality(header, "gzip");
+}
+
 /**
  * The one rule for "should this body go out gzipped": the client offered gzip, and the body is big
  * enough that the saving beats gzip's own framing. Takes a LENGTH rather than the body so a caller
@@ -20,7 +40,7 @@ export function wantsGzip(
   byteLength: number,
   minBytes: number = GZIP_MIN_BYTES,
 ): boolean {
-  return acceptEncoding !== null && acceptEncoding.includes("gzip") && byteLength >= minBytes;
+  return byteLength >= minBytes && quality(acceptEncoding, "gzip") > 0;
 }
 
 /**

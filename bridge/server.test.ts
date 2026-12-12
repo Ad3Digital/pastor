@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { brotliCompressSync, brotliDecompressSync } from "node:zlib";
 
 import { updateStartVerdict, type CrewUpdateRow } from "./update-action.ts";
 import { encodeStyledRegion, styledRegionLines } from "../web/src/lib/styled-region.ts";
@@ -2153,6 +2154,32 @@ describe("serveStatic — a text file ships gzipped", () => {
     await Bun.write(join(dir, "apple-touch-icon.png"), new Uint8Array(4096).fill(7));
     return { dir, js };
   }
+
+  test("a fingerprinted asset prefers its precompressed representation and keeps its JS identity", async () => {
+    const { dir, js } = await distTree();
+    const path = "/assets/index-B7cWgJ3M.js";
+    try {
+      const compressed = brotliCompressSync(js);
+      await writeFile(join(dir, path + ".br"), compressed);
+      const res = await serveStatic(path, "gzip, deflate, br", dir);
+      expect(res.headers.get("content-encoding")).toBe("br");
+      expect(res.headers.get("vary")).toBe("accept-encoding");
+      expect(res.headers.get("content-type")).toBe("text/javascript; charset=utf-8");
+      expect(res.headers.get("content-length")).toBe(String(compressed.length));
+      expect(res.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+      expect(brotliDecompressSync(new Uint8Array(await res.arrayBuffer())).toString()).toBe(js);
+      for (const accept of ["br;q=0, gzip", "br;q=0.4, gzip;q=0.8", "gzip"]) {
+        expect((await serveStatic(path, accept, dir)).headers.get("content-encoding")).toBe("gzip");
+      }
+      const raw = await serveStatic(path, "br;q=0, gzip;q=0", dir);
+      expect(raw.headers.get("content-encoding")).toBeNull();
+      expect(await raw.text()).toBe(js);
+      await writeFile(join(dir, "index.html.br"), compressed);
+      expect((await serveStatic("/", "br", dir)).headers.get("content-encoding")).toBeNull();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 
   test("with accept-encoding: gzip the asset arrives compressed and decompresses to the file", async () => {
     resetStaticGzipCache();

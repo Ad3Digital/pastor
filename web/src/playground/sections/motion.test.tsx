@@ -91,6 +91,8 @@ describe("Motion section", () => {
       await waitFor(() => expect(routeLine()).toContain("route: /"), SLOW);
 
       // A space row on the dashboard's navigator drills in.
+      const views = await within(card).findByRole("navigation", { name: "Dashboard views" }, SLOW);
+      fireEvent.click(within(views).getByRole("button", { name: "Dashboard" }));
       fireEvent.click(await within(card).findByRole("button", { name: /pastor.+pane/i }, SLOW));
       await waitFor(() => expect(routeLine()).toContain("route: /space/"), SLOW);
 

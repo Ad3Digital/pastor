@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { computeEtag, gzipJsonResponse, notModified } from "./http-cache.ts";
+import { computeEtag, gzipJsonResponse, notModified, prefersBrotli, wantsGzip } from "./http-cache.ts";
 
 // All three helpers are pure (no I/O), so we drive them directly.
 
@@ -162,5 +162,17 @@ describe("gzipJsonResponse", () => {
     const res = gzipJsonResponse(data, "gzip", { etag });
     expect(res.headers.get("content-encoding")).toBe("gzip");
     expect(res.headers.get("etag")).toBe(etag);
+  });
+});
+
+describe("content negotiation for the static phone build", () => {
+  test("accepts Brotli in any order or case, respecting an explicit opt-out", () => {
+    expect(prefersBrotli("gzip, deflate, BR")).toBe(true);
+    expect(prefersBrotli("br;q=0.4, gzip;q=0.3")).toBe(true);
+    expect(prefersBrotli("br; q=0, *")).toBe(false);
+    expect(prefersBrotli(null)).toBe(false);
+    expect(prefersBrotli("zebra, gzip")).toBe(false);
+    expect(wantsGzip("br, gzip;q=0", 8192)).toBe(false);
+    expect(wantsGzip("gzip;q=0, *", 8192)).toBe(false);
   });
 });

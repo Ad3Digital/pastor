@@ -37,7 +37,7 @@ import type { GitHeadSurface } from "./git-head.ts";
 import { localWatchPane, peerWatchPane, type CacheWarnPane } from "./cache/watch-key.ts";
 import { watchKeyOf, type CacheWatchSurface } from "./cache/watch.ts";
 import { createCacheRulesReader } from "./operator-cache-rules.ts";
-import { computeEtag, gzipJsonResponse, notModified, wantsGzip } from "./http-cache.ts";
+import { computeEtag, gzipJsonResponse, notModified, prefersBrotli, wantsGzip } from "./http-cache.ts";
 import { pluginRoot } from "./root.ts";
 import { DEFAULT_NOTIFY_PREFS, type NotifyPrefs, type NotifyPrefsStore } from "./notify-prefs.ts";
 import { MAX_FAVOURITES, MAX_FOLDER_CHARS, type FolderSurface } from "./folders.ts";
@@ -6957,6 +6957,17 @@ export async function serveStatic(
     return secure(new Response(gzHtml, { headers }));
   }
 
+  // The build does the CPU work once. A missing companion (small file or
+  // older build) falls through to the existing gzip cache and plain bytes.
+  if (rel.startsWith("assets/") && (ext === ".js" || ext === ".css") && prefersBrotli(acceptEncoding)) {
+    const compressed = Bun.file(full + ".br");
+    if (await compressed.exists()) {
+      headers["content-encoding"] = "br";
+      headers["vary"] = "accept-encoding";
+      headers["content-length"] = String(compressed.size);
+      return secure(new Response(compressed, { headers }));
+    }
+  }
   const gz = await gzippedStatic(file, full, ext, acceptEncoding);
   if (gz === null) return secure(new Response(file, { headers }));
   headers["content-encoding"] = "gzip";
