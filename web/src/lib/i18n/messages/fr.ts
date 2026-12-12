@@ -232,6 +232,8 @@ export const fr: Dictionary = {
   "composer.attach.title": "Joindre",
   "composer.attach.photos": "Photos",
   "composer.attach.files": "Fichiers",
+  "composer.attach.audio": "Transcrire un audio",
+  "composer.attach.setupVoice": "Configurer la voix",
   "composer.attach.listAria": "Pièces jointes",
   "composer.attach.removeAria": "Supprimer {name}",
   "composer.attach.inFront": "Son marqueur n'est plus dans votre texte, Envoyer place donc {name} au début.",

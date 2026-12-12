@@ -9,6 +9,7 @@ import {
   getWhistleStatus,
   loadOperatorCommands,
   operatorConfigRead,
+  refreshOperatorConfig,
   subscribeOperatorConfig,
 } from "@/lib/operator-config";
 import type { SttEngine, SttEngineErrorCode, SttProbe } from "@/lib/stt-engine";
@@ -66,13 +67,73 @@ export function requestedRecordingBitrate(mimeType: string): number {
   return mimeType.startsWith("audio/mp4") ? 64_000 : 24_000;
 }
 
-/** The container this browser will record, or `null` when it will record none of them. */
-export function pickRecordingMimeType(): string | null {
-  if (!("MediaRecorder" in globalThis)) return null;
-  for (const type of RECORDING_MIME_TYPES) {
-    if (MediaRecorder.isTypeSupported(type)) return type;
+/** WebKit shipped MP4 recording before it shipped the static support test. */
+export function recordingMimeTypes(): readonly string[] {
+  if (!globalThis.MediaRecorder) return [];
+  if (!MediaRecorder.isTypeSupported) return ["audio/mp4"];
+  return RECORDING_MIME_TYPES.filter((type) => {
+    try {
+      return MediaRecorder.isTypeSupported(type);
+    } catch {
+      return false;
+    }
+  });
+}
+
+// Match bridge/stt/http.ts. Files from iOS Voice Memos sometimes have just the extension.
+export const AUDIO_ACCEPT = ".m4a,.mp4,.mp3,.wav,.webm,.ogg,audio/mp4,audio/m4a,audio/x-m4a,audio/mpeg,audio/wav,audio/webm,audio/ogg";
+
+export function audioFileType(file: File): string | null {
+  const type = file.type.split(";", 1)[0]?.trim().toLowerCase();
+  switch (type) {
+    case "audio/mp4":
+    case "audio/x-m4a":
+    case "audio/m4a": return "audio/mp4";
+    case "audio/mp3":
+    case "audio/mpeg": return "audio/mpeg";
+    case "audio/x-wav":
+    case "audio/wav": return "audio/wav";
+    case "application/ogg":
+    case "audio/ogg": return "audio/ogg";
+    case "audio/webm": return "audio/webm";
+    case "":
+    case "application/octet-stream":
+      if (/\.(m4a|mp4)$/i.test(file.name)) return "audio/mp4";
+      if (/\.mp3$/i.test(file.name)) return "audio/mpeg";
+      if (/\.(wav|webm|ogg)$/i.test(file.name)) return "audio/" + file.name.split(".").pop()!.toLowerCase();
   }
   return null;
+}
+
+/** Read just metadata before decoding a file on a memory-constrained phone. Some containers
+ *  have no duration, or can only be decoded by the host. The byte ceiling still applies. */
+export async function audioDurationMs(clip: Blob, signal: AbortSignal): Promise<number | null> {
+  const audio = new Audio();
+  if (signal.aborted || !audio.canPlayType(clip.type)) return null;
+  const url = URL.createObjectURL(clip);
+  const end = new AbortController();
+  const done = () => end.abort();
+  const timeout = setTimeout(done, 2500);
+  try {
+    const ready = new Promise<void>((resolve) => {
+      end.signal.addEventListener("abort", () => resolve(), { once: true });
+    });
+    signal.addEventListener("abort", done, { once: true });
+    audio.preload = "metadata";
+    audio.addEventListener("loadedmetadata", done);
+    audio.addEventListener("error", done);
+    audio.src = url;
+    await ready;
+    const duration = audio.duration;
+    return Number.isFinite(duration) && duration > 0 ? duration * 1000 : null;
+  } finally {
+    clearTimeout(timeout);
+    signal.removeEventListener("abort", done);
+    audio.removeEventListener("loadedmetadata", done);
+    audio.removeEventListener("error", done);
+    audio.removeAttribute("src");
+    URL.revokeObjectURL(url);
+  }
 }
 
 /**
@@ -85,39 +146,28 @@ export function pickRecordingMimeType(): string | null {
 export function sttRecordingSupported(): boolean {
   if (!globalThis.isSecureContext) return false;
   if (!navigator.mediaDevices?.getUserMedia) return false;
-  return pickRecordingMimeType() !== null;
-}
-
-/**
- * The bridge's speech-to-text block, or `null` when this phone must draw no record button — either
- * because no provider is configured or because this browser cannot record. One predicate so the
- * composer's button and the Settings row can never disagree about whether the feature exists.
- */
-export function useSttCapability(): SttCapability | null {
-  useEffect(() => {
-    void loadOperatorCommands();
-  }, []);
-  const capability = useSyncExternalStore(
-    subscribeOperatorConfig,
-    getSttCapability,
-    getSttCapability,
-  );
-  // Evaluated per render rather than memoised: it reads browser globals that do not change within a
-  // page, and a memo keyed on nothing would only hide that.
-  return capability !== null && sttRecordingSupported() ? capability : null;
+  return recordingMimeTypes().length > 0;
 }
 
 /**
  * What the HOST can do for speech, whatever this browser can record: the bridge's block as sent, or
  * `null` when no provider is configured (or nothing has been read yet). Settings → Voice names the
- * provider and the host's availability from this. The composer must keep using {@link useSttCapability},
- * which also asks whether this browser can record.
+ * provider and the host's availability from this. The microphone also needs {@link sttRecordingSupported}.
  */
 export function useHostSttCapability(): SttCapability | null {
   useEffect(() => {
     void loadOperatorCommands();
   }, []);
-  return useSyncExternalStore(subscribeOperatorConfig, getSttCapability, getSttCapability);
+  const host = useSyncExternalStore(subscribeOperatorConfig, getSttCapability, getSttCapability);
+  // The first config read can start an asynchronous sign-in check. Its pending answer used
+  // to leave the microphone disabled for the whole page session. Stop as soon as it is ready.
+  const unavailable = host?.available === false;
+  useEffect(() => {
+    if (!unavailable) return;
+    const timers = [1000, 4000, 12000].map((ms) => setTimeout(() => void refreshOperatorConfig(), ms));
+    return () => timers.forEach(clearTimeout);
+  }, [unavailable]);
+  return host;
 }
 
 /** Whether the config has been read at least once, so "nothing offered" can be told from "not asked yet". */

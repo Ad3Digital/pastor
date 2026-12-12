@@ -96,7 +96,7 @@ import {
   MAX_TRANSCRIPT_BYTES,
   rootList,
 } from "./files.ts";
-import { clamp, MAX_RESULT_CHARS, MAX_TEXT_CHARS, oneLine, stripAnsi, summarizeToolInput } from "./text.ts";
+import { clamp, MAX_TEXT_CHARS, oneLine, stripAnsi, summarizeToolInput, toolOutput } from "./text.ts";
 import { parseUnifiedDiff } from "./diff.ts";
 // The shared guard on what an image block may become — see the note at claude.ts's own import.
 import { resolveImageUrl } from "./pi.ts";
@@ -794,13 +794,12 @@ export function opencodePart(data: JsonValue | undefined): TranscriptPart | null
     const id = typeof d.callID === "string" ? d.callID : typeof d.id === "string" ? d.id : "";
     if (id !== "") part.id = id;
     if (state.status === "completed") {
-      const out = stripAnsi(toolOutputText(state));
-      if (out !== "") part.result = clamp(out, MAX_RESULT_CHARS);
+      const out = toolOutput(toolOutputText(state));
+      if (out.text !== "") part.result = out;
       enrichCall(call, state);
     } else if (state.status === "error") {
       // The error text lives in `error`, falling back to whatever output also made it.
-      const err = stripAnsi(toolErrorText(state));
-      part.result = { ...clamp(err, MAX_RESULT_CHARS), isError: true };
+      part.result = { ...toolOutput(toolErrorText(state)), isError: true };
       // A refusal is not a failure. `isError` stays, so a view that only knows it reads as before,
       // and `denied` is what tells the two apart.
       if (isRefusal(state)) part.result.denied = true;

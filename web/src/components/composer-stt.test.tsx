@@ -9,6 +9,7 @@ import { clearStatus, useStatus } from "@/lib/status";
 import type { BridgeConfig } from "@/lib/types";
 import { __resetHandsFree, setHandsFreeEnabled } from "@/lib/stt";
 import { __resetOperatorCommands } from "@/lib/operator-config";
+import { isReloadHeldBy } from "@/lib/reload-guard";
 import { server } from "@/test/setup";
 import { recordReply } from "@/test/handlers";
 import {
@@ -161,6 +162,19 @@ afterEach(() => {
 });
 
 describe("Composer — the record button is drawn only when there is a microphone", () => {
+  it("refreshes a pending host check and enables the microphone without a page reload", async () => {
+    let reads = 0;
+    server.use(http.get("/api/config", () => HttpResponse.json({
+      ...CONFIG_WITH_STT,
+      stt: ++reads === 1 ? { provider: "codex", available: false, reason: "Checking login" }
+        : { provider: "codex", available: true },
+    })));
+    renderComposer();
+    expect(await screen.findByRole("button", { name: "Checking login" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: /record a voice message/i }, { timeout: 3000 })).toBeEnabled();
+    expect(reads).toBe(2);
+  });
+
   it("renders no microphone when the bridge publishes no stt capability", async () => {
     let reads = 0;
     server.use(configHandler({ push: false, vapidPublicKey: "" }, () => (reads += 1)));
@@ -371,6 +385,51 @@ describe("Composer — hands-free", () => {
     // has read, so the two are combined in the box and the operator still presses Send.
     await waitFor(() => expect(box).toHaveValue("typed by hand and this"));
     expect(replies).toBe(0);
+  });
+});
+
+describe("Composer — voice from Attach", () => {
+  it("imports an iPhone memo for review even without a microphone or with hands-free on", async () => {
+    const user = userEvent.setup();
+    Reflect.deleteProperty(globalThis, "MediaRecorder");
+    setHandsFreeEnabled(true);
+    const replies = vi.fn();
+    const audio = vi.fn();
+    server.use(configHandler(CONFIG_WITH_STT), sttHandler("revisar o projeto", audio), replyHandler(replies));
+    renderComposer();
+    const picker = await screen.findByLabelText("Transcribe audio");
+    expect(screen.queryByRole("button", { name: /record a voice message/i })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Attach file" }));
+    await user.click(await screen.findByRole("button", { name: "Transcribe audio" }));
+    fireEvent.change(picker, { target: { files: [new File(["clip"], "Gravação.M4A")] } });
+    await waitFor(() => expect(screen.getByPlaceholderText(/type a reply/i)).toHaveValue("revisar o projeto"));
+    expect(audio).toHaveBeenCalledWith("audio/mp4");
+    expect(replies).not.toHaveBeenCalled();
+    expect(FakeMediaRecorder.instances).toHaveLength(0);
+  });
+
+  it("keeps a draft editable when the operator adds dictation to it", async () => {
+    const user = userEvent.setup();
+    server.use(configHandler(CONFIG_WITH_STT), sttHandler("também"));
+    renderComposer();
+    await screen.findByRole("button", { name: /record a voice message/i });
+    const box = screen.getByPlaceholderText(/type a reply/i);
+    await user.type(box, "revisar");
+    await user.click(screen.getByRole("button", { name: "Attach file" }));
+    await user.click(await screen.findByRole("button", { name: /record a voice message/i }));
+    await waitFor(() => expect(FakeMediaRecorder.instances).toHaveLength(1));
+    act(() => FakeMediaRecorder.instances[0]?.finish());
+    await waitFor(() => expect(box).toHaveValue("revisar também"));
+  });
+
+  it("defers a build reload during capture and releases it on discard", async () => {
+    const user = userEvent.setup();
+    server.use(configHandler(CONFIG_WITH_STT));
+    renderComposer();
+    await startRecording(user);
+    expect(isReloadHeldBy("composer:w1:p1")).toBe(true);
+    await user.click(screen.getByRole("button", { name: /discard recording/i }));
+    expect(isReloadHeldBy("composer:w1:p1")).toBe(false);
   });
 });
 

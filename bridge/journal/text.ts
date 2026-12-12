@@ -15,14 +15,13 @@ export const MAX_TEXT_CHARS = 20_000;
 /** Longest one-line tool summary. Past this the line stops being a summary. */
 const MAX_SUMMARY_CHARS = 200;
 
-// CSI/SGR and two-character escapes. Journal text is NOT a terminal mirror — nothing downstream
-// interprets escapes, so a `\x1b[2m` left in place renders as garbage glyphs on the phone.
-//
-// ESC is spliced in from its code point rather than written as an escape in the literal: matching a
-// control character IS the point here, and a regex literal that says so is (correctly) flagged as
-// suspicious wherever it isn't.
+// Strip full OSC payloads as well as CSI and two-character escapes. A title, link target
+// or clipboard command must never become text inside a transcript.
 const ESC = String.fromCodePoint(0x1b);
-const ANSI_RE = new RegExp(`${ESC}\\[[0-9;?]*[ -/]*[@-~]|${ESC}[@-Z\\\\-_]`, "g");
+const ANSI_RE = new RegExp(
+  ESC + "\\][^\\x07\\x1b]*(?:\\x07|\\x1b\\\\)?|" + ESC + "\\[[0-9:;?]*[ -/]*[@-~]|" + ESC + "[@-Z\\\\-_]",
+  "g",
+);
 
 /** Strip terminal escapes from log text. */
 export function stripAnsi(text: string): string {
@@ -36,6 +35,30 @@ export type Clamped = { text: string; truncated?: boolean };
 export function clamp(text: string, max: number): Clamped {
   if (text.length <= max) return { text };
   return { text: text.slice(0, max), truncated: true };
+}
+
+/** Keep one plain, maskable copy of the result. Only numeric colour/style changes can
+ *  accompany it, bounded independently of the amount of invisible data in the log. */
+export function toolOutput(raw: string, plain = stripAnsi(raw)): Clamped & { sgr?: [number, string][] } {
+  const result = clamp(plain, MAX_RESULT_CHARS);
+  if (raw === plain || !result.text) return result;
+  const sgr: [number, string][] = [];
+  let removed = 0;
+  // A large result still needs its own plain text for refusal checks, but avoid collecting a
+  // replacement callback for every colour change in the megabytes beyond the visible excerpt.
+  for (const match of raw.matchAll(ANSI_RE)) {
+    const offset = match.index - removed;
+    if (offset >= MAX_RESULT_CHARS) break;
+    const code = match[0];
+    removed += code.length;
+    if (removed > 4 * MAX_RESULT_CHARS) return result;
+    if (code[1] === "[" && code.endsWith("m")) {
+      const params = code.slice(2, -1);
+      if (!/^[\d:;]{0,48}$/u.test(params) || sgr.length === 128) return result;
+      sgr.push([offset, params]);
+    }
+  }
+  return sgr.length ? { ...result, sgr } : result;
 }
 
 /** Collapse to a single capped line — what a tool-call summary is by definition. */

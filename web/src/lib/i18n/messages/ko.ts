@@ -284,6 +284,8 @@ export const ko: Dictionary = {
   "composer.attach.title": "첨부",
   "composer.attach.photos": "사진",
   "composer.attach.files": "파일",
+  "composer.attach.audio": "오디오를 텍스트로 변환",
+  "composer.attach.setupVoice": "음성 입력 설정",
   "composer.attach.listAria": "첨부 파일",
   "composer.attach.removeAria": "{name} 제거",
   "composer.attach.inFront": "텍스트에서 해당 표시가 사라졌으므로 전송 시 {name}을(를) 앞에 둡니다.",

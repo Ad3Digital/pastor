@@ -21,7 +21,7 @@ export interface Dismissal {
 
 // ── THE UPDATE BAND, AS A PURE READING ──────────────────────────────────────────────────────────
 //
-// One top-of-app row carries the whole update subject, and WHICH of its five states is on screen is
+// One top-of-app row carries the whole update subject, and which of its states is on screen is
 // decided here rather than inside the component. Everything below is a pure function of the polled
 // snapshot plus two client facts (this tab just posted a confirm; the bundle on screen is stale), so
 // the precedence is pinned by unit tests instead of by pulling a DOM apart.
@@ -110,6 +110,7 @@ export type RibbonView =
       target: string | null;
     }
   | { kind: "available"; version: string }
+  | { kind: "major"; version: string }
   | { kind: "available-packaged"; version: string; manager: string | null };
 
 /** Everything the reading needs. Two are client facts; the rest are the poll. */
@@ -127,15 +128,7 @@ export interface RibbonInput {
    * can see is a download the operator waits out.
    */
   bundleInstalling: boolean;
-  /**
-   * The version whose OFFER the operator closed. A newer one is a different version, so it raises
-   * the band again.
-   *
-   * It comes off the SNAPSHOT (`update.dismissedVersion`), not off this browser: a dismissal is a
-   * decision about the machine, and one kept per browser leaves the band up wherever it is read
-   * next (M17/08). The component may pass its own optimistic value on top, so the band drops on the
-   * tap rather than on the next poll.
-   */
+  /** The release dismissed on this device. A newer version raises the band again. */
   dismissedVersion: string | null;
   /** The version whose quiet CREW notice was closed (`update.dismissedCrewVersion`). A separate
    *  decision, so a separate input — see {@link DismissScope}. */
@@ -372,6 +365,7 @@ export function managerOf(command: string | undefined): string | null {
 export function dismissTarget(view: RibbonView): Dismissal | null {
   switch (view.kind) {
     case "available":
+    case "major":
     case "available-packaged":
       return { scope: "offer", version: view.version };
     // A FAILED LEG IS CLOSABLE, and by this rule's own logic (M20/04). The rule is whether the state
@@ -487,6 +481,11 @@ export function ribbonView(input: RibbonInput): RibbonView {
     return { kind: "available", version: latest };
   }
 
+  // Offer the same-major path first. A major upgrade needs its own explicit confirmation.
+  const major = input.update?.majorAvailable;
+  if (!input.update?.releaseAvailable && major && major !== input.dismissedVersion) {
+    return { kind: "major", version: major };
+  }
   return { kind: "silent" };
 }
 
@@ -559,6 +558,8 @@ function ribbonLine(view: RibbonView): string {
       // back, nobody heard from it. "Could not update" is true of all four, and the reason that
       // follows is where the specifics belong.
       return `${t("updateRibbon.peerFailed", { name: view.name, reason: view.reason })} ${t("updateRibbon.seeUpdates")}`;
+    case "major":
+      return t("settings.updateBanner.majorAvailable", { version: view.version });
     case "available":
       return t("updateRibbon.available", { version: view.version });
     case "available-packaged":

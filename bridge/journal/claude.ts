@@ -62,7 +62,7 @@ import {
   statFile,
   tailBytes,
 } from "./files.ts";
-import { clamp, type Clamped, MAX_RESULT_CHARS, MAX_TEXT_CHARS, stripAnsi, summarizeToolInput } from "./text.ts";
+import { clamp, type Clamped, MAX_TEXT_CHARS, stripAnsi, summarizeToolInput, toolOutput } from "./text.ts";
 import { classifyToolCall, type Hunk, type ToolCall } from "./tool-call.ts";
 import type {
   AgentSessionRef,
@@ -174,10 +174,11 @@ const REFUSED =
 
 /** One row's `tool_result` payload, folded onto the call it answers. */
 function toolResult(text: string, isError: boolean): ToolResult {
-  const result: ToolResult = clamp(text, MAX_RESULT_CHARS);
+  const plain = stripAnsi(text);
+  const result: ToolResult = toolOutput(text, plain);
   // Assigned, never conditionally spread: `isError` is ABSENT when false, not `false`.
   if (isError) result.isError = true;
-  if (isError && REFUSED.test(text)) result.denied = true;
+  if (isError && REFUSED.test(plain)) result.denied = true;
   return result;
 }
 
@@ -833,9 +834,7 @@ export function createClaudeReducer(opts: { includeSidechains?: boolean } = {}):
           // sits in an emitted entry, which is exactly why results attach without reordering anything.
           const id = typeof b.tool_use_id === "string" ? b.tool_use_id : "";
           const target = pendingTools.get(id);
-          // Tool output routinely carries colour codes (any command run through a shell) — strip
-          // them, since this view renders text nodes rather than interpreting escapes.
-          const resultText = stripAnsi(toolResultText(b.content));
+          const resultText = toolResultText(b.content);
           if (target) {
             pendingTools.delete(id);
             target.part.result = toolResult(resultText, b.is_error === true);
@@ -844,7 +843,7 @@ export function createClaudeReducer(opts: { includeSidechains?: boolean } = {}):
             if (target.part.call) enrichCall(target.part.call, row.toolUseResult);
             // The mutation above landed in a turn that went out rows ago. Name it.
             changed.add(target.uuid);
-          } else if (resultText.trim() !== "") {
+          } else if (stripAnsi(resultText).trim() !== "") {
             // Orphan result (its call fell outside a tail-read window) — keep it, unattached, so the
             // window never silently drops output.
             parts.push({

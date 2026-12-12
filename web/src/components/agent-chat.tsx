@@ -6,7 +6,9 @@ import {
   ChevronUp,
   EllipsisVertical,
   Loader2,
+  MessageSquare,
   Minimize2,
+  RefreshCw,
   ScrollText,
   TerminalSquare,
 } from "lucide-react";
@@ -41,6 +43,7 @@ import { useMediaQuery } from "@/hooks/use-media-query";
 import { setStripsCollapsed, useStripsCollapsed } from "@/lib/strips-collapsed";
 import { ChatMessageList, type ChatMessageListHandle } from "@/components/ui/chat/chat-message-list";
 import { BottomSheet } from "@/components/ui/sheet";
+import { Button } from "@/components/ui/button";
 import { DisplayPrefsContent } from "@/components/display-prefs";
 import { Collapse, CollapseSwap } from "@/components/ui/collapse";
 import { AuthedImageCard } from "@/components/authed-image-card";
@@ -112,7 +115,7 @@ import { paneRowKey, paneScope } from "@/lib/hosts";
 import { paneScopeKey } from "@/lib/scope";
 import { usePins } from "@/lib/pins";
 import { paneFilesDir } from "@/lib/file-paths";
-import { changesPath, filesPath, historyPath, newPath, panePath, spacePath } from "@/lib/nav";
+import { changesPath, filesPath, historyPath, newPath, panePath, settingsSectionPath, spacePath } from "@/lib/nav";
 import { isReadOnly, statusLabel } from "@/lib/types";
 import { usePairing } from "@/lib/pairing";
 import type { AgentView, BridgeStatus, DeviceAuth, ServerSummary, TabView } from "@/lib/types";
@@ -989,9 +992,12 @@ export function AgentChat({
   // folds the adapter in), so an older phone that does not know a newer harness still draws it.
   const chatHarness =
     !isShell && sessionLog.capable && (Boolean(agent?.hasSession) || hasJournalAdapter(agent?.agent));
+  // A failed first /chat read leaves the window "empty", even if the terminal is already
+  // readable. Keep fetching the chat, and give it the screen back as soon as a page arrives.
+  const chatFailed = chatFetch && chatFeed.tried && chatStatus.kind === "empty";
   const body = paneBody({
     grid: !gridless,
-    chat: chatChosen && chatHarness,
+    chat: chatChosen && chatHarness && !chatFailed,
     session: Boolean(agent?.hasSession),
     journal,
     history: paneStart.history,
@@ -1083,6 +1089,8 @@ export function AgentChat({
         : journal === "off"
           ? // The server's own reason: reading switched off, or a member older than the chat route.
             t(chatStatusKey(chatStatus) ?? "history.unavailable.disabled")
+          : chatFailed
+            ? t("history.unavailable.error")
           : agent?.hasSession && journal === "missing"
             ? t("history.unavailable.noLog")
             : t("history.unavailable.noSession")
@@ -1691,71 +1699,28 @@ export function AgentChat({
               />
             ) : undefined
           }
-          // Right cluster: ONE control. Find and History used to sit here as two 32px icons; they
-          // are now the first two rows of the pane's own actions sheet, which a ⋮ opens. The
-          // operator's ask was to unclutter the row, and the sheet already existed — the pane pill
-          // has opened it (rename / show in terminal / close) since it was written, so this is a
-          // second door onto the same menu rather than a new one. It is also the only door when the
-          // tab holds a single pane: PaneStrip renders nothing below two, so on most panes rename
-          // and close had no reachable entry point at all.
-          //
-          // A ⋮ and not a labelled button: at this width a word costs more than the two icons it
-          // replaced, and ⋮ is the one glyph a phone user reads as "the rest of this thing's
-          // actions" without being taught. Its accessible name says what it opens, because the glyph
-          // itself names nothing.
-          //
-          // WHAT THIS COSTS, stated rather than buried: two visible actions become zero. Find in
-          // particular is a repeat action — you search, read, search again — and every one of those
-          // now costs a tap, a sheet animation and a second tap. That is the trade the ask makes;
-          // the sheet's read rows lead the list so the second tap is the shortest one available.
-          //
-          // The status pill is deliberately not in here either: it was the widest fixed item in the
-          // row (the Spanish "desconocido" chip measures 111px and left the pane name 24px at 390px), and it was
-          // sitting in the row's action neighbourhood while being the one thing here that is not an
-          // action. It moved into the identity block, where the state belongs to the pane it
-          // describes — the dot badged onto the agent's own tile. The WORD that rides with it has
-          // since moved on again, down to the composer's status strip beside the host, and the dot
-          // stayed: DESIGN.md's reason for having both is unchanged, only where the word stands.
-          // The budget rule this holds to: one Leave (the Pastor mark) + one flexible Identity, which
-          // carries the state + at most two Actions. The Identity is the only flexible element; when
-          // the row would squeeze it below a recognisable handle, the newest FIXED element leaves —
-          // never the Identity. The cluster now spends one Action slot, not two.
-          //
-          // Find stays anchored to THIS screen — the bar it opens takes over this very header row
-          // (see `override` above), so the trigger and its surface are still in the same place even
-          // with a sheet between them. Offered only when there's buffered output to search; opening
-          // it freezes the tail. History opens the agent's own transcript, the only real conversation
-          // history a Claude pane has: its terminal runs on the alternate screen, so the mirror below
-          // can never show more than the visible viewport. Offered only when the pane reported an
-          // agent session id, so the row never leads to an empty screen. Both gates are now `undefined`
-          // callbacks rather than unrendered buttons; the sheet hides a row it was given no callback for.
-          // THE CORNER IS THE ⋮ AND NOTHING ELSE. It held a stack too — the bordered host tag over
-          // the bare cache reading — and Altan, reading his own phone: "the top section with host and
-          // cache stuff is not where it needs to be yet". The fault was weight, not position: a
-          // bordered pill stacked over a bare tinted word, with a third loose glyph beside them, is
-          // three objects in one corner however well they line up. So the pair left the corner
-          // altogether and joined the PATH LINE below the pane's name (see `pane-meta.tsx`'s
-          // `inline` layout, and the line itself further down this file). What is left here is a
-          // menu, which was never part of a pane's address anyway.
-          //
-          // THE TAP BOX IS DRAWN, because the column has room for it: `w-11` (44px) wide
-          // and `self-stretch` tall against a 44px button, a real target rather than a `size-5` glyph
-          // reaching out with a `::before`. A real box can show it was pressed, which is why
-          // `active:bg-muted/60` is back. The column is 44px in every state — when there is no pane
-          // to act on it stands empty rather than collapsing, so nothing in this corner ever moves
-          // (DESIGN.md §2).
-          //
-          // IT STILL COSTS THE ROW NOTHING. Altan, on the header before all this: the cache button
-          // and the host name "are super ugly and increasing header row height". They were, at 69px
-          // against a 44px identity block, which pushed the row off its `min-h-15` floor (60px,
-          // app-header.tsx) to 77px. The only thing here now is the 44px menu, under the floor, so
-          // the floor is what sets the height and nothing in this corner can raise it.
-          //
-          // RIGHT EDGES. `pr-3` is the line the corner lands on: the menu column's own edge. The
-          // meta on the path line ends where this column begins, because it lives in the row's centre
-          // region and this is the right cluster; the two never share an edge and never had to.
+          // Keep Find and History in the pane menu, including on single-pane tabs.
+          // On a pane with both views the original terminal is one tap away. Reserve the same
+          // width in both directions so changing view does not move the menu or the title.
           rightLead={
-            <div className="flex items-stretch gap-2 pr-3">
+            <div className="flex items-stretch gap-1 pr-3">
+              {!gridless && chatHarness && historyAvailable && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="h-11 w-20 flex-col gap-0.5 px-0 text-[11px] text-muted-foreground has-[>svg]:px-0"
+                  aria-label={chatChosen && !chatShown ? t("connection.retry") : undefined}
+                  onClick={() => {
+                    if (chatChosen && !chatShown) revalidator.revalidate();
+                    else dash.setPaneView(chatShown ? "terminal" : "chat");
+                  }}
+                >
+                  {chatShown ? <TerminalSquare /> : chatChosen ? <RefreshCw /> : <MessageSquare />}
+                  <span className="max-w-full truncate">
+                    {t(chatShown ? "chat.mode.option.terminal" : "chat.mode.option.chat")}
+                  </span>
+                </Button>
+              )}
               {agent ? (
                 <button
                   type="button"
@@ -2763,6 +2728,7 @@ export function AgentChat({
                   paneId={paneId}
                   scope={scope}
                   onLiveCall={liveCapable ? openLive : undefined}
+                  onVoiceSettings={() => nav.down(settingsSectionPath("voice", scope))}
                   stale={actsDisabledByCache}
                   agent={agent?.agent}
                   isShell={isShell}

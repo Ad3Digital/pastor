@@ -77,6 +77,13 @@ export class FakeHc implements HcRpc {
     return terminal === undefined ? Promise.reject(notFound(address)) : Promise.resolve(this.wire(terminal));
   }
 
+  runShell(cwd: string | undefined, labels: Readonly<Record<string, string>>): Promise<WireTerminal> {
+    const terminal = this.add(null, null, "", cwd ?? "/home/dev");
+    terminal.labels = { ...labels };
+    this.emit("created", terminal.address);
+    return Promise.resolve(this.wire(terminal));
+  }
+
   readTerminal(address: string, lines: number): Promise<WireRead> {
     const terminal = this.find(address);
     if (terminal === undefined) return Promise.reject(notFound(address));

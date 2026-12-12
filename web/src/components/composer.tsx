@@ -2,7 +2,7 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "re
 import { createPortal } from "react-dom";
 import type { ChangeEvent, ClipboardEvent, CSSProperties, ReactNode } from "react";
 import { useRevalidator } from "react-router";
-import { Check, FileText, Image, Keyboard, Loader2, Mic, Paperclip, Pencil, Phone, Send, Settings2, Slash, Square, Terminal, X, Zap } from "lucide-react";
+import { AudioLines, Check, FileText, Image, Keyboard, Loader2, Mic, Paperclip, Pencil, Phone, Send, Settings2, Slash, Square, Terminal, X, Zap } from "lucide-react";
 
 import { applyDraftFontSize, fontStack, inputFocusZoomsPage } from "@/hooks/use-display-prefs";
 import type { DisplayPrefs, Hand } from "@/hooks/use-display-prefs";
@@ -66,7 +66,7 @@ import { DirectTypingStrip } from "@/components/direct-typing-strip";
 import { VoiceTakeover } from "@/components/voice-takeover";
 import { usePhoneEngineUse } from "@/hooks/use-phone-engine";
 import { useSttRecorder } from "@/hooks/use-stt-recorder";
-import { useHandsFree, useSttCapability } from "@/lib/stt";
+import { AUDIO_ACCEPT, sttRecordingSupported, useHandsFree, useHostSttCapability } from "@/lib/stt";
 import { NoEchoNotice } from "@/components/no-echo-notice";
 
 export interface ComposerHandle {
@@ -194,6 +194,7 @@ interface ComposerProps {
   hand?: Hand;
   /** Opens the live voice call sheet; present only on a Codex or OMP pane (components/live-call.tsx). */
   onLiveCall?: () => void;
+  onVoiceSettings?: () => void;
 }
 
 // The composer cluster at the bottom of the pane view — everything a phone keyboard can't do on its
@@ -319,7 +320,7 @@ interface ClearedDraft {
 }
 
 export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
-  { paneId, scope, agent, isShell, gone, readOnly, hostBlock, composing, dialogPresent, dialogUnread, text, terminalDraft, rawTerminalDraft, prefs, display, onSent, pullHandle, draftNoticeSlot, changesPill, stale, hand = "right", onLiveCall },
+  { paneId, scope, agent, isShell, gone, readOnly, hostBlock, composing, dialogPresent, dialogUnread, text, terminalDraft, rawTerminalDraft, prefs, display, onSent, pullHandle, draftNoticeSlot, changesPill, stale, hand = "right", onLiveCall, onVoiceSettings },
   ref,
 ) {
   const revalidator = useRevalidator();
@@ -596,6 +597,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   // The camera-roll half of the picker. See the two inputs below.
+  const audioRef = useRef<HTMLInputElement>(null);
   const photoRef = useRef<HTMLInputElement>(null);
   const direct = useDirectTyping({
     paneKey: `${scopeId}\0${paneId}`,
@@ -625,10 +627,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
 
   // ── VOICE (ADR 0029) ──────────────────────────────────────────────────────────────────────────
   //
-  // `null` unless the bridge published a provider AND this browser can actually record — one
-  // predicate in lib/stt.ts, so the button here and the row in Settings can never disagree. Absent
-  // is the feature being off: no button at all, not a disabled one.
-  const stt = useSttCapability();
+  // An existing recording can still be transcribed on browsers without MediaRecorder.
+  const stt = useHostSttCapability();
   // THE TWO ENGINES (ADR 0096). The microphone exists when the host has a provider, or when this
   // device chose "On this phone" and the phone can run it. It is ENABLED when the host's provider can
   // serve, or the phone engine is the one that will run: a phone-only device has no host provider
@@ -638,20 +638,22 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   // and never reaches the host by itself (ADR 0096 Decision 12).
   const phoneUse = usePhoneEngineUse();
   const phoneUsable = phoneUse === "phone";
-  const micShown = stt !== null || phoneUsable;
-  const micAvailable = phoneUsable || stt?.available === true;
+  const micShown = (stt !== null || phoneUsable) && sttRecordingSupported();
+  const audioAvailable = globalThis.isSecureContext && (phoneUsable || stt?.available === true);
+  const micAvailable = micShown && audioAvailable;
   const handsFree = useHandsFree();
   // The microphone is armed state, and it obeys the same rules as "Type into terminal": it dies on a
   // pane switch, on any composer lock, and on a hidden page, and it is never persisted. The clip is
   // DISCARDED on each of those, not finished — see the hook's header for why an orphaned transcript
   // is worse than no transcript.
   const recorder = useSttRecorder({
-    enabled: micAvailable && !locked && !direct.active,
+    enabled: audioAvailable && !locked && !direct.active,
     engine: phoneUse === "host" ? "host" : "phone",
     host: stt,
     paneKey: `${scopeId}\0${paneId}`,
     suspended: locked || direct.active,
     onTranscript: acceptTranscript,
+    onFileTranscript: insertTranscript,
     onError: (message) => setStatus(message, "error"),
   });
   // ── THE ORBIT TURNS WHILE THE OPERATOR'S WORK IS IN FLIGHT (lib/busy.ts) ───────────────────────
@@ -843,7 +845,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   // still one tap from coming back, and a reload would take that tap away.
   useHoldReload(
     `composer:${paneId}`,
-    hasDraft || clearedDraft !== null || direct.active || direct.value !== "" || direct.busy || uploading,
+    hasDraft || clearedDraft !== null || direct.active || direct.value !== "" || direct.busy || uploading || recorder.busy,
   );
 
   // Preview appearance latch. A STABLE, non-echo, not-already-handled draft flips the preview on —
@@ -956,7 +958,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const accept = acceptAttribute(limits);
   // Whether the attach button ASKS. On a host that takes images and nothing else there is one
   // answer, so it opens the camera roll and no sheet is drawn.
-  const asksWhich = offersFiles(limits);
+  const canImportAudio = audioAvailable && !offline && !sending;
+  const canSetUpVoice = !audioAvailable && globalThis.isSecureContext && onVoiceSettings !== undefined;
+  const asksWhich = offersFiles(limits) || canImportAudio || canSetUpVoice;
   const [picking, setPicking] = useState(false);
   /**
    * THE ATTACH BUTTON'S OWN PRESS ECHO.
@@ -1561,6 +1565,20 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             both Android and iOS — the attach button opened the file browser and nothing else.
             `PHOTO_ACCEPT` is the first input's whole answer; the second keeps the full list. Which
             one fires is the sheet's question, and both land in the same `onPickFile`. */}
+        {canImportAudio && (
+          <input
+            ref={audioRef}
+            type="file"
+            aria-label={translate("composer.attach.audio")}
+            accept={AUDIO_ACCEPT}
+            hidden
+            onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = "";
+              if (file) recorder.transcribeFile(file);
+            }}
+          />
+        )}
         <input ref={photoRef} data-testid="attach-photos" type="file" accept={PHOTO_ACCEPT} multiple hidden onChange={onPickFile} />
         <input ref={fileRef} data-testid="attach-files" type="file" accept={accept} hidden onChange={onPickFile} />
 
@@ -2090,14 +2108,46 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 photoRef.current?.click();
               }}
             />
-            <ActionRow
-              icon={<FileText aria-hidden="true" className="size-4 shrink-0" />}
-              label={translate("composer.attach.files")}
-              onClick={() => {
-                setPicking(false);
-                fileRef.current?.click();
-              }}
-            />
+            {offersFiles(limits) && (
+              <ActionRow
+                icon={<FileText aria-hidden="true" className="size-4 shrink-0" />}
+                label={translate("composer.attach.files")}
+                onClick={() => {
+                  setPicking(false);
+                  fileRef.current?.click();
+                }}
+              />
+            )}
+            {canImportAudio && (
+              <ActionRow
+                icon={<AudioLines aria-hidden="true" className="size-4 shrink-0" />}
+                label={translate("composer.attach.audio")}
+                onClick={() => {
+                  setPicking(false);
+                  audioRef.current?.click();
+                }}
+              />
+            )}
+            {canImportAudio && micAvailable && hasDraft && (
+              <ActionRow
+                icon={<Mic aria-hidden="true" className="size-4 shrink-0" />}
+                label={translate("composer.mic.recordAria")}
+                onClick={() => {
+                  setPicking(false);
+                  recorder.start();
+                }}
+              />
+            )}
+            {canSetUpVoice && (
+              <ActionRow
+                icon={<Settings2 aria-hidden="true" className="size-4 shrink-0" />}
+                label={translate("composer.attach.setupVoice")}
+                onClick={() => {
+                  setPicking(false);
+                  onVoiceSettings();
+                }}
+              />
+            )}
           </AnchoredMenu>
           {!direct.active && forcingSend ? (
             // The pre-flight refused and the user is being offered the override. Labelled for what it
@@ -2137,14 +2187,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               {translate("composer.send.reallySend")}
             </Button>
           ) : micIsPrimary ? (
-            // THE MICROPHONE IS THE PRIMARY ACTION WHILE THE BOX IS EMPTY, and becomes Send the
-            // moment there is anything to send. It used to be a second, permanent control tucked
-            // inside the field beside the attach button — deliberately, to avoid a split primary
-            // action. The v1 beta said that reads the workflow wrong: you either dictate a message
-            // or you type one, and nobody dictates into the middle of a draft. So the field paid
-            // 36px of its width, on every render, for a control that is only ever wanted on an empty
-            // box. An empty box has no Send either (`send` refuses a blank value), so this branch
-            // takes over a button that could do nothing anyway — it replaces no capability.
+            // An empty draft gets the microphone. With text, dictation moves into Attach.
             <Button
               data-slot="composer-primary"
               size="icon"
@@ -2221,7 +2264,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           hand={hand}
           padClassName={blockPad}
           keyboardOpened={openedByKeyboard.current}
-          sends={handsFree && !hasDraft && noEcho === null}
+          sends={!recorder.fromFile && handsFree && !hasDraft && noEcho === null}
           engine={recorder.engine}
           failure={recorder.failure}
           onSendToHost={recorder.canSendToHost ? recorder.sendToHost : null}

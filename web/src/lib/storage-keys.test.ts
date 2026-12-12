@@ -53,6 +53,7 @@ const KEYS = new Map<string, KeyFate>([
   ["pastor:design:v1", { area: "local", prefix: false, fate: "kept", why: "preference" }],
   ["pastor:key-board:v1", { area: "local", prefix: false, fate: "kept", why: "preference, this phone's key layout" }],
   ["pastor:display-prefs:v4", { area: "local", prefix: false, fate: "kept", why: "preference" }],
+  ["pastor:dismissed-release:v1", { area: "local", prefix: false, fate: "kept", why: "public release version dismissed on this device" }],
   ["pastor:dash-prefs:v1", { area: "local", prefix: false, fate: "kept", why: "preference" }],
   ["pastor:locale:v1", { area: "local", prefix: false, fate: "kept", why: "preference" }],
   ["pastor:haptics:v1", { area: "local", prefix: false, fate: "kept", why: "preference" }],

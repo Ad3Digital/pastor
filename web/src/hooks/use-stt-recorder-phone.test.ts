@@ -22,7 +22,7 @@ vi.mock("@/lib/api", async (importOriginal) => ({
   },
 }));
 
-const pcm = vi.hoisted(() => ({ toPcm16k: vi.fn(), encodeWav16: vi.fn() }));
+const pcm = vi.hoisted(() => ({ PCM_SAMPLE_RATE: 16_000, toPcm16k: vi.fn(), encodeWav16: vi.fn() }));
 vi.mock("@/lib/stt-pcm", () => pcm);
 
 const phone = vi.hoisted(() => ({ transcribeOnPhone: vi.fn() }));

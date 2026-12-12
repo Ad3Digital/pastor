@@ -15,7 +15,7 @@ import {
   stepLine,
   type CardWaiting,
 } from "./chat-cards";
-import type { ChatItem, ChatToolCall } from "@/lib/chat-items";
+import { toolOf, type ChatItem, type ChatToolCall } from "@/lib/chat-items";
 import { testFileOpener } from "@/test/file-links";
 import { FileLinksProvider } from "./file-links";
 
@@ -142,6 +142,19 @@ describe("ToolCard", () => {
     expect(container.querySelector("pre")).toBeNull();
     await user.click(fold);
     expect(container.querySelector("pre")).toHaveTextContent("one two");
+  });
+
+  it("keeps truecolour across the output fold and leaves the text free of escapes", async () => {
+    const user = userEvent.setup();
+    const text = "header\n" + "line\n".repeat(9) + "resultado";
+    const command = toolOf({
+      kind: "tool", name: "bash", summary: "", call: { kind: "execute", command: "test" },
+      result: { text, sgr: [[0, "38;2;1;2;3"]] },
+    });
+    const { container } = render(<ToolCard tool={command} status="done" />);
+    await user.click(screen.getByRole("button", { expanded: false }));
+    expect(screen.getByText("resultado")).toHaveStyle({ color: "rgb(1, 2, 3)" });
+    expect(container.querySelector("pre")!.textContent).toBe(text.slice("header\n".length));
   });
 
   it("draws a read as one line with its range", () => {

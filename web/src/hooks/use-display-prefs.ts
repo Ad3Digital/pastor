@@ -13,7 +13,7 @@ export interface DisplayPrefs {
    *  INSIDE the wrap (lib/table-run.ts), so no-wrap is now only for output whose columns matter
    *  everywhere, such as a full-screen TUI. */
   wrap: boolean;
-  /** Font size in px for the mirror pre (default: 10, range: 9–16). */
+  /** Font size in px for the mirror pre (12 on phones, 10 otherwise, range 9–16). */
   fontSize: number;
   /**
    * Font size in px for the COMPOSER's draft field (default: 14, range: 13–16).
@@ -36,16 +36,9 @@ export interface DisplayPrefs {
    */
   draftFontSize: number;
   /**
-   * Font size in px for the CHAT stream's prose (default: 14, range: 12-20).
+   * Font size in px for the Chat stream's prose (16 on phones, 14 otherwise, range 12–20).
    *
-   * A third number and not the mirror's, for the same reason the draft has its own: the mirror is a
-   * grid of monospace cells you scan, and 10px is right for it; the stream is a page of prose you
-   * READ, and 10px prose is not text, it is a rumour. Sharing one knob would make every choice a
-   * compromise between a terminal and a paragraph.
-   *
-   * 14 is `text-sm`, exactly what the stream rendered before this setting existed, so an install
-   * that never opens it sees no change. The range runs UP further than the mirror's, because the
-   * reason to touch this one is eyesight rather than density.
+   * The reader can keep the terminal dense and independently choose a larger size for prose.
    */
   chatFontSize: number;
   /** Terminal mirror font family, as a key into FONT_STACKS (default: "system" — the app's own
@@ -245,6 +238,7 @@ const DEFAULTS: DisplayPrefs = {
   expandClippedReply: true,
   keepChat: KEEP_CHAT_DEFAULT,
 };
+const PHONE_DEFAULTS: DisplayPrefs = { ...DEFAULTS, fontSize: 12, chatFontSize: 16 };
 
 function readFontFamily(value: string | undefined): FontFamily {
   return value !== undefined && isFontFamily(value) ? value : DEFAULTS.fontFamily;
@@ -339,24 +333,26 @@ export function loadDisplayPrefs(): DisplayPrefs {
 }
 
 function loadPrefs(): DisplayPrefs {
+  // A phone needs readable prose at arm's length. Preserve every explicit choice, including
+  // small sizes. The short side identifies the same phone after a rotation.
+  const phone = globalThis.matchMedia?.("(pointer: coarse) and (max-width: 600px), (pointer: coarse) and (max-height: 500px)").matches;
+  const defaults = phone ? PHONE_DEFAULTS : DEFAULTS;
   try {
     const raw = typeof localStorage !== "undefined" ? localStorage.getItem(STORAGE_KEY) : null;
-    if (!raw) return DEFAULTS;
+    if (!raw) return defaults;
     const p = parseJsonObject(raw);
-    if (!p) return DEFAULTS;
+    if (!p) return defaults;
     const fontSize = asJsonNumber(p.fontSize);
     const draftFontSize = asJsonNumber(p.draftFontSize);
     const chatFontSize = asJsonNumber(p.chatFontSize);
     return {
       wrap: asJsonBoolean(p.wrap) ?? DEFAULTS.wrap,
-      fontSize: fontSize === undefined ? DEFAULTS.fontSize : clampFont(fontSize),
+      fontSize: fontSize === undefined ? defaults.fontSize : clampFont(fontSize),
       // Same independent-default rule as every field around it: a payload written before the draft
       // had its own size reads 14, which is the change this shipped. Nobody's mirror size moves.
       draftFontSize:
         draftFontSize === undefined ? DEFAULTS.draftFontSize : clampDraftFont(draftFontSize),
-      // And the same rule again: a payload written before Chat existed reads 14, which is the size
-      // the stream already had.
-      chatFontSize: chatFontSize === undefined ? DEFAULTS.chatFontSize : clampChatFont(chatFontSize),
+      chatFontSize: chatFontSize === undefined ? defaults.chatFontSize : clampChatFont(chatFontSize),
       // Same independent-default rule as the fields above it, so a payload written before the
       // family existed reads "system" — an existing install sees no change at all.
       fontFamily: readFontFamily(asJsonString(p.fontFamily)),
@@ -370,7 +366,7 @@ function loadPrefs(): DisplayPrefs {
       hand: readHand(asJsonString(p.hand)),
     };
   } catch {
-    return DEFAULTS;
+    return defaults;
   }
 }
 

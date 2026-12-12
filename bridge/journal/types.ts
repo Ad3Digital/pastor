@@ -66,6 +66,8 @@ export type TranscriptPart =
       call?: ToolCall;
       result?: {
         text: string;
+        /** SGR changes in the plain result, at UTF-16 offsets. No raw terminal escapes. */
+        sgr?: [offset: number, parameters: string][];
         truncated?: boolean;
         isError?: boolean;
         imageUrl?: string;

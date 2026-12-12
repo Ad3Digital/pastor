@@ -51,7 +51,7 @@ import {
   type RowReducer,
 } from "./reduce.ts";
 import { containedRealpath, exists, loadTail, readSinceFile, rootList, statFile } from "./files.ts";
-import { clamp, MAX_RESULT_CHARS, MAX_TEXT_CHARS, stripAnsi, summarizeToolInput } from "./text.ts";
+import { clamp, MAX_TEXT_CHARS, stripAnsi, summarizeToolInput, toolOutput } from "./text.ts";
 import { classifyToolCall } from "./tool-call.ts";
 import type {
   AgentSessionRef,
@@ -398,11 +398,13 @@ export function createGrokReducer(): RowReducer {
       // the input classified it, which still names the kind, the path and the command. Fold
       // something in the day grok's log records what a call DID.
       const id = typeof row.tool_call_id === "string" ? row.tool_call_id : "";
-      const resultText = stripAnsi(contentText(row.content));
+      const raw = contentText(row.content);
+      const resultText = stripAnsi(raw);
+      const result = toolOutput(raw, resultText);
       const target = pendingTools.get(id);
       if (target) {
         pendingTools.delete(id);
-        target.part.result = { ...clamp(resultText, MAX_RESULT_CHARS) };
+        target.part.result = result;
         // The mutation above landed in a turn that went out rows ago. Name it. The uuid is the one
         // the assistant row was emitted with — grok's assistant rows carry no `id`, so in practice
         // it is that row's `grokCursor` hash, which is never empty.
@@ -417,7 +419,7 @@ export function createGrokReducer(): RowReducer {
               kind: "tool",
               name: "result",
               summary: "",
-              result: { ...clamp(resultText, MAX_RESULT_CHARS) },
+              result,
             },
           ],
         });

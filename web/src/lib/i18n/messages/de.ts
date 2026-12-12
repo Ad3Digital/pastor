@@ -289,6 +289,8 @@ export const de: Dictionary = {
   "composer.attach.title": "Anhängen",
   "composer.attach.photos": "Fotos",
   "composer.attach.files": "Dateien",
+  "composer.attach.audio": "Audio transkribieren",
+  "composer.attach.setupVoice": "Spracheingabe einrichten",
   "composer.attach.listAria": "Anhänge",
   "composer.attach.removeAria": "{name} entfernen",
   "composer.attach.inFront": "Seine Markierung fehlt in Ihrem Text, daher setzt Senden {name} voran.",

@@ -12,15 +12,16 @@ import { useSttRecorder } from "./use-stt-recorder";
 // every path that ends the clip.
 
 interface TranscribeCall {
+  clip: Blob;
   signal: AbortSignal | undefined;
   resolve: (result: SttResult) => void;
 }
 const transcribe = vi.hoisted(() => ({ calls: new Array<TranscribeCall>() }));
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
-  transcribeAudio: (_clip: Blob, signal?: AbortSignal) =>
+  transcribeAudio: (clip: Blob, signal?: AbortSignal) =>
     new Promise<SttResult>((resolve, reject) => {
-      transcribe.calls.push({ signal, resolve });
+      transcribe.calls.push({ clip, signal, resolve });
       signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
     }),
 }));
@@ -75,7 +76,82 @@ beforeEach(() => {
   meters.available = true;
 });
 afterEach(() => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
   uninstallFakeMediaRecorder();
+});
+
+describe("mobile recordings and files", () => {
+  it("uses MP4 when WebKit lacks the static support probe", async () => {
+    class WebKitRecorder extends FakeMediaRecorder {}
+    Object.defineProperty(WebKitRecorder, "isTypeSupported", { value: undefined });
+    Object.defineProperty(globalThis, "MediaRecorder", { configurable: true, value: WebKitRecorder });
+    const { result } = setup();
+    const recorder = await begin(result);
+    act(() => recorder.finish());
+    expect(transcribe.calls[0]?.clip.type).toBe("audio/mp4");
+  });
+
+  it("tries MP4 on the same microphone after a WebM encoder refuses to start", async () => {
+    const mic = installFakeMediaRecorder();
+    vi.spyOn(FakeMediaRecorder.prototype, "start").mockImplementation(function (this: FakeMediaRecorder) {
+      if (this.mimeType.startsWith("audio/webm")) throw new Error("unsupported");
+      this.state = "recording";
+    });
+    const { result } = setup();
+    act(() => result.current.start());
+    await waitFor(() => expect(result.current.phase).toBe("recording"));
+    expect(mic.tracks).toHaveLength(1);
+    act(() => FakeMediaRecorder.instances.at(-1)?.finish());
+    expect(transcribe.calls[0]?.clip.type).toBe("audio/mp4");
+  });
+
+  it("closes the microphone when start throws for every supported container", async () => {
+    const mic = installFakeMediaRecorder();
+    vi.spyOn(FakeMediaRecorder.prototype, "start").mockImplementation(() => { throw new Error("failed"); });
+    const { result, onError } = setup();
+    act(() => result.current.start());
+    const stop = vi.spyOn(mic.tracks[0]!, "stop");
+    await waitFor(() => expect(onError).toHaveBeenCalledOnce());
+    expect(stop).toHaveBeenCalledOnce();
+    expect(result.current.phase).toBe("idle");
+    expect(transcribe.calls).toHaveLength(0);
+  });
+
+  it("recovers if a mobile recorder never emits stop", async () => {
+    const { result, onError } = setup();
+    const recorder = await begin(result);
+    vi.spyOn(recorder, "stop").mockImplementation(() => {});
+    vi.useFakeTimers();
+    act(() => result.current.stopAndSend());
+    act(() => vi.advanceTimersByTime(5001));
+    expect(onError).toHaveBeenCalledOnce();
+    expect(result.current.phase).toBe("idle");
+    expect(transcribe.calls).toHaveLength(0);
+  });
+
+  it("rejects empty, oversized and unrelated files before touching STT", () => {
+    const { result, onError } = setup();
+    for (const file of [
+      new File([], "empty.m4a"),
+      new File([new Uint8Array(8 * 1024 * 1024 + 1)], "huge.mp3"),
+      new File(["text"], "fake.mp3", { type: "text/plain" }),
+    ]) act(() => result.current.transcribeFile(file));
+    expect(onError).toHaveBeenCalledTimes(3);
+    expect(transcribe.calls).toHaveLength(0);
+    expect(result.current.phase).toBe("idle");
+  });
+
+  it("cancels a file on a pane change and drops any late response", async () => {
+    const { result, rerender, onTranscript } = setup();
+    act(() => result.current.transcribeFile(new File(["clip"], "a.m4a")));
+    await waitFor(() => expect(transcribe.calls).toHaveLength(1));
+    rerender({ paneKey: "b" });
+    expect(transcribe.calls[0]?.signal?.aborted).toBe(true);
+    await act(async () => transcribe.calls[0]?.resolve({ ok: true, text: "late" }));
+    expect(onTranscript).not.toHaveBeenCalled();
+    expect(result.current.phase).toBe("idle");
+  });
 });
 
 describe("useSttRecorder — discard while transcribing", () => {

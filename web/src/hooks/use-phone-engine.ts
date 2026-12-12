@@ -5,7 +5,6 @@ import {
   phoneEngineBlock,
   phoneEngineEnv,
   runSttProbe,
-  sttRecordingSupported,
   useSttEnginePreference,
   useSttProbeState,
 } from "@/lib/stt";
@@ -14,7 +13,7 @@ import {
  * How "On this phone" stands for the next clip (ADR 0096 Decision 1 and 12):
  *
  *  - `phone`   the device asked for it, this phone holds a model, the browser passed the worker's
- *              probe, and this browser can record. The clip runs here.
+ *              probe. Microphone availability is separate because the clip can be a file.
  *  - `paused`  the device asked for it and the browser can run it, but the copy is gone (the browser
  *              cleared it, or it was removed). The clip still runs here and fails with the reason,
  *              and the takeover offers Send to host as one tap. It never goes to the host by itself:
@@ -38,7 +37,7 @@ export function usePhoneEngineUse(): PhoneEngineUse {
   useEffect(() => {
     if (wanted && probe === "unknown") void runSttProbe();
   }, [wanted, probe]);
-  if (preference !== "phone" || model === undefined || !sttRecordingSupported()) return "host";
+  if (preference !== "phone" || model === undefined) return "host";
   if (phoneEngineBlock({ env: phoneEngineEnv(), probe, haveLocalModel: true, hostReady: false }) !== null) return "host";
   return model === null ? "paused" : "phone";
 }

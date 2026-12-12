@@ -276,6 +276,8 @@ export const zh: Dictionary = {
   "composer.attach.title": "添加附件",
   "composer.attach.photos": "照片",
   "composer.attach.files": "文件",
+  "composer.attach.audio": "转录音频",
+  "composer.attach.setupVoice": "设置语音输入",
   "composer.attach.listAria": "附件",
   "composer.attach.removeAria": "移除 {name}",
   "composer.attach.inFront": "其标记已从文本中移除，因此“发送”会将 {name} 置于最前。",

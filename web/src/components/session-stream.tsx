@@ -676,6 +676,12 @@ export function SessionStream({
           {t(explain)}
         </p>
       )}
+      {empty && !starting && status.kind === "empty" && (
+        <div role="status" className="flex items-center justify-center gap-2 py-16 text-sm text-muted-foreground">
+          {!feed.tried && <Loader2 aria-hidden className="size-4 animate-spin" />}
+          {t(feed.tried ? "history.unavailable.error" : "history.loading")}
+        </div>
+      )}
       {/* Nothing wrong, nothing said yet: one quiet line that says how to begin. `empty` alone is not
           this state: before the first answer lands the window is `empty` in the other sense, nobody
           has asked yet, and a screen that announces an absence it has not checked is a screen that

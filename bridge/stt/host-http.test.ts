@@ -4,10 +4,11 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, w
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { HOST } from "../host.ts";
 import type { CodexDetector, CodexSignIn } from "./codex-detect.ts";
 import { CODEX_CONSENT_ID } from "./codex-setup.ts";
 import { createSttSettingsReader, sttSettingsPath, type SttChangeStamp, type SttSettingsDocument, type SttWireIdentity } from "./config.ts";
-import { parseSttHostRequest, sttHostGet, sttHostPut, sttHostSetup, sttHostStatus, type SttHostRouteDeps } from "./host-http.ts";
+import { locateCodexBin, parseSttHostRequest, sttHostGet, sttHostPut, sttHostSetup, sttHostStatus, type SttHostRouteDeps } from "./host-http.ts";
 import type { SttProvider } from "./provider.ts";
 import { createWhistleModelStore, resetWhistleModelState, type WhistleModelPin } from "./whistle-model.ts";
 import { WHISTLE_MODEL } from "./whistle-pins.ts";
@@ -103,6 +104,18 @@ const provider = (id: string, available = true, reason?: string): SttProvider =>
 });
 
 describe("GET /api/stt/host", () => {
+  test("setup can find a moved Codex without changing the provider or overriding a working pin", () => {
+    const moved = join(stateDir, HOST.platform === "win32" ? "codex.exe" : "codex");
+    const pinned = join(stateDir, HOST.platform === "win32" ? "old.exe" : "old");
+    seed({ provider: "codex", codexBin: pinned, wireIdentity: "honest" });
+    const before = sttJson();
+    writeFileSync(moved, "", { mode: 0o755 });
+    expect(locateCodexBin(stateDir, { PATH: stateDir })).toBe(moved);
+    expect(sttJson()).toBe(before);
+    writeFileSync(pinned, "", { mode: 0o755 });
+    expect(locateCodexBin(stateDir, { PATH: stateDir })).toBe(pinned);
+  });
+
   test("nothing configured: none, and the three choices with their own reasons", async () => {
     const h = harness({ codex: { state: "signed-out", codexBin: CODEX } });
     expect(await (await sttHostGet(h.deps)).json()).toEqual({
@@ -222,7 +235,7 @@ describe("PUT /api/stt/host", () => {
       expect(h.codex.asked[0]).toBe(true);
       expect(h.probes).toEqual([CODEX]);
       expect(JSON.parse(sttJson()!)).toEqual({ provider: "codex", codexBin: CODEX, wireIdentity: identity });
-      if (process.platform !== "win32") expect(statSync(sttSettingsPath(stateDir)).mode & 0o777).toBe(0o600);
+      if (HOST.platform !== "win32") expect(statSync(sttSettingsPath(stateDir)).mode & 0o777).toBe(0o600);
       expect(readdirSync(stateDir).filter((name) => name.endsWith(".tmp"))).toEqual([]);
       expect(await result.response.json()).toMatchObject({ identity, configuredBy: "file" });
       // The bridge's own reader takes it with no restart.

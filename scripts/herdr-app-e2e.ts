@@ -13,7 +13,9 @@
 // named pipe on Windows, and a real shell echoing what was typed. `.github/workflows/herdr-app.yml`
 // runs it on Windows and Linux. With no herdr-core installed it says so and exits 2, never 0.
 
+import { HOST } from "../bridge/host.ts";
 import { herdrAppMuxFactory } from "../bridge/mux/herdr-app/adapter.ts";
+import { typeIntoFreshShell } from "../bridge/server.ts";
 import { hcSessionEnv, machineHcProbe, resolveHcBinary } from "../bridge/mux/herdr-app/client.ts";
 import type { MuxAdapter } from "../bridge/mux/types.ts";
 
@@ -91,6 +93,33 @@ async function drive(adapter: MuxAdapter): Promise<void> {
   const refused = await adapter.sendKeys(pane.paneId, ["?"]);
   if (refused.ok || refused.reason !== "refused") throw new Error("a key herdr-core has no name for was not refused");
   console.log("   ✓ a key was pressed, and a key hc cannot press was refused");
+
+  const created = await adapter.createSpace({ label: "Mobile / teste", cwd: process.cwd() });
+  if (!created.ok) throw new Error(created.detail);
+  const sibling = await adapter.createTab({ spaceId: created.value.spaceId, label: "Codex" });
+  if (!sibling.ok) throw new Error(sibling.detail);
+  const added = (await adapter.snapshot()).panes.filter((p) => p.spaceId === created.value.spaceId);
+  if (added.length !== 2 || !added.some((p) => p.tabLabel === "Codex" && p.spaceLabel === "Mobile / teste")) {
+    throw new Error("the phone's new space and tab did not survive a fresh list");
+  }
+  // The same shell readiness and submit path that starts the selected agent, with an
+  // inert command in its place. No real harness, credentials or network are needed.
+  const marker = "pastor-colour";
+  const command = HOST.platform === "win32" ? "echo pastor-colour" : "printf '\\033[38;2;17;52;91mpastor-colour\\033[0m\\n'";
+  const launch = await typeIntoFreshShell(adapter, sibling.value.paneId, command);
+  if (!launch.ok) throw new Error(launch.error);
+  await awaitEcho(adapter, sibling.value.paneId, marker, 2);
+  if (HOST.platform !== "win32") {
+    const styled = await adapter.readGrid(sibling.value.paneId, { scope: "recent", lines: 80, styling: "preserve" });
+    if (!styled.ok || !styled.value.text.includes("\x1b[38;2;17;52;91m" + marker)) {
+      throw new Error("the new terminal lost the shell's truecolour output");
+    }
+  }
+  for (const addedPane of added) {
+    const close = await adapter.closePane(addedPane.paneId);
+    if (!close.ok) throw new Error(close.detail);
+  }
+  console.log("   ✓ a phone launch opens its own space and tab, runs a command and reads the result");
 
   const changes: string[] = [];
   const watch = adapter.watch({

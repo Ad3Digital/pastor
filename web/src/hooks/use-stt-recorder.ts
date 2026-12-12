@@ -4,16 +4,18 @@ import * as api from "@/lib/api";
 import { createAudioMeter, type AudioMeter } from "@/lib/audio-meter";
 import { t } from "@/lib/i18n";
 import {
+  audioDurationMs,
+  audioFileType,
   MAX_STT_AUDIO_BYTES,
   noteSttProbe,
-  pickRecordingMimeType,
+  recordingMimeTypes,
   recordingLimitMs,
   requestedRecordingBitrate,
   sttErrorMessage,
   transcribeOnPhone,
   type SttEngineChoice,
 } from "@/lib/stt";
-import { encodeWav16, toPcm16k } from "@/lib/stt-pcm";
+import { encodeWav16, PCM_SAMPLE_RATE, toPcm16k } from "@/lib/stt-pcm";
 import type { SttCapability } from "@/lib/types";
 
 /**
@@ -44,6 +46,9 @@ export interface SttRecorder {
   busy: boolean;
   /** Ask for the microphone and start. A no-op unless idle. */
   start: () => void;
+  /** Import one recording without asking for microphone permission. */
+  transcribeFile: (file: File) => void;
+  fromFile: boolean;
   /** Stop and transcribe. A no-op unless recording. */
   stopAndSend: () => void;
   /**
@@ -73,6 +78,8 @@ interface SttRecorderOptions {
    *  device, the idle pause. Arming survives none of them. */
   suspended: boolean;
   onTranscript: (text: string) => void;
+  /** Files are always reviewed, including when hands-free sending is enabled. */
+  onFileTranscript?: (text: string) => void;
   onError: (message: string) => void;
   /** Which engine the next clip uses. Read when the clip starts, so a change mid-clip does not move it. Default `host`. */
   engine?: SttEngineChoice;
@@ -83,6 +90,23 @@ interface SttRecorderOptions {
 function elapsedLabel(ms: number): string {
   const seconds = Math.floor(ms / 1000);
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+/** A supported container can still fail at start, e.g. when WebKit rejects the encoder
+ *  settings. Recorder events are queued tasks, so listeners can bind in this same turn. */
+function startRecorder(stream: MediaStream, types: readonly string[]) {
+  for (const mimeType of types) {
+    for (const options of [{ mimeType, audioBitsPerSecond: requestedRecordingBitrate(mimeType) }, { mimeType }]) {
+      try {
+        const recorder = new MediaRecorder(stream, options);
+        recorder.start(1000);
+        return { recorder, mimeType };
+      } catch {
+        // Try without a bitrate hint, then the next supported container on the same stream.
+      }
+    }
+  }
+  return null;
 }
 
 /**
@@ -109,6 +133,7 @@ export function useSttRecorder({
   paneKey,
   suspended,
   onTranscript,
+  onFileTranscript = onTranscript,
   onError,
   engine = "host",
   host = null,
@@ -134,8 +159,11 @@ export function useSttRecorder({
   // Latest-value refs for the two callbacks: they are re-created every render by the composer, and
   // naming them as effect dependencies would tear down the lifecycle listeners on every poll.
   const onTranscriptRef = useRef(onTranscript);
+  const onFileTranscriptRef = useRef(onFileTranscript);
+  const fileRef = useRef(false);
   const onErrorRef = useRef(onError);
   onTranscriptRef.current = onTranscript;
+  onFileTranscriptRef.current = onFileTranscript;
   onErrorRef.current = onError;
   const engineOptionRef = useRef(engine);
   const hostRef = useRef(host);
@@ -220,6 +248,8 @@ export function useSttRecorder({
     chunksRef.current = [];
     bytesRef.current = 0;
     clipRef.current = null;
+    fileRef.current = false;
+    clipMsRef.current = 0;
     const recorder = recorderRef.current;
     recorderRef.current = null;
     if (recorder && recorder.state !== "inactive") {
@@ -249,13 +279,46 @@ export function useSttRecorder({
   /** The end of a clip that produced words: trim, hand over, or say nothing was heard. */
   function finishWith(rawText: string): void {
     const text = rawText.trim();
+    const accept = fileRef.current ? onFileTranscriptRef.current : onTranscriptRef.current;
     teardown(true);
     if (text === "") {
       onErrorRef.current(t("stt.error.noSpeechHeard"));
       return;
     }
-    onTranscriptRef.current(text);
+    accept(text);
   }
+
+  const transcribeFile = useCallback((file: File) => {
+    if (!enabled || suspended || phaseRef.current !== "idle") return;
+    const type = audioFileType(file);
+    if (!type) return onErrorRef.current(t("stt.error.badFormat"));
+    if (!file.size) return onErrorRef.current(t("stt.error.nothingRecorded"));
+    if (file.size > MAX_STT_AUDIO_BYTES) return onErrorRef.current(t("stt.error.tooLong"));
+    const operation = new AbortController();
+    operationRef.current = operation;
+    fileRef.current = true;
+    engineRef.current = engineOptionRef.current;
+    setClipEngine(engineRef.current);
+    setPhaseNow("transcribing");
+    // Send only the bytes and container. File names stay on the device.
+    const clip = file.slice(0, file.size, type);
+    void (async () => {
+      let duration: number | null;
+      try {
+        duration = await audioDurationMs(clip, operation.signal);
+      } catch {
+        fail(operation, t("stt.error.phone.undecodable"));
+        return;
+      }
+      if (!isCurrent(operation)) return;
+      clipMsRef.current = duration ?? 0;
+      if (clipMsRef.current > recordingLimitMs(engineRef.current, hostRef.current)) {
+        fail(operation, t("stt.error.tooLong"));
+        return;
+      }
+      void transcribe(operation, clip);
+    })();
+  }, [enabled, suspended]);
 
   async function transcribe(operation: AbortController, clip: Blob): Promise<void> {
     if (!isCurrent(operation)) return;
@@ -274,6 +337,10 @@ export function useSttRecorder({
       return;
     }
     if (!isCurrent(operation)) return;
+    if (pcm.length > PCM_SAMPLE_RATE * recordingLimitMs("phone", null) / 1000) {
+      fail(operation, t("stt.error.tooLong"));
+      return;
+    }
     const result = await transcribeOnPhone(pcm, operation.signal);
     if (!isCurrent(operation)) return;
     if (!result.ok) {
@@ -306,7 +373,13 @@ export function useSttRecorder({
         return;
       }
       try {
-        body = encodeWav16(await toPcm16k(clip));
+        const pcm = await toPcm16k(clip);
+        if (!isCurrent(operation)) return;
+        if (pcm.length > PCM_SAMPLE_RATE * (cap + 1500) / 1000) {
+          fail(operation, t("stt.error.tooLong"));
+          return;
+        }
+        body = encodeWav16(pcm);
       } catch {
         fail(operation, t("stt.error.phone.undecodable"));
         return;
@@ -358,6 +431,8 @@ export function useSttRecorder({
     // mic cannot start a new clip on top of the one being finalised.
     setPhaseNow("transcribing");
     try {
+      // Release the mic even if a mobile interruption prevents the final stop event.
+      hardStopRef.current = setTimeout(() => fail(operation, t("stt.error.recordingFailed")), 5000);
       recorder.stop();
     } catch {
       fail(operation, t("stt.error.recordingFailed"));
@@ -366,8 +441,8 @@ export function useSttRecorder({
 
   const start = useCallback(() => {
     if (!enabled || phaseRef.current !== "idle") return;
-    const mimeType = pickRecordingMimeType();
-    if (mimeType === null || !navigator.mediaDevices?.getUserMedia) {
+    const types = recordingMimeTypes();
+    if (!types.length || !navigator.mediaDevices?.getUserMedia) {
       onErrorRef.current(t("stt.error.unsupportedBrowser"));
       return;
     }
@@ -397,22 +472,12 @@ export function useSttRecorder({
       }
       streamRef.current = stream;
       levelMeter?.attach(stream);
-      let recorder: MediaRecorder;
-      try {
-        recorder = new MediaRecorder(stream, {
-          mimeType,
-          audioBitsPerSecond: requestedRecordingBitrate(mimeType),
-        });
-      } catch {
-        // Some browsers accept the container but reject the bitrate hint. Retry once without it; a
-        // second failure is a browser that cannot record what it said it supports.
-        try {
-          recorder = new MediaRecorder(stream, { mimeType });
-        } catch {
-          fail(operation, t("stt.error.unsupportedBrowser"));
-          return;
-        }
+      const started = startRecorder(stream, types);
+      if (!started) {
+        fail(operation, t("stt.error.recordingFailed"));
+        return;
       }
+      const { recorder, mimeType } = started;
       recorderRef.current = recorder;
       chunksRef.current = [];
       bytesRef.current = 0;
@@ -440,7 +505,8 @@ export function useSttRecorder({
         chunksRef.current = [];
         bytesRef.current = 0;
         clipMsRef.current = Date.now() - startedAtRef.current;
-        const clip = new Blob(chunks, { type: mimeType });
+        const type = chunks[0]?.type || recorder.mimeType || mimeType;
+        const clip = new Blob(chunks, { type: type.replace(/^video\/(mp4|webm)\b/i, "audio/$1") });
         if (clip.size === 0) {
           fail(operation, t("stt.error.nothingRecorded"));
           return;
@@ -454,7 +520,6 @@ export function useSttRecorder({
       startedAtRef.current = Date.now();
       // A timeslice, so `bytesRef` grows during the recording and the size refusal above can fire
       // before five minutes of audio exist rather than after.
-      recorder.start(1000);
       setPhaseNow("recording");
       void acquireWakeLock(operation);
       tickRef.current = setInterval(() => {
@@ -508,6 +573,8 @@ export function useSttRecorder({
     sendToHost,
     busy: phase !== "idle",
     start,
+    transcribeFile,
+    fromFile: fileRef.current,
     stopAndSend,
     discard,
     meter,

@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 
 import { HerdrAppMux } from "./adapter.ts";
+import { FakeHc } from "./fixture.ts";
+import { firstPaint, withPaint } from "./paint.ts";
 
 import type { JsonObject, JsonValue } from "../../json.ts";
 import {
@@ -30,6 +32,11 @@ class ScriptedWire implements HcWire {
   readonly answers = new Map<string, JsonValue | HcError>();
   handlers: HcStreamHandlers | null = null;
   closed = 0;
+  paint: ReturnType<typeof firstPaint> = null;
+
+  observe() {
+    return Promise.resolve(this.paint);
+  }
 
   call(method: string, params: JsonObject, options: HcCallOptions = {}): Promise<JsonValue> {
     this.calls.push({ method, params, own: options.own === true });
@@ -133,6 +140,72 @@ describe("text goes in together with Enter", () => {
 });
 
 describe("reading the core's records", () => {
+  test("a missing listing is a failed poll, not an empty herd", async () => {
+    const wire = new ScriptedWire();
+    await expect(new HcClient(wire).listTerminals()).rejects.toThrow("terminal list");
+    wire.answers.set("terminal.list", { terminals: [] });
+    await expect(new HcClient(wire).listTerminals()).resolves.toEqual([]);
+  });
+
+  test("a broken connection gets one new list read, but a core refusal is final", async () => {
+    class BrokenWire extends ScriptedWire {
+      attempts = 0;
+      override call(method: string, params: JsonObject, options?: HcCallOptions) {
+        if (++this.attempts === 1) return Promise.reject(new Error("connection lost"));
+        return super.call(method, params, options);
+      }
+    }
+    const wire = new BrokenWire();
+    wire.answers.set("terminal.list", { terminals: [LIVE] });
+    const client = new HcClient(wire);
+    await expect(client.listTerminals()).resolves.toHaveLength(1);
+    expect(wire.attempts).toBe(2);
+    wire.answers.set("terminal.list", new HcError("blocked", "blocked"));
+    await expect(client.listTerminals()).rejects.toThrow("blocked");
+    expect(wire.attempts).toBe(3);
+  });
+
+  test("an alternate screen keeps its own colours and never asks hc to scroll it", async () => {
+    const wire = new ScriptedWire();
+    const frame = "\x1b[3g\x1b[Hsecret\x1b[1;1H\x1b[0m\x1b[?1049h\x1b[3g\x1b[9G\x1bH\x1b[H" +
+      "\x1b[38;2;90;60;12mOlá\x1b[0m\r\nteste\x1b[2;6H\x1b[0m\x1b]2;title\x07";
+    wire.paint = firstPaint(frame);
+    wire.answers.set("terminal.read", { text: "Olá\nteste", complete: true });
+    const client = new HcClient(wire);
+    await expect(client.readTerminal("t7", 200, "preserve")).resolves.toEqual({
+      text: "\x1b[38;2;90;60;12mOlá\x1b[0m\nteste", complete: false,
+    });
+    expect(wire.calls[0]?.params.lines).toBe(0);
+    await expect(client.readTerminal("t7", 0, "strip")).resolves.toEqual({ text: "Olá\nteste", complete: true });
+  });
+
+  test("match scrollback, wraps and padding without importing control bytes or a different screen", () => {
+    const frame = "\x1b[H\x1b[2J\x1b[32mbefore\x1b[0m\r\n\n\n\x1b[H\x1b[2J\x1b[3g\x1b[H" +
+      "\x1b[38;5;4mcell \x1b[0m\r\nphone\x1b[48;5;2m  \x1b[0m\x1b[2;6H\x1b[0m";
+    expect(firstPaint(frame.slice(0, -1))).toBeNull();
+    const paint = firstPaint(frame)!;
+    expect(withPaint("before\ncell phone", paint)).toBe("\x1b[32mbefore\x1b[0m\n\x1b[38;5;4mcell \x1b[0mphone\x1b[48;5;2m\x1b[0m");
+    expect(withPaint("different", paint)).toBe("different");
+    expect(withPaint("cell phone", { ...paint, rows: ["\x1b]52;clipboard\x07cell phone"] })).toBe("cell phone");
+    expect(withPaint("\x1b[33mnative", paint)).toBe("\x1b[33mnative");
+  });
+
+  test("a slow history read falls back to a fresh viewport, never to cached output", async () => {
+    class BusyWire extends ScriptedWire {
+      override call(method: string, params: JsonObject, options?: HcCallOptions) {
+        if (params.lines !== 0) {
+          expect(options?.own).toBe(true);
+          return Promise.reject(new HcError("cancelled", "timeout"));
+        }
+        return super.call(method, params, options);
+      }
+    }
+    const wire = new BusyWire();
+    wire.answers.set("terminal.read", { text: "still here" });
+    const client = new HcClient(wire);
+    await expect(client.readTerminal("t7", 200, "preserve")).resolves.toEqual({ text: "still here", complete: false });
+  });
+
   test("styled grids request ANSI and plain grids omit the format", async () => {
     const { wire, client } = clientAt({ now: 0 });
     const mux = new HerdrAppMux(client);
@@ -197,6 +270,50 @@ describe("reading the core's records", () => {
     expect(parseHcStatus("")).toBeNull();
     expect(parseHcStatus("hc: cannot reach the core")).toBeNull();
     expect(parseHcStatus('{"version":"0.1.22"}')).toBeNull();
+  });
+});
+
+describe("phone launches", () => {
+  test("allocate a local shell without an agent argument or parent, and reject a remote result", async () => {
+    const wire = new ScriptedWire();
+    const client = new HcClient(wire);
+    const labels = { "pastor.space": "sp0" };
+    wire.answers.set("terminal.run", LIVE);
+    await client.runShell("/work/olá", labels);
+    expect(wire.calls).toEqual([{
+      method: "terminal.run", own: true, params: { labels, cwd: "/work/olá", no_parent: true, no_notify: true },
+    }]);
+    wire.answers.set("terminal.run", { ...LIVE, address: "other/t7" });
+    await expect(client.runShell(undefined, labels)).rejects.toThrow("local terminal");
+    expect(wire.calls[1]?.params.cwd).toBeUndefined();
+  });
+
+  test("a failed allocation cleans up an unlabelled shell but leaves a desktop assignment alone", async () => {
+    const wire = new ScriptedWire();
+    const mux = new HerdrAppMux(new HcClient(wire));
+    wire.answers.set("terminal.run", LIVE);
+    await expect(mux.createSpace({ cwd: "/work" })).resolves.toMatchObject({ ok: false, reason: "refused" });
+    wire.answers.set("terminal.run", { ...LIVE, address: "t8", labels: { "herdr.space": "desktop" } });
+    await expect(mux.createSpace({ cwd: "/work" })).resolves.toMatchObject({ ok: false, reason: "refused" });
+    expect(wire.calls.map((c) => c.method)).toEqual(["terminal.run", "terminal.kill", "terminal.run"]);
+    expect(wire.calls[1]?.params).toEqual({ terminal: "t7" });
+  });
+
+  test("the new space and its sibling survive a fresh listing, even after the first pane closes", async () => {
+    const fake = new FakeHc();
+    const mux = new HerdrAppMux(fake);
+    const created = await mux.createSpace({ label: "Aula / José", cwd: "/work" });
+    if (!created.ok) throw new Error(created.detail);
+    const { spaceId, paneId } = created.value;
+    const tab = await mux.createTab({ spaceId, label: "Codex", cwd: "" });
+    if (!tab.ok) throw new Error(tab.detail);
+    expect(tab.value.cwd).toBe("/work");
+    await mux.closePane(paneId);
+    expect((await mux.snapshot()).panes).toContainEqual(expect.objectContaining({
+      paneId: tab.value.paneId, spaceId, spaceLabel: "Aula / José", tabLabel: "Codex", focused: false,
+    }));
+    await mux.closePane(tab.value.paneId);
+    await expect(mux.createTab({ spaceId })).resolves.toMatchObject({ ok: false, reason: "gone" });
   });
 });
 

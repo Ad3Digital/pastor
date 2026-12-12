@@ -168,6 +168,29 @@ describe("useChatWindow", () => {
     expect(result.current.window.entries).toEqual([]);
     expect(result.current.window.status.kind).toBe("empty");
   });
+
+  it("does not wait for a slow pane or merge its late answer into the next pane", async () => {
+    let release!: () => void;
+    const slow = new Promise<void>((resolve) => { release = resolve; });
+    const started = vi.fn();
+    server.use(http.get(/\/api\/pane\/[^/]+\/chat/, async ({ request }) => {
+      if (decodeURIComponent(request.url).includes("w1:p1")) {
+        started();
+        await slow;
+        return HttpResponse.json(firstPage);
+      }
+      return HttpResponse.json({ ...firstPage, paneId: "w2:p1", upserts: [entry("b", BASE, "new")] });
+    }));
+    const { result, rerender } = renderHook(
+      ({ paneId }) => useChatWindow({ paneId, enabled: true }),
+      { initialProps: { paneId: "w1:p1" } },
+    );
+    await waitFor(() => expect(started).toHaveBeenCalled());
+    rerender({ paneId: "w2:p1" });
+    await waitFor(() => expect(result.current.window.entries[0]?.uuid).toBe("b"));
+    await act(async () => release());
+    expect(result.current.window.entries.map((e) => e.uuid)).toEqual(["b"]);
+  });
 });
 
 // ── THE SAVED COPY (M46 spec 09, lib/chat-tail.ts) ────────────────────────────

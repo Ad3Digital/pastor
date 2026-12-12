@@ -3,12 +3,34 @@
 // kind, so a field that slips out of the walk is a red test, not a key on a phone. Placeholders only.
 import { describe, expect, test } from "bun:test";
 import type { ToolCall } from "./tool-call.ts";
-import { redactEntry } from "./text.ts";
+import { MAX_RESULT_CHARS, redactEntry, toolOutput } from "./text.ts";
 import type { TranscriptEntry, TranscriptPart } from "./types.ts";
 
 const key = `sk-test-placeholder-${"0".repeat(40)}`;
 const masked = `sk-t${"•".repeat(key.length - 4)}`;
 const has = (s: string) => `x ${s} y`;
+
+describe("command colours", () => {
+  test("keeps numeric styles at plain UTF-16 offsets, never terminal actions", () => {
+    const raw = "📱\x1b[38:2::1:2:3mOlá\x1b[0m\x1b[2J\x1b]52;c;payload\x07!";
+    expect(toolOutput(raw)).toEqual({ text: "📱Olá!", sgr: [[2, "38:2::1:2:3"], [5, "0"]] });
+    expect(toolOutput("\x1b]8;;https://example.org\x1b\\link\x1b]8;;\x1b\\")).toEqual({ text: "link" });
+  });
+
+  test("caps invisible data and ignores codes after truncation", () => {
+    expect(toolOutput("\x1b[31m".repeat(200) + "x")).toEqual({ text: "x" });
+    const full = "x".repeat(MAX_RESULT_CHARS);
+    expect(toolOutput(full + "\x1b[31my")).toEqual({ text: full, truncated: true });
+  });
+
+  test("a style inside a secret does not split the text the mask sees", () => {
+    const result = toolOutput(key.slice(0, 9) + "\x1b[31m" + key.slice(9));
+    const entry: TranscriptEntry = {
+      uuid: "u", ts: "", role: "assistant", parts: [{ kind: "tool", name: "bash", summary: "", result }],
+    };
+    expect(redactEntry(entry).parts[0]).toMatchObject({ result: { text: masked, sgr: [[9, "31"]] } });
+  });
+});
 
 function toolPart(call: ToolCall): TranscriptPart {
   return { kind: "tool", name: "Tool", id: "call-1", summary: "s", call };

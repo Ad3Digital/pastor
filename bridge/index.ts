@@ -209,10 +209,6 @@ import { pastorVersion, pastorVersionBare } from "./version.ts";
 
 // How often the registry rescans the filesystem for sessions that appeared/disappeared after boot.
 const SESSION_REFRESH_MS = 15_000;
-// Upstream release check cadence. Releases are rare, so poll every few hours; the first check is
-// delayed so we never probe the network mid-boot.
-const UPDATE_FIRST_DELAY_MS = 90_000;
-const UPDATE_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
 // Entry point: resolve config, wire the pieces, start polling and serving.
 //
@@ -1064,8 +1060,10 @@ const updateTick = () =>
     },
   });
 
-// First check delayed (don't probe mid-boot); then every few hours. unref() so neither timer holds
-// the process open; both cleared on shutdown.
+// One release check serves all paired devices. Populate the notice soon after boot, then
+// hourly. Peers also run a preflight on this tick, so keep both of their existing delays.
+const UPDATE_FIRST_DELAY_MS = crew.mode === "peer" ? 90_000 : 15_000;
+const UPDATE_INTERVAL_MS = (crew.mode === "peer" ? 6 : 1) * 60 * 60 * 1000;
 const updateFirstCheck = setTimeout(updateTick, UPDATE_FIRST_DELAY_MS);
 updateFirstCheck.unref();
 const updateTimer = setInterval(updateTick, UPDATE_INTERVAL_MS);

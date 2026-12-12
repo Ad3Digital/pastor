@@ -287,6 +287,8 @@ export const es: Dictionary = {
   "composer.attach.title": "Adjuntar",
   "composer.attach.photos": "Fotos",
   "composer.attach.files": "Archivos",
+  "composer.attach.audio": "Transcribir audio",
+  "composer.attach.setupVoice": "Configurar voz",
   "composer.attach.listAria": "Adjuntos",
   "composer.attach.removeAria": "Quitar {name}",
   "composer.attach.inFront": "Su marcador ya no está en el texto, por lo que Enviar antepone {name}.",

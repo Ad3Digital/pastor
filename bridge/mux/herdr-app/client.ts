@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 
 import { HOST, hostFor } from "../../host.ts";
 import type { JsonObject, JsonValue } from "../../json.ts";
+import { firstPaint, withPaint, type FirstPaint } from "./paint.ts";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // herdr-core (`hc`), the program under the Herdr app — the TRANSPORT. This is the only file that
@@ -146,6 +147,8 @@ export interface HcWire {
   call(method: string, params: JsonObject, options?: HcCallOptions): Promise<JsonValue>;
   /** Send one request and hand every line that comes back to `handlers`, until closed. */
   stream(method: string, params: JsonObject, handlers: HcStreamHandlers): HcStream;
+  /** An old core's optional source of colour, only for the open mirror. */
+  observe?(address: string, lines: number): Promise<FirstPaint | null>;
 }
 
 /** The handle a stream or a subscription hands back. `close()` is idempotent. */
@@ -243,7 +246,13 @@ export class HcClient {
 
   /** Every terminal the core knows that is still running, this machine's and linked machines'. */
   async listTerminals(): Promise<WireTerminal[]> {
-    const answer = asObject(await this.read("terminal.list", {}));
+    // The transport retires a broken child. Retry this read on its replacement before marking
+    // every panel disconnected. Never replay a write or a refusal from the core.
+    const answer = asObject(await this.read("terminal.list", {}).catch((err) => {
+      if (err instanceof HcError) throw err;
+      return this.read("terminal.list", {});
+    }));
+    if (!Array.isArray(answer.terminals)) throw new Error("herdr-core did not return a terminal list");
     return asArray(answer.terminals)
       .map((entry) => parseTerminal(entry))
       .filter((terminal) => terminal.address !== "");
@@ -255,12 +264,48 @@ export class HcClient {
     return terminal;
   }
 
+  /** Allocate only a fresh shell. The launch route owns the allowlist, the readiness check and the command. */
+  async runShell(cwd: string | undefined, labels: HcLabels): Promise<WireTerminal> {
+    const params: JsonObject = { no_parent: true, no_notify: true, labels: { ...labels } };
+    if (cwd !== undefined) params.cwd = cwd;
+    const answer = await this.wire.call("terminal.run", params, { own: true, timeoutMs: HC_WRITE_TIMEOUT_MS });
+    const terminal = parseTerminal(answer);
+    if (terminal.state !== "live" || !/^t[a-z0-9]+$/u.test(terminal.address)) {
+      throw new HcError("spawn_failed", "herdr-core did not return a live local terminal");
+    }
+    return terminal;
+  }
+
   /** The screen, plus `lines` of history above it. Older cores ignore the optional ANSI format. */
   async readTerminal(address: string, lines: number, styling: "preserve" | "strip"): Promise<WireRead> {
-    const params: JsonObject = { terminal: address, lines: Math.max(0, Math.trunc(lines)) };
-    if (styling === "preserve") params.format = "ansi";
-    const answer = asObject(await this.read("terminal.read", params));
-    return { text: str(answer, "text"), complete: answer.complete !== false };
+    const history = Math.max(0, Math.trunc(lines));
+    const styled = styling === "preserve";
+    const paint = styled && history > 0 ? await this.wire.observe?.(address, history) : null;
+    // On an alternate screen, asking hc for history can drive the app's scroll keys for seconds.
+    // Ask for just the visible screen. Slow history reads also get their own connection so they
+    // cannot block terminal.list or take down another pane when they time out.
+    const count = paint?.alternate ? 0 : history;
+    const read = async (n: number): Promise<WireRead> => {
+      const params: JsonObject = { terminal: address, lines: n };
+      if (styled) params.format = "ansi";
+      const answer = asObject(await this.wire.call("terminal.read", params, { own: n > 0, timeoutMs: this.timeoutMs }));
+      if (typeof answer.text !== "string") throw new Error("herdr-core did not return the terminal screen");
+      return { text: answer.text, complete: answer.complete !== false && n === history };
+    };
+    let grid: WireRead;
+    try {
+      grid = await read(count);
+    } catch (err) {
+      if (count === 0 || (err instanceof HcError && err.kind !== "cancelled" && err.kind !== "unavailable")) throw err;
+      grid = await read(0);
+    }
+    if (styled && history > 0 && grid.text.trim() === "") {
+      // A clear and the next paint are separate writes. Never substitute a stale screen for a
+      // legitimately empty terminal, especially on the reply route's pre-flight.
+      await Bun.sleep(80);
+      grid = await read(0);
+    }
+    return paint ? { ...grid, text: withPaint(grid.text, paint) } : grid;
   }
 
   /**
@@ -382,7 +427,7 @@ export class HcClient {
  */
 export type HcRpc = Pick<
   HcClient,
-  "hello" | "listTerminals" | "getTerminal" | "readTerminal" | "typeText" | "pressKeys" | "submitText" | "killTerminal" | "subscribe"
+  "hello" | "listTerminals" | "getTerminal" | "runShell" | "readTerminal" | "typeText" | "pressKeys" | "submitText" | "killTerminal" | "subscribe"
 >;
 
 // ── Finding and running hc ───────────────────────────────────────────────────
@@ -547,6 +592,32 @@ export class SpawnHcWire implements HcWire {
     if (binary === null) return Promise.reject(new Error(NO_HC_BINARY));
     const timeoutMs = options.timeoutMs ?? DEFAULT_HC_TIMEOUT_MS;
     return options.own === true ? this.callOwn(binary, method, params, timeoutMs) : this.callShared(binary, method, params, timeoutMs);
+  }
+
+  async observe(address: string, lines: number): Promise<FirstPaint | null> {
+    if (this.binary === null || !/^t[a-z0-9]+$/u.test(address)) return null;
+    try {
+      const child = Bun.spawn([this.binary, "attach", "--observe", "--history", String(lines), address], {
+        env: this.env, stdin: "ignore", stdout: "pipe", stderr: "ignore", windowsHide: true,
+      });
+      const timer = setTimeout(() => child.kill(), 500);
+      try {
+        const decoder = new TextDecoder();
+        let raw = "";
+        for await (const chunk of child.stdout) {
+          raw += decoder.decode(chunk, { stream: true });
+          if (raw.length > 2 * 1024 * 1024) break;
+          const paint = firstPaint(raw);
+          if (paint) return paint;
+        }
+      } finally {
+        clearTimeout(timer);
+        child.kill();
+      }
+    } catch {
+      // Optional on older cores. A missing observer must never cost the operator the text.
+    }
+    return null;
   }
 
   stream(method: string, params: JsonObject, handlers: HcStreamHandlers): HcStream {

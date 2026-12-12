@@ -284,6 +284,8 @@ export const ja: Dictionary = {
   "composer.attach.title": "添付",
   "composer.attach.photos": "写真",
   "composer.attach.files": "ファイル",
+  "composer.attach.audio": "音声を文字起こし",
+  "composer.attach.setupVoice": "音声入力を設定",
   "composer.attach.listAria": "添付ファイル",
   "composer.attach.removeAria": "{name}を削除",
   "composer.attach.inFront": "テキストからマーカーが消えたため、送信時に先頭へ {name} が付きます。",

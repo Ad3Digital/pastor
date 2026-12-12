@@ -9,8 +9,17 @@ A **microphone button in the composer**, and a **hands-free switch** in **Settin
 speak, and the transcript lands in the message box for you to read and send. With hands-free on it is
 sent for you — down the same guarded reply path a typed message takes, never around it. The
 microphone **is** the round button at the end of the row, for as long as the box is empty; the first
-character you type turns it back into Send. You dictate a message or you type one, so there is one
-primary action rather than two competing for the width of the field.
+character you type turns it back into Send. To dictate into a draft, tap **Attach file** and
+choose **Record a voice message**. The transcript goes at the cursor.
+
+**Transcribe audio** under **Attach file** opens the file picker. On iPhone, share a Voice Memo
+to **Save to Files**, then pick that M4A in Pastor. The selected voice engine transcribes it.
+Even with hands-free on, the text goes into the draft for review. Import also works on a
+secure connection in a browser that cannot record from the microphone.
+
+Choose one M4A, MP4 audio, MP3, WAV, WebM or OGG file up to 8 MiB. Use up to five minutes
+of audio, or four for Whistle on the host. The phone checks the duration when the container
+and its browser expose it. The provider also has to support the format.
 
 While you speak, a recorder covers the whole composer, belt and box, and adds no height, so the
 screen above never moves. **OK** stands where the mic was and finishes the clip. The **bin** at the far
@@ -18,9 +27,8 @@ end throws it away, and still cancels while the clip is being transcribed. Once 
 seconds of quiet finish the clip for you; a ring closes round OK to show it, and speaking again
 starts the count over. Before the first word nothing finishes it on its own.
 
-**It does not exist until you set up a provider.** Run `pastor stt setup`, or set up Whistle (below).
-No button is drawn, no audio leaves the phone, no credential is held, no child process runs. Absent,
-not disabled. Four providers:
+**Set up a provider first.** On the phone, open **Attach file → Set up voice** or
+**Settings → Voice**. You can also run `pastor stt setup` on the host.
 
 | provider | what it is |
 | --- | --- |

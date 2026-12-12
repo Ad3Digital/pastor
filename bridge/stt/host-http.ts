@@ -98,7 +98,11 @@ export interface SttHostRouteDeps {
 export function locateCodexBin(stateDir: string, env: Record<string, string | undefined>): string | null {
   const { file } = readSttSources(stateDir, env);
   const named = file.provider === "codex" && file.codexBin !== undefined ? file.codexBin : DEFAULT_CODEX_BIN;
-  return findTool(named, env, homedir());
+  const pinned = findTool(named, env, homedir());
+  // An upgrade may move the executable. Let Voice settings offer the installed copy for
+  // explicit setup. The running provider keeps its pinned binary until setup succeeds.
+  if (pinned !== null || named === DEFAULT_CODEX_BIN) return pinned;
+  return findTool(DEFAULT_CODEX_BIN, env, homedir());
 }
 
 /** A detector over {@link locateCodexBin}. One per bridge, so its cache is shared by every device. */

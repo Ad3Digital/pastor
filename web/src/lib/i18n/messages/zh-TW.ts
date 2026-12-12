@@ -275,6 +275,8 @@ export const zhTW: Dictionary = {
   "composer.attach.title": "附加",
   "composer.attach.photos": "照片",
   "composer.attach.files": "檔案",
+  "composer.attach.audio": "轉錄音訊",
+  "composer.attach.setupVoice": "設定語音輸入",
   "composer.attach.listAria": "附件",
   "composer.attach.removeAria": "移除 {name}",
   "composer.attach.inFront": "您的文字中已缺少其標記，因此「傳送」會將 {name} 置於最前。",

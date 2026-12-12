@@ -232,6 +232,8 @@ export const tr: Dictionary = {
   "composer.attach.title": "Ekle",
   "composer.attach.photos": "Fotoğraflar",
   "composer.attach.files": "Dosyalar",
+  "composer.attach.audio": "Sesi yazıya çevir",
+  "composer.attach.setupVoice": "Ses girişini ayarla",
   "composer.attach.listAria": "Ekler",
   "composer.attach.removeAria": "{name} öğesini kaldır",
   "composer.attach.inFront": "İşareti metninizde yok, bu nedenle Gönder {name} öğesini başa ekler.",

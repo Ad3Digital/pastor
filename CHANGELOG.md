@@ -17,13 +17,22 @@ install. Check the result with `pastor version`. The phone app updates itself wi
 
 ## [Unreleased]
 
+### Added
+
+- **Start agents in the Herdr app from your phone.** New spaces and tabs run independent terminals and keep the desktop layout intact.
+- **Voice Memos become editable drafts.** Choose Transcribe audio from Attach, or dictate into an existing reply. File imports always wait for review.
+
 ### Changed
 
 - **Pastor has a redesigned shepherd’s crook.** The new silhouette and amber grip carry through the app and its icons.
+- **Each device gets its own release notice.** Closing the band hides that version on this device. Tap the band to review the update, including a new major version.
+- **Chat and Terminal are one tap apart.** Phones start with larger text and keep existing size preferences. Command output keeps the colours recorded in the session.
 
 ### Fixed
 
 - **The Herdr app mirror preserves colours when the core supplies them.** Pastor requests ANSI for styled terminal reads and remains compatible with older herdr-core builds.
+- **Slow pane reads no longer hide other terminals.** A failed history read falls back to the live screen. Older cores can supply matching colours from a read-only snapshot.
+- **Voice input recovers from a slow sign-in or recorder failure.** Pastor rechecks voice availability, retries supported recording formats and holds off automatic reloads while a clip is active.
 
 ### Docs
 

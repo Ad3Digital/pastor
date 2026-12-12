@@ -368,6 +368,7 @@ PASTOR_MUX=herdr-app pastor start
 | pane | a terminal, by its address (`t7`), which the core never hands out twice |
 | space | the `herdr.space` label the app writes, named by the first part of the `where` label |
 | tab | the `herdr.tab` label, named by the second part of `where`; a number is a position, not a name |
+| a terminal opened from the phone | `pastor.space`, `pastor.spaceLabel` and `pastor.tabLabel` group it in Pastor. A desktop assignment takes precedence. |
 | a terminal with no labels | listed with its nearest labelled ancestor (an agent's helper), else in a space of its own, `hc` |
 | a linked machine's terminal (`vps/t7`) | left out: that machine's own pastor shows it (ADR 0011) |
 
@@ -385,7 +386,7 @@ PASTOR_MUX=herdr-app pastor start
 
 | Capability | herdr-core |
 | --- | --- |
-| `paneGrid` | `terminal.read` with `format: "ansi"` for `preserve`; `strip` uses the default plain text. Older cores ignore the format and return plain text. Cores with ANSI support may return only the visible screen for full-screen apps |
+| `paneGrid` | `terminal.read` with `format: "ansi"` for `preserve`. For recent reads on a core that ignores the format, Pastor takes only matching SGR styles from the initial `hc attach --observe` paint (tested on 0.1.23). A mismatch falls back to the plain read. Alternate screens use the viewport. The observer never types, resizes or forwards a live stream. |
 | `gridScrollback` | `terminal.read {lines}`, the screen plus that many lines of history. The core reports no depth, so `readableLines` is absent |
 | `agentDetection` | the `app` of the status a program reported (`claude-code` reads as `claude`), else the name of the foreground program, mapped to a Pastor harness; a shell in the foreground reads as a shell whatever an agent that exited left behind. `status.state` is `idle`, `working`, `blocked` or `done` |
 | `agentSessionRef` | the `resume.session` label, when something wrote one. The core itself knows no agent session |
@@ -394,7 +395,8 @@ PASTOR_MUX=herdr-app pastor start
 | `sendKeys` | `terminal.keys`. Every named key of the contract has an hc name, read without regard to case, and modifiers join with `+`. `ctrl+Enter` arrived at `cat -v` as `ESC[27;5;13~`, its own encoding. A character that needs Shift on a US keyboard (`!"#$%&()*+:<>?@^_{}~` and the bar) and any character outside ASCII have no key name: the first set is `unsupportedKeys`, and both are refused before anything is sent |
 | `closePane` | `terminal.kill` |
 | `pushTopologyEvents`, `pushPaneEvents` | `events.subscribe`, as above |
-| `renamePane`, `setFocus`, `createTab`, `renameTab`, `closeTab`, `createSpace` | **no**. The app arranges its own spaces, tabs and panes, and the core has no verb for them |
+| `createSpace`, `createTab` | `terminal.run` starts a local shell with Pastor labels and an optional directory. A new tab joins a live space. The launch route waits for the shell and sends the selected program. The desktop layout stays intact. |
+| `renamePane`, `setFocus`, `renameTab`, `closeTab` | **no**. The app arranges its own spaces, tabs and panes, and the core has no verb for them |
 | `listWorktrees`, `createWorktree`, `openWorktree` | **no**. The core has no Git vocabulary |
 | `listSessions` | **no**. One pastor drives one core session; `PASTOR_MUX_ENDPOINT_HERDR_APP` names another |
 

@@ -232,6 +232,8 @@ export const it: Dictionary = {
   "composer.attach.title": "Allega",
   "composer.attach.photos": "Foto",
   "composer.attach.files": "File",
+  "composer.attach.audio": "Trascrivi audio",
+  "composer.attach.setupVoice": "Configura voce",
   "composer.attach.listAria": "Allegati",
   "composer.attach.removeAria": "Rimuovi {name}",
   "composer.attach.inFront": "Il marcatore non è più nel testo, quindi Invia mette {name} davanti.",

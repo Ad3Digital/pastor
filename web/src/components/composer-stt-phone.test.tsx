@@ -29,7 +29,7 @@ vi.mock("@/hooks/use-stored-model", () => ({
   useStoredModel: () => ({ model: model.held ? { sha256: "a".repeat(64), bytes: 16_919_407 } : null, persisted: true }),
 }));
 
-const pcm = vi.hoisted(() => ({ toPcm16k: vi.fn(), encodeWav16: vi.fn() }));
+const pcm = vi.hoisted(() => ({ PCM_SAMPLE_RATE: 16_000, toPcm16k: vi.fn(), encodeWav16: vi.fn() }));
 vi.mock("@/lib/stt-pcm", () => pcm);
 
 const phone = vi.hoisted(() => ({ transcribeOnPhone: vi.fn() }));
@@ -172,6 +172,18 @@ describe("Composer — paused: this phone was chosen and its copy is gone", () =
 });
 
 describe("Composer — a clip on the phone engine", () => {
+  it("keeps imported Voice Memos on the selected phone engine", async () => {
+    const posts: (string | null)[] = [];
+    phone.transcribeOnPhone.mockResolvedValue({ ok: true, text: "no celular" });
+    server.use(configHandler(HOST_CONFIG), hostStt("from the host", posts));
+    renderComposer();
+    const file = new File(["clip"], "Gravação.m4a", { type: "audio/x-m4a" });
+    fireEvent.change(await screen.findByLabelText("Transcribe audio"), { target: { files: [file] } });
+    await waitFor(() => expect(screen.getByPlaceholderText(/type a reply/i)).toHaveValue("no celular"));
+    expect(posts).toHaveLength(0);
+    expect(phone.transcribeOnPhone).toHaveBeenCalledTimes(1);
+  });
+
   it("lands at the caret through the usual insert, and never calls POST /api/stt", async () => {
     const user = userEvent.setup();
     const posts: (string | null)[] = [];

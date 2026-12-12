@@ -12,6 +12,7 @@ import {
   muxRefused,
   muxUnreachable,
   muxUnsupported,
+  requestedCwd,
   type MuxAck,
   type MuxAdapter,
   type MuxCreatedPane,
@@ -76,6 +77,8 @@ const HERDR_APP_CAPABILITIES = declareCapabilities({
     "typeText",
     "sendKeys",
     "closePane",
+    "createTab",
+    "createSpace",
     "pushTopologyEvents",
     "pushPaneEvents",
   ],
@@ -84,7 +87,7 @@ const HERDR_APP_CAPABILITIES = declareCapabilities({
   // The core announces a terminal appearing, ending, being removed, relabelled and retitled.
   topologyLatency: { kind: "push" },
   notes: {
-    paneGrid: "Colours require a herdr-core build with ANSI terminal reads. Older cores return plain text.",
+    paneGrid: "Uses the terminal's ANSI colours, or matching styles from a read-only first paint on older cores.",
     agentSessionRef:
       "herdr-core does not know an agent's session. A pane carries one only when something wrote it on the terminal as the resume.session label.",
     typeText:
@@ -93,10 +96,10 @@ const HERDR_APP_CAPABILITIES = declareCapabilities({
       "herdr-core has no key for a character that needs Shift on a US keyboard, such as ? or !, nor for a character outside ASCII. Those are refused as keys and go in as text.",
     renamePane: NO_ARRANGING,
     setFocus: NO_ARRANGING,
-    createTab: NO_ARRANGING,
+    createTab: "A new terminal in this space in Pastor. The desktop app manages its own layout.",
     renameTab: NO_ARRANGING,
     closeTab: NO_ARRANGING,
-    createSpace: NO_ARRANGING,
+    createSpace: "A new terminal in its own space in Pastor. The desktop app manages its own layout.",
     listWorktrees: "herdr-core has no Git vocabulary.",
     createWorktree: "herdr-core has no Git vocabulary.",
     openWorktree: "herdr-core has no Git vocabulary.",
@@ -286,8 +289,16 @@ export class HerdrAppMux implements MuxAdapter {
     return Promise.resolve(muxUnsupported("setFocus", NO_ARRANGING));
   }
 
-  createTab(_request: MuxTabRequest): Promise<MuxOutcome<MuxCreatedPane>> {
-    return Promise.resolve(muxUnsupported("createTab", NO_ARRANGING));
+  async createTab(request: MuxTabRequest): Promise<MuxOutcome<MuxCreatedPane>> {
+    try {
+      const snapshot = await this.snapshot();
+      const space = snapshot.spaces.find((s) => s.spaceId === request.spaceId);
+      if (!space) return muxGone("This space has no live terminals.");
+      const sibling = snapshot.panes.find((p) => p.spaceId === space.spaceId);
+      return this.openShell(space.spaceId, space.label, request.label, requestedCwd(request.cwd) ?? sibling?.cwd);
+    } catch (err) {
+      return refusalFor(err);
+    }
   }
 
   renameTab(_tabId: string, _label: string): Promise<MuxAck> {
@@ -298,8 +309,30 @@ export class HerdrAppMux implements MuxAdapter {
     return Promise.resolve(muxUnsupported("closeTab", NO_ARRANGING));
   }
 
-  createSpace(_request: MuxSpaceRequest): Promise<MuxOutcome<MuxCreatedPane>> {
-    return Promise.resolve(muxUnsupported("createSpace", NO_ARRANGING));
+  createSpace(request: MuxSpaceRequest): Promise<MuxOutcome<MuxCreatedPane>> {
+    return this.openShell(`pastor-${crypto.randomUUID()}`, request.label, request.label, request.cwd);
+  }
+
+  /** Only label the terminal we create. Herdr's own labels take precedence if the desktop adopts it. */
+  private async openShell(spaceId: string, space: string | undefined, tab: string | undefined, cwd: string | undefined): Promise<MuxOutcome<MuxCreatedPane>> {
+    try {
+      const terminal = await this.rpc.runShell(requestedCwd(cwd), {
+        "pastor.space": spaceId,
+        "pastor.spaceLabel": space?.trim() ?? "",
+        "pastor.tabLabel": tab?.trim() ?? "",
+      });
+      const pane = toSnapshot([terminal]).panes[0];
+      if (!pane || pane.spaceId !== spaceId) {
+        // An old core can accept terminal.run but ignore labels. Only roll back the
+        // unlabelled shell we just created. Leave a desktop assignment alone.
+        if (Object.keys(terminal.labels).length === 0) await this.closePane(terminal.address);
+        return muxRefused("herdr-core did not keep the new terminal's labels.");
+      }
+      const { paneId, spaceLabel, tabId } = pane;
+      return muxOk({ paneId, spaceId, spaceLabel, tabId, cwd: pane.cwd });
+    } catch (err) {
+      return refusalFor(err);
+    }
   }
 
   listWorktrees(_scope: MuxWorktreeScope): Promise<MuxOutcome<readonly MuxWorktree[]>> {
@@ -391,7 +424,7 @@ function placeOf(terminal: WireTerminal, byAddress: ReadonlyMap<string, WireTerm
   let current: WireTerminal | undefined = terminal;
   // Bounded by the herd's size, so a parent loop in a damaged listing cannot spin.
   for (let hops = 0; current !== undefined && hops <= byAddress.size; hops += 1) {
-    const spaceId = safeId(current.labels["herdr.space"]);
+    const spaceId = safeId(current.labels["herdr.space"]) ?? safeId(current.labels["pastor.space"]);
     if (spaceId !== null) {
       return { spaceId, tabId: safeId(current.labels["herdr.tab"]) ?? `tab-${current.address}`, namedBy: current };
     }
@@ -407,7 +440,10 @@ function safeId(raw: string | undefined): string | null {
 }
 
 /** The app's `where` label reads `space / tab`. Either half may be missing. */
-function whereOf(terminal: WireTerminal): { space: string; tab: string } {
+function whereOf(terminal: WireTerminal) {
+  if (!safeId(terminal.labels["herdr.space"]) && safeId(terminal.labels["pastor.space"])) {
+    return { space: terminal.labels["pastor.spaceLabel"] ?? "", tab: terminal.labels["pastor.tabLabel"] ?? "" };
+  }
   const where = (terminal.labels.where ?? "").trim();
   const cut = where.indexOf(" / ");
   return cut < 0 ? { space: where, tab: "" } : { space: where.slice(0, cut).trim(), tab: where.slice(cut + 3).trim() };

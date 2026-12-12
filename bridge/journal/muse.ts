@@ -55,7 +55,7 @@ import {
 } from "./reduce.ts";
 import { containedRealpath, exists, head, loadTail, readSinceFile, rootList, statFile } from "./files.ts";
 import { resolveImageUrl } from "./pi.ts";
-import { clamp, MAX_RESULT_CHARS, MAX_TEXT_CHARS, oneLine, stripAnsi, summarizeToolInput } from "./text.ts";
+import { clamp, MAX_RESULT_CHARS, MAX_TEXT_CHARS, oneLine, stripAnsi, summarizeToolInput, toolOutput } from "./text.ts";
 import { classifyToolCall } from "./tool-call.ts";
 import type {
   AgentSessionRef,
@@ -449,7 +449,7 @@ export function createMuseReducer(): RowReducer {
           const callId = str(item.tool_call_id);
           const target = callId === "" ? undefined : pendingTools.get(callId);
           const unwrapped = unwrapResultText(str(item.text), target?.part.name ?? "");
-          const result: ToolResult = clamp(stripAnsi(unwrapped.text), MAX_RESULT_CHARS);
+          const result: ToolResult = toolOutput(unwrapped.text);
           if (unwrapped.exitCode !== undefined && unwrapped.exitCode !== 0) result.isError = true;
           if (callId !== "" && failedCalls.has(callId)) result.isError = true;
           if (callId !== "" && deniedCalls.has(callId)) result.denied = true;

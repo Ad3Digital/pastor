@@ -48,7 +48,7 @@ import {
   type RowReducer,
   type UnknownCounter,
 } from "./reduce.ts";
-import { clamp, type Clamped, MAX_RESULT_CHARS, MAX_TEXT_CHARS, stripAnsi, summarizeToolInput } from "./text.ts";
+import { clamp, type Clamped, MAX_TEXT_CHARS, stripAnsi, summarizeToolInput, toolOutput } from "./text.ts";
 import { parseUnifiedDiff } from "./diff.ts";
 import { answerLabels, classifyToolCall, questionKey, type ToolCall } from "./tool-call.ts";
 import type {
@@ -163,12 +163,12 @@ type ToolResult = Clamped & { isError?: boolean; imageUrl?: string; denied?: boo
 const PI_BLOCKED = /^Tool execution was blocked/;
 
 /** One row's `toolResult` payload, folded onto the call it answers. */
-function toolResult(text: string, isError: boolean, imageUrl?: string): ToolResult {
-  const result: ToolResult = clamp(text, MAX_RESULT_CHARS);
+function toolResult(text: string, isError: boolean, imageUrl?: string, plain = stripAnsi(text)): ToolResult {
+  const result: ToolResult = toolOutput(text, plain);
   // Assigned, never conditionally spread: `isError` is ABSENT when false, not `false`.
   if (isError) result.isError = true;
   if (imageUrl) result.imageUrl = imageUrl;
-  if (isError && PI_BLOCKED.test(text)) result.denied = true;
+  if (isError && PI_BLOCKED.test(plain)) result.denied = true;
   return result;
 }
 
@@ -397,7 +397,7 @@ function bashExecutionParts(m: JsonObject): TranscriptPart[] {
   // Cancelled OR a non-zero exit is a failure to read; a cancelled command is not a REFUSAL, so
   // `denied` stays off (the same line `PI_BLOCKED` draws for a tool result).
   const failed = m.cancelled === true || (exitCode !== undefined && exitCode !== 0);
-  if (output.trim() !== "" || failed) part.result = toolResult(stripAnsi(output), failed);
+  if (output.trim() !== "" || failed) part.result = toolResult(output, failed);
   return [part];
 }
 
@@ -548,14 +548,15 @@ export function createPiReducer(): RowReducer {
     if (m.role === "toolResult") {
       const id = typeof m.toolCallId === "string" ? m.toolCallId : "";
       const target = pendingTools.get(id);
-      const resultText = stripAnsi(textBlocks(m.content));
+      const rawResult = textBlocks(m.content);
+      const resultText = stripAnsi(rawResult);
       const isError = m.isError === true;
       const imageUrl = extractImageUrl(m.content);
       if (target) {
         // Mutated in place — the part already sits in an emitted entry, which is why results attach
         // without reordering anything.
         pendingTools.delete(id);
-        target.part.result = toolResult(resultText, isError, imageUrl);
+        target.part.result = toolResult(rawResult, isError, imageUrl, resultText);
         // `details` rides on the RESULT ROW, not on a content block — it is pi's own record of what
         // the call did, and the only place a patch or an answer ever appears.
         if (target.part.call) enrichCall(target.part.call, m.details, resultText, isError, target.questionIds);
@@ -573,7 +574,7 @@ export function createPiReducer(): RowReducer {
               kind: "tool",
               name: typeof m.toolName === "string" ? m.toolName : "result",
               summary: "",
-              result: toolResult(resultText, isError, imageUrl),
+              result: toolResult(rawResult, isError, imageUrl, resultText),
             },
           ],
         });

@@ -54,7 +54,7 @@ import {
 import { DiffView, TokenLine, useSyntaxTokens } from "@/components/changes-view";
 import { isPlainClick, useFileLinks } from "@/components/file-links";
 import { MarkdownText } from "@/components/markdown-text";
-import { MIRROR_INVERT, MIRROR_SPACE } from "@/components/mirror-space";
+import { MIRROR_INVERT, MIRROR_SPACE, segmentClassName, segmentStyle } from "@/components/mirror-space";
 import { StatusDot } from "@/components/status-badge";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
@@ -63,10 +63,13 @@ import { CopyableBlock } from "@/components/ui/copyable-block";
 import { OneOf } from "@/components/ui/one-of";
 import { SectionLabel } from "@/components/ui/section-label";
 import { useLocale } from "@/hooks/use-locale";
+import { parseAnsi } from "@/lib/ansi";
+import { splitLines } from "@/lib/blocks";
 import type { ChatItem, ChatToolCall, ChatToolStatus } from "@/lib/chat-items";
 import { findFilePaths } from "@/lib/file-paths";
 import { clockTime } from "@/lib/format";
 import { t, tn, type PluralKey } from "@/lib/i18n";
+import { asJsonString } from "@/lib/json";
 import type { Hunk, ToolQuestion } from "@/lib/types";
 import type { DiffRow } from "@/lib/unified-diff";
 import { cn } from "@/lib/utils";
@@ -680,7 +683,7 @@ export function ToolCard({
               <span className="font-content min-w-0 truncate text-muted-foreground">{tool.description}</span>
             )}
           </ToolHead>
-          <CommandBlock command={tool.command} output={tool.output} preview={preview} />
+          <CommandBlock command={tool.command} output={tool.output} sgr={tool.sgr} preview={preview} />
           <WaitingArea waiting={waiting} />
         </Card>
       );
@@ -960,7 +963,7 @@ function LineTool({
  * (DESIGN.md §8, ADR 0002, `components/mirror-space.ts`). Inside it every colour is a dark-space
  * literal, never a token and never a `dark:` variant. The fold controls around it are app chrome.
  */
-function CommandBlock({ command, output, preview }: { command: string; output?: string; preview?: boolean }) {
+function CommandBlock({ command, output, sgr, preview }: { command: string; output?: string; sgr?: [number, string][]; preview?: boolean }) {
   const [open, setOpen] = useState(Boolean(preview));
   const [all, setAll] = useState(false);
   const lines = output ? output.replace(/\n+$/, "").split("\n") : [];
@@ -980,7 +983,9 @@ function CommandBlock({ command, output, preview }: { command: string; output?: 
         </CopyableBlock>
         {open && lines.length > 0 && (
           <CopyableBlock text={output ?? ""} label={t("copyable.output")}>
-            <pre className={cn("m-0 overflow-x-auto rounded-b-md border-t border-white/10 px-2.5 py-2 font-mono text-[11px] leading-[1.4] whitespace-pre", MIRROR_SPACE, MIRROR_INVERT)}>{shown.join("\n")}</pre>
+            <pre className={cn("m-0 overflow-x-auto rounded-b-md border-t border-white/10 px-2.5 py-2 font-mono text-xs leading-[1.4] whitespace-pre", MIRROR_SPACE, MIRROR_INVERT)}>
+              {sgr ? styledOutput(lines, sgr, shown.length) : shown.join("\n")}
+            </pre>
           </CopyableBlock>
         )}
       </div>
@@ -1012,6 +1017,32 @@ function CommandBlock({ command, output, preview }: { command: string; output?: 
       </Collapse>
     </>
   );
+}
+
+/** Reuse the mirror palette. Parse before taking the tail so a colour set above it survives.
+ * The clipboard, search and saved transcript all use the plain, masked text. */
+function styledOutput(lines: string[], sgr: [number, string][], count: number): ReactNode {
+  const text = lines.join("\n");
+  const fallback = () => lines.slice(-count).join("\n");
+  if (!Array.isArray(sgr) || sgr.length > 128) return fallback();
+  let styled = "";
+  let cursor = 0;
+  for (const change of sgr) {
+    if (!Array.isArray(change)) return fallback();
+    const [at, params] = change;
+    if (!Number.isInteger(at) || at < cursor || asJsonString(params) === undefined || !/^[\d:;]{0,48}$/u.test(params)) return fallback();
+    if (at >= text.length) break;
+    styled += text.slice(cursor, at) + "\x1b[" + params + "m";
+    cursor = at;
+  }
+  return splitLines(parseAnsi(styled + text.slice(cursor))).slice(-count).map((line, i) => (
+    <span key={i}>
+      {i > 0 && "\n"}
+      {line.segments.map((s, j) => (
+        <span key={j} className={segmentClassName(s)} style={segmentStyle(s)}>{s.text}</span>
+      ))}
+    </span>
+  ));
 }
 
 const HUNK_HEADER = /@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@.*$/;

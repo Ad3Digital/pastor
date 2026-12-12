@@ -234,6 +234,8 @@ export const ru: Dictionary = {
   "composer.attach.title": "Прикрепить",
   "composer.attach.photos": "Фото",
   "composer.attach.files": "Файлы",
+  "composer.attach.audio": "Расшифровать аудио",
+  "composer.attach.setupVoice": "Настроить голосовой ввод",
   "composer.attach.listAria": "Вложения",
   "composer.attach.removeAria": "Удалить {name}",
   "composer.attach.inFront": "Его метки больше нет в тексте, поэтому «Отправить» поместит {name} в начало.",

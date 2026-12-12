@@ -6,6 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { createMemoryRouter, RouterProvider, useParams, useRevalidator } from "react-router";
 
+import { en } from "@/lib/i18n/messages/en";
 import { __resetConnectionHealth } from "@/lib/connection-health";
 
 // Mock the race guard at AgentChat's seam so the frozen-revision tests can observe exactly what
@@ -1211,17 +1212,14 @@ describe("AgentChat \u2014 the pane menu in the header", () => {
   const headerRow = (container: HTMLElement) =>
     container.querySelector<HTMLElement>('header [data-slot="header-row"]')!;
 
-  // THE POINT OF THE CHANGE. Two icons became one control; the row must not carry find or history as
-  // controls of its own any more. Asserted over the header row's whole button list, so a stray third
-  // control added later fails here rather than on a phone.
-  it("no longer renders Find and History as separate header controls", () => {
+  it("keeps only the view switch and pane actions beside the title", () => {
     const agent = { ...fixtureAgents[0]!, hasSession: true };
     const { container } = renderChat({ agent, agents: [agent] });
     const title = screen.getByRole("button", { name: /open webapp overview/i });
     const after = Array.from(headerRow(container).querySelectorAll("button")).filter(
       (b) => title.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING,
     );
-    expect(after.map((b) => b.getAttribute("aria-label"))).toEqual(["Pane actions"]);
+    expect(after.map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["Terminal", "Pane actions"]);
   });
 
   // The glyph is a \u22ee and names nothing on its own, so the accessible name is the whole of what a
@@ -3323,6 +3321,26 @@ describe("AgentChat — the chat body", () => {
   }
 
   const journalAgent = () => ({ ...fixtureAgents[0]!, hasSession: true });
+
+  it("a failed first chat read keeps the terminal on screen instead of a blank conversation", async () => {
+    server.use(http.get(/\/api\/pane\/[^/]+\/chat/, () => new HttpResponse(null, { status: 503 })));
+    renderChat({ agent: journalAgent() });
+    expect(await screen.findByText(/recent pane output/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: en["connection.retry"] })).toBeVisible();
+  });
+
+  it("switches between the conversation and the original terminal with one tap and keeps the draft", async () => {
+    const user = userEvent.setup();
+    renderChat({ agent: journalAgent() });
+    await screen.findByText("what changed today?");
+    const input = screen.getByPlaceholderText(/type a reply/i);
+    await user.type(input, "draft");
+    await user.click(screen.getByRole("button", { name: en["chat.mode.option.terminal"] }));
+    expect(await screen.findByText(/recent pane output/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: en["chat.mode.option.chat"] }));
+    expect(await screen.findByText("what changed today?")).toBeInTheDocument();
+    expect(input).toHaveValue("draft");
+  });
 
   it("draws the chat on a fresh device, with no choice stored and no experiment switched on", async () => {
     const user = userEvent.setup();

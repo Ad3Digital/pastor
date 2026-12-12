@@ -102,14 +102,15 @@ Split-Path $file.path
 > **Note.** With both the Herdr app and a `herdr` terminal running, `pastor start` asks which one
 > to show. To choose without being asked, run `$env:PASTOR_MUX = "herdr-app"; pastor start`.
 
-Four things differ from Herdr in a terminal:
+The Herdr app manages the layout of its own window. Pastor shows the same running terminals.
 
 | What | With the Herdr app |
 | --- | --- |
-| The mirror | Plain text. herdr-core hands a screen over without colour. |
+| The mirror | Pastor uses the original colours when available. Older cores can supply matching styles through a read-only snapshot. |
 | A reply | Text and Enter go in as one act. herdr-core has no way to type without Enter. |
 | A program showing a dialog | herdr-core refuses the reply and Pastor says so. Answer the dialog with its keys. |
-| New tab, rename, Show in terminal | Not offered. The app arranges its own spaces and tabs. |
+| New agent or tab | Tap **New → Agent** and select an installed agent. Pastor groups the new terminals in its own spaces and tabs. |
+| Rename, Show in terminal | The desktop app controls its own layout. |
 
 ## Zero to phone
 

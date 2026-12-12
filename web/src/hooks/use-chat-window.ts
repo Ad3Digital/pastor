@@ -135,6 +135,7 @@ export function useChatWindow({
   // would carry the same cursor and the later one would merge an answer the first already merged.
   const busy = useRef(false);
   const alive = useRef(true);
+  const reads = useRef<AbortController | null>(null);
   // The read numbers (see ChatFeed.asked). The counter is a ref because the effect allocates from it;
   // the two readings are state because a render reads them.
   const counter = useRef(0);
@@ -161,12 +162,22 @@ export function useChatWindow({
     window.current = EMPTY_CHAT_WINDOW;
     setHeld(EMPTY_CHAT_WINDOW);
     setLoadingOlder(false);
+    setTriedAddress(null);
+    lastAnsweredAt.current = null;
+    lastSaved.current = null;
+    serverFailures.current = 0;
   }
   // The address the effects below are working for, read after an await: a saved copy that comes back
   // from the store after a pane switch belongs to the pane that asked, not the one on screen.
   const addressNow = useRef(address);
   useEffect(() => {
     addressNow.current = address;
+    // A slow request must neither block the next pane's first read nor merge its answer into
+    // that pane. The same lifetime covers a "Load older" request and a quick A → B → A switch.
+    const controller = new AbortController();
+    reads.current = controller;
+    busy.current = false;
+    return () => controller.abort();
   }, [address]);
 
   useEffect(() => {
@@ -197,10 +208,11 @@ export function useChatWindow({
   const readSaved = useCallback(async () => {
     if (window.current.entries.length > 0) return;
     const askedFor = address;
+    const signal = reads.current?.signal;
     const saved = await loadChatTail(scope, paneId);
     // Only into the same empty window it was asked for: a pane switch, or a live answer that landed
     // while the store was being read, wins.
-    if (saved === null || !alive.current || addressNow.current !== askedFor || window.current.entries.length > 0) {
+    if (saved === null || signal?.aborted || !alive.current || addressNow.current !== askedFor || window.current.entries.length > 0) {
       return;
     }
     const copy = savedChatWindow(saved.entries, saved.at);
@@ -255,6 +267,8 @@ export function useChatWindow({
   const idle = revalidator.state === "idle";
   useEffect(() => {
     if (!enabled || !idle) return;
+    const signal = reads.current?.signal;
+    if (!signal) return;
     void (async () => {
       if (busy.current) return;
       busy.current = true;
@@ -274,13 +288,16 @@ export function useChatWindow({
           paneId,
           cursor.gen === 0 ? {} : { after: { gen: cursor.gen, rev: cursor.rev } },
           scope,
+          signal,
         );
+        if (signal.aborted) return;
         apply(answer);
         lastAnsweredAt.current = Date.now();
         serverFailures.current = 0;
         writeThrough();
         if (alive.current) setAnswered(number);
       } catch (error) {
+        if (signal.aborted) return;
         // Keep what we hold — see the module header. A failure for want of a bridge may draw the
         // saved copy; a refusal is an answer and draws nothing it did not draw before. The one thing a
         // refusal takes away is a saved copy the cold open drew: a phone the bridge refuses for want
@@ -298,8 +315,10 @@ export function useChatWindow({
           await readBack(outage);
         }
       } finally {
-        busy.current = false;
-        if (alive.current) setTriedAddress(address);
+        if (!signal.aborted) {
+          busy.current = false;
+          if (alive.current) setTriedAddress(address);
+        }
       }
     })();
     // `scope` is safe in a dependency array: scopes read off a URL are interned to one frozen
@@ -308,8 +327,9 @@ export function useChatWindow({
 
   const loadOlder = useCallback(() => {
     const cursor = window.current;
+    const signal = reads.current?.signal;
     const oldest = cursor.entries[0];
-    if (loadingOlder || !cursor.hasOlder || oldest === undefined) return;
+    if (!signal || loadingOlder || !cursor.hasOlder || oldest === undefined) return;
     setLoadingOlder(true);
     void (async () => {
       try {
@@ -319,14 +339,16 @@ export function useChatWindow({
           paneId,
           { limit: OLDER_PAGE, before: { seq: cursor.oldest, uuid: oldest.uuid } },
           scope,
+          signal,
         );
-        apply(answer);
+        if (!signal.aborted) apply(answer);
       } catch {
+        if (signal.aborted) return;
         // A tap the operator made and is watching, so this one speaks: the floating status is the
         // app's answer for a failure with no other surface (DESIGN.md §11).
         setStatus(t("chat.stream.loadOlderFailed"), "error");
       } finally {
-        if (alive.current) setLoadingOlder(false);
+        if (!signal.aborted && alive.current) setLoadingOlder(false);
       }
     })();
   }, [apply, loadingOlder, paneId, scope]);

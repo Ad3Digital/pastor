@@ -106,8 +106,8 @@ dois jeitos de rodar o Herdr:
 O Windows pode avisar que o `pastor.exe` não é assinado. Clique em **Mais informações** e depois em
 **Executar assim mesmo**. Detalhes e problemas comuns: [docs/windows.md](docs/windows.md).
 
-> **Note.** O PC precisa ficar ligado, com o Herdr aberto. Com o Herdr app a tela chega ao celular
-> sem cores; com o Herdr de terminal ela vem colorida e dá para abrir abas novas pelo celular.
+> **Note.** Deixe o PC ligado e o Herdr aberto. Os espaços e as abas que você cria pelo celular
+> aparecem no Pastor. A janela do Herdr app mantém a própria organização.
 
 ## Instalar no Linux
 
@@ -127,6 +127,24 @@ herdr plugin action invoke start --plugin ad3.pastor
 
 No macOS não há binário pronto neste fork: instale como plugin do Herdr (acima). Mais opções em
 [docs/install.md](docs/install.md).
+
+## Usar pelo celular
+
+- **Iniciar um agente.** No Painel, toque em **+ Novo → Agente**, escolha um programa instalado
+  no PC, confira a pasta e toque em **Iniciar**. Você também pode abrir outra aba no mesmo espaço.
+- **Ver as cores.** Use **Terminal** no topo da conversa para ver a tela original. Toque em
+  **Chat** para voltar ao histórico. O Chat preserva as cores que o agente grava na saída dos
+  comandos. Se o histórico falhar, o Pastor continua mostrando o terminal enquanto tenta de novo.
+- **Ditar uma mensagem.** Em **Configurações → Voz**, escolha onde transcrever. Abra o endereço HTTPS
+  do Pastor, toque no microfone, permita o acesso e fale. Toque em **OK**, revise e envie.
+  Com um rascunho aberto, use o clipe e escolha **Gravar mensagem de voz**.
+- **Transcrever um áudio do iPhone.** No app Gravador, compartilhe a gravação e escolha
+  **Salvar em Arquivos**. No Pastor, toque no clipe, escolha **Transcrever áudio** e selecione
+  o M4A. O texto entra no rascunho mesmo com o modo mãos livres ligado. Cada arquivo pode ter
+  até 8 MiB. O limite é de cinco minutos, ou quatro com o Whistle no PC.
+
+Ao escolher o ChatGPT, o Pastor envia a gravação à OpenAI usando o login do Codex no PC.
+O Whistle também permite transcrever no próprio celular. Veja [as opções de voz](docs/voice-and-push.md).
 
 ## Ligação ao vivo: fale com o Codex pelo celular
 
@@ -150,6 +168,11 @@ No Windows: `.\omp\enable.ps1`. Para desligar: `bash omp/enable.sh --off`.
 > usam, com a sua conta do ChatGPT.
 
 ## Atualizar e remover
+
+Quando sai uma versão, cada aparelho pareado vê um aviso no Pastor. Toque na faixa para
+abrir **Atualizações** e confirmar. Fechar o aviso vale só para esse aparelho e essa versão.
+A faixa funciona mesmo com as notificações do navegador desligadas. O app aguarda você
+terminar de gravar, transcrever ou editar o rascunho antes de recarregar automaticamente.
 
 ```bash
 pastor update

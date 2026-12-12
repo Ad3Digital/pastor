@@ -31,9 +31,11 @@ export type ChatToolStatus = "running" | "done" | "failed" | "denied";
  * delete leaves no output at all. Writing the union as a conditional over {@link ToolCall} rather
  * than as a second list of branches is what stops the two from drifting when a tenth kind lands.
  */
-type WithOutput<T> = T extends { kind: "execute" | "search" | "fetch" | "task" | "other" }
-  ? T & { output?: string }
-  : T;
+type WithOutput<T> = T extends { kind: "execute" }
+  ? T & { output?: string; sgr?: [number, string][] }
+  : T extends { kind: "search" | "fetch" | "task" | "other" }
+    ? T & { output?: string }
+    : T;
 
 /** A tool call as a card draws it: the journal's own call, plus what it printed where that fits. */
 export type ChatToolCall = WithOutput<ToolCall>;
@@ -61,10 +63,10 @@ export type ChatItem =
  * A switch rather than one spread, because `output` is not a field of every branch and TypeScript is
  * right to refuse the shortcut: a `read` with an `output` would be a shape no card knows how to draw.
  */
-export function withToolOutput(call: ToolCall, output: string): ChatToolCall {
+export function withToolOutput(call: ToolCall, output: string, sgr?: [number, string][]): ChatToolCall {
   switch (call.kind) {
     case "execute":
-      return { ...call, output };
+      return sgr ? { ...call, output, sgr } : { ...call, output };
     case "search":
       return { ...call, output };
     case "fetch":
@@ -90,7 +92,7 @@ export function withToolOutput(call: ToolCall, output: string): ChatToolCall {
 export function toolOf(part: Extract<TranscriptPart, { kind: "tool" }>): ChatToolCall {
   const call: ToolCall = part.call ?? { kind: "other", name: part.name, summary: part.summary };
   const output = part.result?.text;
-  return output === undefined || output === "" ? call : withToolOutput(call, output);
+  return output === undefined || output === "" ? call : withToolOutput(call, output, part.result?.sgr);
 }
 
 /**

@@ -9,6 +9,7 @@ import {
   inputFocusZoomsPage,
   IOS_NO_ZOOM_FONT_PX,
   mirrorFont,
+  loadDisplayPrefs,
   useDisplayPrefs,
 } from "./use-display-prefs";
 
@@ -17,6 +18,17 @@ const STORAGE_KEY = "pastor:display-prefs:v4";
 
 describe("useDisplayPrefs", () => {
   beforeEach(() => localStorage.clear());
+
+  it("uses readable initial sizes on a phone and leaves saved sizes alone", () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    try {
+      expect(loadDisplayPrefs()).toMatchObject({ fontSize: 12, chatFontSize: 16 });
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ fontSize: 9, chatFontSize: 14 }));
+      expect(loadDisplayPrefs()).toMatchObject({ fontSize: 9, chatFontSize: 14 });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 
   it("returns defaults when localStorage is empty", () => {
     const { result } = renderHook(() => useDisplayPrefs());

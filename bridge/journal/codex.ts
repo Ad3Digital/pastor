@@ -45,7 +45,7 @@ import {
 } from "./reduce.ts";
 import { asRecord, asText, probeTail, tokenCount, walkBack } from "./cache-probe.ts";
 import { containedRealpath, exists, loadTail, readSinceFile, rootList, statFile } from "./files.ts";
-import { clamp, MAX_RESULT_CHARS, MAX_TEXT_CHARS, oneLine, stripAnsi, summarizeToolInput } from "./text.ts";
+import { clamp, MAX_TEXT_CHARS, oneLine, stripAnsi, summarizeToolInput, toolOutput } from "./text.ts";
 import { classifyToolCall, type ToolCall } from "./tool-call.ts";
 import type {
   AgentSessionRef,
@@ -475,10 +475,9 @@ export function createCodexReducer(): RowReducer {
     if (p.type === "function_call_output" || p.type === "custom_tool_call_output") {
       const id = typeof p.call_id === "string" ? p.call_id : "";
       const target = pendingTools.get(id);
-      const outputText = stripAnsi(
-        p.type === "custom_tool_call_output" ? codexExecOutput(p.output).body : codexToolOutput(p.output),
-      );
-      const result: ToolResult = clamp(outputText, MAX_RESULT_CHARS);
+      const rawOutput = p.type === "custom_tool_call_output" ? codexExecOutput(p.output).body : codexToolOutput(p.output);
+      const outputText = stripAnsi(rawOutput);
+      const result: ToolResult = toolOutput(rawOutput, outputText);
       // Codex writes NO error flag on this row — a command that failed and one that worked are the
       // same shape, and the exit code sits in `metadata` rather than on the part. So `isError` stays
       // absent here, and only a refusal is marked (see REFUSED), because that one the text names.

@@ -188,6 +188,7 @@ beforeEach(() => {
   pwaStage.current = "idle";
   pwaStage.listeners.clear();
   sessionStorage.clear();
+  localStorage.clear();
   __resetServerBuild();
   __resetReloadGuard();
   __resetSelfUpdate();
@@ -297,7 +298,7 @@ describe("available navigates, never runs", () => {
     const user = userEvent.setup();
     await renderBand(info());
     await user.click(screen.getByRole("button", { name: "Dismiss this version" }));
-    expect(dismissUpdate).toHaveBeenCalledWith("1.5.0", "offer");
+    expect(dismissUpdate).not.toHaveBeenCalled();
     expect(screen.queryByText("the updates page")).not.toBeInTheDocument();
   });
 
@@ -494,7 +495,7 @@ describe("auto-reload unless held", () => {
   });
 });
 
-describe("dismissal is per version, and it belongs to the machine", () => {
+describe("release dismissal is per device and per version", () => {
   it("the DOWNLOAD row carries no version dismiss — nothing was declined (2026-09-12)", async () => {
     holdReload("an-open-composer-draft");
     confirmStaleBundle();
@@ -503,38 +504,53 @@ describe("dismissal is per version, and it belongs to the machine", () => {
     expect(screen.queryByRole("button", { name: "Dismiss this version" })).toBeNull();
   });
 
-  it("dismissing closes the band on the tap and tells the bridge which version", async () => {
+  it("keeps the offer closed after remount on this device and visible on another", async () => {
     const user = userEvent.setup();
-    const { container } = await renderBand(info());
+    const first = await renderBand(info());
     await user.click(screen.getByRole("button", { name: "Dismiss this version" }));
-    // Optimistic: the band is told to close on the tap, not on the next poll. It then spends the
-    // one collapse duration sliding the strip away, which is the band's job and not this feature's.
-    expect(collapse(container)).toHaveAttribute("data-state", "closed");
-    expect(dismissUpdate).toHaveBeenCalledWith("1.5.0", "offer");
-    await settleBand();
-    expect(band(container)).toBeNull();
-  });
-
-  it("stays down on the NEXT SCREEN, because the snapshot carries the dismissal", async () => {
-    // The second render is another browser (or this one after a poll): no local state, and the band
-    // is still gone. This is the whole of M17/08 — the decision is the machine's, not the browser's.
-    const { container } = await renderBand(info({ dismissedVersion: "1.5.0" }));
-    expect(band(container)).toBeNull();
+    expect(collapse(first.container)).toHaveAttribute("data-state", "closed");
+    expect(dismissUpdate).not.toHaveBeenCalled();
+    first.unmount();
+    const returned = await renderBand(info());
+    expect(band(returned.container)).toBeNull();
+    returned.unmount();
+    localStorage.clear();
+    const other = await renderBand(info({ dismissedVersion: "1.5.0" }));
+    expect(band(other.container)).not.toBeNull();
   });
 
   it("a newer release brings it back", async () => {
-    const { container } = await renderBand(info({ latest: "1.6.0", dismissedVersion: "1.5.0" }));
+    const user = userEvent.setup();
+    const first = await renderBand(info());
+    await user.click(screen.getByRole("button", { name: "Dismiss this version" }));
+    first.unmount();
+    const { container } = await renderBand(info({ latest: "1.6.0" }));
     expect(band(container)).not.toBeNull();
     expect(screen.getByText("Pastor 1.6.0 available.")).toBeInTheDocument();
   });
 
-  it("a failed dismiss is a courtesy lost, not an error on screen", async () => {
-    vi.mocked(dismissUpdate).mockRejectedValueOnce(new Error("offline"));
+  it("can close the row with storage blocked", async () => {
     const user = userEvent.setup();
     const { container } = await renderBand(info());
-    await user.click(screen.getByRole("button", { name: "Dismiss this version" }));
-    await settleBand();
-    expect(band(container)).toBeNull();
+    const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("private browsing");
+    });
+    try {
+      await user.click(screen.getByRole("button", { name: "Dismiss this version" }));
+      await settleBand();
+      expect(band(container)).toBeNull();
+    } finally {
+      write.mockRestore();
+    }
+  });
+
+  it("announces a major release and opens Updates for confirmation", async () => {
+    const user = userEvent.setup();
+    await renderBand(info({ releaseAvailable: false, majorAvailable: "2.0.0" }));
+    await user.click(screen.getByRole("button", { name: /Pastor 2.0.0.*major/i }));
+    expect(await screen.findByText("the updates page")).toBeInTheDocument();
+    expect(checkForUpdate).not.toHaveBeenCalled();
+    expect(dismissUpdate).not.toHaveBeenCalled();
   });
 });
 
@@ -561,7 +577,7 @@ describe("a packaged host on the band", () => {
     await user.click(screen.getByRole("button", { name: "Dismiss this version" }));
     await settleBand();
     expect(band(container)).toBeNull();
-    expect(dismissUpdate).toHaveBeenCalledWith("1.5.0", "offer");
+    expect(dismissUpdate).not.toHaveBeenCalled();
   });
 });
 

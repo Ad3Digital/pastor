@@ -15,14 +15,12 @@ import { useScope } from "@/lib/session";
 import { useSelfUpdate } from "@/lib/self-update";
 import { useUpdateRun } from "@/lib/update-run-store";
 import {
-  type Dismissal,
   dismissesLocally,
   dismissTarget,
   ribbonText,
   ribbonView,
   type RibbonView,
 } from "@/lib/update-ribbon";
-import type { DismissScope } from "@/lib/types";
 
 // ── THE UPDATE BAND ─────────────────────────────────────────────────────────────────────────────
 //
@@ -62,16 +60,18 @@ import type { DismissScope } from "@/lib/types";
 // app's lifetime, and it only runs while something mounts it. So this component mounts always and
 // returns null when it has nothing to say — exactly the invariant the banner it replaces carried.
 //
-// ── A DISMISSAL IS THE MACHINE'S, NOT THE BROWSER'S ──────────────────────────
-// Closing the band posts the version to the bridge, which keeps it beside the digest's own record
-// (M17/08). One tap on the phone therefore drops the band on the laptop at its next poll, and the
-// same request stops tomorrow's digest naming the version that was just declined. The local state
-// below is optimistic only — it drops the band on the tap instead of on the poll.
-//
-// THE DOWNLOAD ROW IS THE ONE EXCEPTION, and it is not a dismissal at all: closing it declines
-// nothing, so it is held in this component and never posted (`lib/update-ribbon.ts`'s
-// `dismissesLocally`). The install carries on and the controller swap still reloads this page.
-//
+// Each device sees a release until someone closes it on that device. The crew's operational
+// notices still belong to the whole host. A download can be hidden for this document only.
+const OFFER_KEY = "pastor:dismissed-release:v1";
+
+function readDismissedRelease(): string | null {
+  try {
+    return localStorage.getItem(OFFER_KEY);
+  } catch {
+    return null;
+  }
+}
+
 // ── THE BAND NEVER STARTS AN UPDATE ──────────────────────────────────────────
 // Every state but the bundle reload navigates to `/settings/updates`, where the confirm lives. A band
 // that could start an update from any screen would be the reflex tap the confirm was designed
@@ -90,11 +90,8 @@ export function UpdateRibbon() {
   // surface that shows it, and it shows it as one word: a download is happening, wait for it
   // (2026-09-12). Inside a run the update screen counts the files instead.
   const stage = useSyncExternalStore(subscribeUpdateStage, getUpdateStage, getUpdateStage);
-  // OPTIMISTIC ONLY. The dismissal itself lives on the bridge (M17/08) and arrives on the snapshot;
-  // this holds what the operator just closed so the band drops on the tap rather than on the next
-  // poll. Keyed by version AND scope like the stored one, so a newer version still raises the band
-  // and closing a crew notice does not hide this host's own offer.
-  const [justDismissed, setJustDismissed] = useState<Dismissal | null>(null);
+  const [dismissedRelease, setDismissedRelease] = useState(readDismissedRelease);
+  const [dismissedCrew, setDismissedCrew] = useState<string | null>(null);
   // THE DOWNLOAD ROW, PUT DOWN FOR THIS DOCUMENT ONLY (2026-09-12). See `dismissesLocally` for why
   // it is not the bridge's `dismissUpdate`: nothing was declined, the install goes on, and the
   // controller swap still reloads this page when it lands.
@@ -118,11 +115,11 @@ export function UpdateRibbon() {
     update,
     bundleStale,
     bundleInstalling: stage === "installing",
-    dismissedVersion: dismissedIn("offer", justDismissed, update?.dismissedVersion),
-    dismissedCrewVersion: dismissedIn("crew", justDismissed, update?.dismissedCrewVersion),
+    dismissedVersion: dismissedRelease,
+    dismissedCrewVersion: dismissedCrew ?? update?.dismissedCrewVersion ?? null,
     // A tap in THIS tab covers the run on screen, whatever it settled at, so it carries no stamp. The
     // bridge's stamp takes over on the next poll.
-    dismissedCrewAt: justDismissed?.scope === "crew" ? null : (update?.dismissedCrewAt ?? null),
+    dismissedCrewAt: dismissedCrew !== null ? null : (update?.dismissedCrewAt ?? null),
     crew,
     now: Date.now(),
   });
@@ -196,25 +193,21 @@ export function UpdateRibbon() {
         onActivate={onTap}
         dismissLabel={t(target.scope === "crew" ? "updateRibbon.hideNotice" : "updateRibbon.dismiss")}
         onDismiss={() => {
-          setJustDismissed(target);
-          // Told to the bridge, which is where the decision belongs. A failed call is a courtesy
-          // lost, not an error worth a line: this band is already gone, and the next tap re-sends.
+          if (target.scope === "offer") {
+            setDismissedRelease(target.version);
+            try {
+              localStorage.setItem(OFFER_KEY, target.version);
+            } catch {
+              // Private browsing can still dismiss the offer for this visit.
+            }
+            return;
+          }
+          setDismissedCrew(target.version);
           void dismissUpdate(target.version, target.scope).catch(() => {});
         }}
       />
     </StripSlot>
   );
-}
-
-/** What the reading should treat as dismissed in one scope: the tap this tab just made, when it was
- *  in that scope, else what the bridge has recorded. */
-function dismissedIn(
-  scope: DismissScope,
-  local: Dismissal | null,
-  stored: string | null | undefined,
-): string | null {
-  if (local !== null && local.scope === scope) return local.version;
-  return stored ?? null;
 }
 
 /** Icon + tone per state. A failed peer is the only red the band can show; everything else is
