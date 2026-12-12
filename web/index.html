@@ -32,28 +32,12 @@
       name="apple-mobile-web-app-status-bar-style"
       content="default"
     />
-    <meta name="apple-mobile-web-app-title" content="Pastor" />
+    <meta name="apple-mobile-web-app-title" content="Pastor Next" />
     <!-- Where this document is mounted (ADR 0052). `/` as built; the bridge rewrites it, and every
          root-absolute reference in this file, to the path a proxy gave Pastor when it serves the
          file. One build serves any mount, so the value is not known here. lib/base-path.ts reads it. -->
     <meta name="pastor-base" content="/" />
-    <title>Pastor</title>
-    <!-- The UI typeface, fetched in parallel with the CSS that asks for it rather than after it.
-         index.css already guarantees no layout shift with a metric-matched fallback, so this is not
-         load-bearing — it just means the swap usually never happens at all. `crossorigin` is
-         MANDATORY on a font preload even same-origin (fonts are fetched in CORS mode); without it
-         the browser fetches the file twice. ONLY THE DEFAULT FACE is preloaded — the other shipped
-         face is a deliberate choice a reader made, and preloading a file most devices never render
-         would spend everyone's first paint on a minority. Keep the URL in step with
-         DEFAULT_UI_FONT_URL in src/lib/sw-routes.ts and the @font-face in src/index.css —
-         fonts.test.ts pins all three. -->
-    <link
-      rel="preload"
-      href="/fonts/ui-aldrich-1.002-latin.woff2"
-      as="font"
-      type="font/woff2"
-      crossorigin
-    />
+    <title>Pastor Next</title>
     <!-- The web manifest <link> is injected by vite-plugin-pwa at build time. -->
     <link rel="icon" type="image/png" href="/favicon-96x96.png" sizes="96x96" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
@@ -77,12 +61,7 @@
       :root.dark {
         color-scheme: dark;
       }
-      /* The UI typefaces, declared a second time. index.css has not loaded here either, and the
-         splash's caption is the same string at the same size as routes/root.tsx's BootSplash — so
-         if the splash painted in the system face and React's copy painted in the chosen one, the
-         hand-off would change the family and the line under the operator's eyes. Same faces, same
-         stand-ins, same overrides; keep them in step with index.css. The default file is preloaded
-         above, so for most devices this costs no extra request. */
+      /* Match the opt-in faces and fallback metrics in index.css. */
       @font-face {
         font-family: "Space Grotesk";
         src: url("/fonts/ui-space-grotesk-2.000-latin.woff2") format("woff2");
@@ -102,12 +81,6 @@
           U+0000-00FF, U+0100-017F, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F,
           U+20A0-20BF, U+2122, U+2190-21FF, U+2212, U+2264-2265, U+2699, U+2713-2714, U+25CF;
       }
-      /* Aldrich is the DEFAULT face now, so this is the block the preload above warms — the
-         splash and React's first paint resolve to it on any device that never opened the setting.
-         One weight; the synthesized bold is index.css's note. Space Grotesk above it stays on the
-         same terms it always had, but the roles flipped: theme-init.js has already put
-         `font-grotesk` on <html> for a reader who chose it, and that face now costs its own fetch
-         while Aldrich rides the preload. Keep in step with index.css. */
       @font-face {
         font-family: "Aldrich";
         src: url("/fonts/ui-aldrich-1.002-latin.woff2") format("woff2");
@@ -157,22 +130,16 @@
         font:
           500 0.875rem/1.4 var(--font-sans);
       }
-      /* The typeface setting, mirrored from index.css (ADR 0033). The splash resolves --font-sans
-         like everything else does, so the same three blocks decide the same thing here — otherwise
-         a reader on Aldrich would get a Space Grotesk splash and a change of voice on hand-off,
-         which is the exact failure the block above this one exists to prevent. `font-operator` is
-         NOT mirrored: an operator face has no pre-paint path (theme-init.js says why), so it
-         resolves through the default below, which is what it should do. Keep in step with
-         index.css. */
+      /* System is the default. The two opt-in faces mirror index.css. */
       :root {
-        --font-sans:
-          "Aldrich", "Aldrich Fallback", ui-sans-serif, system-ui, -apple-system,
-          "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-      }
-      :root.font-system {
         --font-sans:
           ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
           "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+      }
+      :root.font-aldrich {
+        --font-sans:
+          "Aldrich", "Aldrich Fallback", ui-sans-serif, system-ui, -apple-system,
+          "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
       }
       :root.font-grotesk {
         --font-sans:

@@ -49,7 +49,7 @@ export function TabBar<V extends string>({ items, active, onSelect, label, class
     <nav
       aria-label={label}
       data-slot="tab-bar"
-      className={cn("shrink-0 border-t border-rule bg-background pb-[env(safe-area-inset-bottom)]", className)}
+      className={cn("shrink-0 border-t border-rule bg-chrome pb-[env(safe-area-inset-bottom)]", className)}
     >
       <div className="flex">
         {items.map((it) => {
@@ -67,13 +67,13 @@ export function TabBar<V extends string>({ items, active, onSelect, label, class
                 // `-mt-px` lays the 2px edge over the band's 1px rule, so the active tab's mark IS
                 // the top edge there rather than a second line under it.
                 "relative -mt-px flex min-h-14 min-w-0 flex-1 flex-col items-center justify-center gap-1 border-t-2 border-transparent px-1 text-[11px] font-medium select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
-                on ? "border-foreground text-foreground" : "text-muted-foreground",
+                on ? "border-primary bg-primary/8 text-primary" : "text-muted-foreground active:bg-accent",
               )}
             >
               <span className="relative flex size-5 items-center justify-center" aria-hidden>
                 {it.icon}
                 {badge !== undefined && (
-                  <span data-slot="tab-badge" className="absolute -top-1.5 left-[calc(100%-0.25rem)] flex h-4 min-w-4 items-center justify-center rounded-sm bg-status-blocked px-1 text-[10px] leading-none font-semibold text-background tabular-nums">
+                  <span data-slot="tab-badge" className="absolute -top-1.5 left-[calc(100%-0.25rem)] flex h-4 min-w-4 items-center justify-center rounded-full bg-status-blocked px-1 text-[10px] leading-none font-semibold text-background tabular-nums">
                     {badge}
                   </span>
                 )}

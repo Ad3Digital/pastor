@@ -28,6 +28,7 @@ install. Check the result with `pastor version`. The phone app updates itself wi
 - **Each device gets its own release notice.** Closing the band hides that version on this device. Tap the band to review the update, including a new major version.
 - **Chat and Terminal are one tap apart.** Phones start with larger text and keep existing size preferences. Command output keeps the colours recorded in the session.
 - **Pastor Next opens the agent list with less JavaScript.** Other screens load on demand. The installed app keeps its routes offline and saves each language as you use it.
+- **Pastor Next uses the phone’s own typeface by default.** Blue highlights the main action, the app has its own home-screen name, and saved typeface choices still work.
 
 ### Fixed
 

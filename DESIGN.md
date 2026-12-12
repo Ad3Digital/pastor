@@ -12,6 +12,14 @@ than one file, which a comment cannot.
 
 ---
 
+## Pastor Next
+
+The alternate mobile version keeps the tap targets, focus treatment, status shapes and
+terminal colour rules below. The Next specifications here supersede older examples of
+button paint, surface colours, radii and the default UI face. The page still meets the
+terminal at the same colour in each theme. Raised surfaces use graphite in dark mode
+and white in light mode. Blue indicates the selected control and the main action.
+
 ## 1. Check `ui/` before you build anything. This is the first rule.
 
 **Before writing a visual component, open [`web/src/components/ui/`](./web/src/components/ui/)
@@ -38,7 +46,7 @@ afterwards. A copy-paste gives you six places to remember instead.
 | `ui/collapse.tsx` | The only sanctioned way an in-flow surface appears or disappears: an eased 240ms height+opacity slide that holds its last child through the exit. Styles nothing. |
 | `ui/collapse.tsx` → `CollapseSwap` | Two surfaces taking turns in ONE band, as one motion: a single-cell grid, one height animation (the tall one's), and the short stand-in pinned in the cell fading over it. The fix for two sibling collapses on opposite gates, where the leaving surface is pushed the height of the band by the arriving one. The stand-in must be the shorter of the two. |
 | `ui/copyable-block.tsx` | Any block with a caller-supplied literal to copy. Owns an always-visible, opaque Copy icon over the block's top-right corner and the success or failure status, never the content's formatting. The icon itself confirms the outcome on every screen, including History and Files, which have no status line: a check (`--status-working`) or an X (`--status-blocked`) for 1.5s, then the Copy glyph again, in the same 24px box. Its transparent 44px tap target may extend beyond the block; it reserves no gutter or height and deliberately covers text beneath it. Without a clipboard API it draws the content alone. |
-| `ui/fab.tsx` | The floating New button: a 48px-tall "+ New" pill in the outline-button look (page fill, a uniform 1px `--border` edge, foreground ink, `shadow-md`; `dark:bg-card` lifts it off the near-black page; hover and press take `--accent`) with the house 2px corner, that folds to a 48px round "+" once the list scrolls (`collapsed`) and opens out again at the top; width and corner move on one transition that `motion-reduce` turns off. It is `fixed` at the right edge of the content column, portalled to `<body>`, at `z-30` (under the toast's `z-40` and the sheets' `z-50`). The ONE exception to "the sheet is the app's only floating layer", and only on the dashboard's Dashboard tab. It owns the look, the busy spinner swap and the name; the caller owns whether it is drawn and the `bottom-` that clears its footer. Exception rules below the table. |
+| `ui/fab.tsx` | The floating primary New button. Its 48px face folds to a circle on scroll. |
 | `ui/image-card.tsx` | One journal picture, framed, as an anchor to its bytes, with a caption saying where it came from. The mirror's placeholder clusters, and the newest turn's picture right after the mirror. Every element is a `<span>`, so it may sit inside the mirror's `<pre>`. `surface` picks the frame: dark-space inside the mirror, the app's tokens on the page. |
 | `ui/image-frame.tsx` | One picture shown whole in the content column: at most the column's width and 70% of the screen's height, centred, on a checkerboard of `--card` and `--muted` that shows transparency in both themes, with one caption line under it that is always there, so filling it moves nothing. The Files view's picture and SVG previews (ADR 0090). Not for a journal picture, which is `ImageCard`. |
 | `ui/list-group.tsx` | A run of flat rows drawn as ONE bordered region. Gives a `divide-y` list a first and last edge. |
@@ -46,6 +54,7 @@ afterwards. A copy-paste gives you six places to remember instead.
 | `ui/one-of.tsx` | One box, several alternatives, exactly one shown — all of them stacked in a single grid cell, so the box is sized by the widest and a swap is paint, not layout. The §2 technique for a run of text whose WORD changes with the state. |
 | `ui/notice.tsx` | The app's ONE notice look: five tones × two placements (`strip`, `box`), each on its own height floor, and the single table the tint recipe may appear in. Owns shape, tone and live-region semantics; owns no words and no visibility. |
 | `ui/segmented.tsx` | Two or three labelled segments in one row, exactly one selected: Diff \| Source \| Preview, the Files screen's All files \| Changes, the 1 h / 24 h chart switch, the alert threshold and duration choices. Values are strings or numbers. Every segment reserves its 1px border and the selected one only recolours it, so a switch moves nothing (§2), and a tap on the selected segment does nothing. `semantics` picks a tab list (a switch between screens) or a radio group (one setting); `disabled` makes the row inert. A segment may carry a count (`badge`, with `badgeLabel` for the screen reader), floated on its top-right corner like the toggle button's, as the Files screen's Changes segment does. Theme and Belt size predate it and still carry their own copy. |
+| `ui/search-field.tsx` | Local filtering, with a native-size input, an inset focus ring and a clear button that keeps the keyboard open. Enter waits for text composition to finish. |
 | `ui/section-label.tsx` | The small uppercase word that names a section. Type only — it renders a `<span>` and owns no structure. |
 | `ui/select.tsx` | A form select: a NATIVE `<select>` in a 44px box with our own chevron (`appearance-none`), a full `--border` edge and the house corner, so a phone draws its own picker and no sheet is needed. `lead` puts an inert glyph before the text; the caller's `className` sizes the box (`flex-1 min-w-0` for the flexible one, `shrink-0` for the compact one). The New page's machine, agent and command selects (`routes/new.tsx`), and the dashboard's workspace and order selects (`dash-selects.tsx`). The three Settings selects (language, typeface, terminal font) carry the same construction by hand and have not been moved onto it. |
 | `ui/sheet.tsx` | `BottomSheet`. The app's only floating layer, with one exception: the dashboard's floating New button (`ui/fab.tsx`, below). There is no popover, no dialog, no tooltip. It also exports `useAnySheetOpen`, the count of open sheets that button hides itself on. |
@@ -86,7 +95,7 @@ section first:
   multiplexer cannot make a space, no launcher is configured and no repo is open. On a saved copy it
   stays drawn and refuses on the tap, as `workspace-new-tab.tsx` does.
 - **It reads "+ New" at the top and folds to "+" on scroll.** The word is the label a first-time
-  reader needs; once the list moves, the round "+" covers less of it. The pill takes the 2px corner,
+  reader needs; once the list moves, the round "+" covers less of it. The pill takes the large corner,
   because it is wider than it is tall; only the folded circle is full-round. The accessible name is
   "New" in both shapes, and the word is `aria-hidden`.
 - **The Spaces header's FolderPlus stays,** and opens the same page. So does the empty dashboard's
@@ -257,26 +266,9 @@ panel), and §11 grants the other, `Collapse`. Add a third only by adding it to 
 
 ## 3. Shape
 
-`--radius: 2px`, and it does not ramp.
-
-The radius descends from the mark, which holds a disc and a traced line and no
-soft-cornered box anywhere. 2px is the smallest radius that still reads as intentional
-rather than as a rasterizer artefact.
-
-**All four derived steps are hard-pinned to 2px** in `@theme inline` (`index.css:249-252`).
-Not tidiness: the stock shadcn ramp is `calc(var(--radius) - 2px)` / `- 4px`, which at a 2px
-base compute `0` and `-2px`, and a negative radius is invalid. Pinning them also means
-`rounded-md` and `rounded-xl` are the same corner, so no component can drift rounder than
-its neighbour by picking a bigger step.
-
-**Where in doubt, go sharper.** That is the standing instruction, and it was given after a
-round came back softer than the direction that was chosen.
-
-**Full-round is RESERVED** for shapes whose width equals their height, where it draws a
-circle: the status marks that ARE a circle (working, done, idle, unknown; blocked is a triangle and unseen a square, see below), the avatar, the switch thumb, a bead, the dashed "+" of
-`ui/add-button.tsx` at both its sizes, the floating New button of `ui/fab.tsx` when folded (its "+ New" pill takes 2px). Anything wider than it is tall becomes a *stadium*,
-and there is no stadium in the mark. The chip, the pane pill and the switch track all take
-2px, each with a comment at the line saying why, so nobody "fixes" one back.
+Controls use 6px for small pieces, 10px for buttons, 14px for a group and 18px for a
+sheet, primary action or composer. The switch has a round track. The short folded
+New button, marks, avatars and icon buttons can keep their circles.
 
 ### A status mark is a shape first and a colour second
 
@@ -432,13 +424,9 @@ full-bleed; only viewport chrome under the header bar is — the two-placement r
 
 ## 5. Type
 
-**The app's face is a per-device preference with a shipped default.** Aldrich (8 KB subset)
-is that default; Space Grotesk (27 KB) and the system face are the other shipped choices, and
-an operator may add their own through `theme.toml`. It is set on the Typeface card in
-Settings, stored in `pastor:design:v1`, and applied **before first paint** as a root class by
-`web/public/theme-init.js` — `:root.font-*` in `index.css` owns every stack, and JavaScript
-only ever swaps a class name. The default wears no class at all, so a device that never opens
-the card runs no JavaScript before its first paint.
+System is the default in Next so opening a fresh phone needs no webfont. Space Grotesk,
+Aldrich and locally configured faces are still per-device choices. The script in
+`web/public/theme-init.js` applies the saved choice before paint.
 
 This **reverses** the old rule, which said the face was the maker's choice and forbade a
 picker. [ADR 0033](./.adr/0033-the-app-face-is-a-device-preference.md) records why it fell.

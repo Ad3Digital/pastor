@@ -38,7 +38,7 @@ function ListGroup({
   return (
     <Comp
       data-slot="list-group"
-      className={cn("flex flex-col divide-y divide-border rounded-sm border border-rule", className)}
+      className={cn("flex flex-col divide-y divide-border rounded-lg border border-rule [&>:first-child]:rounded-t-[inherit] [&>:last-child]:rounded-b-[inherit]", className)}
       {...props}
     />
   );

@@ -9,7 +9,7 @@ import {
   parseDesignPrefs,
 } from "@/lib/design";
 import { acceptOperatorFonts, operatorFontCss, operatorFontUrl } from "@/lib/operator-fonts";
-import { DEFAULT_UI_FONT_URL, FONT_URLS, UI_COMPANION_FONT_URLS, UI_FONT_URLS } from "@/lib/sw-routes";
+import { FONT_URLS, UI_COMPANION_FONT_URLS, UI_FONT_URLS } from "@/lib/sw-routes";
 
 // Pastor ships five webfonts — two Nerd Font symbol subsets, two UI typefaces and a Cyrillic companion — and the design
 // rests on facts that are silent when broken: the stylesheet, the service worker and the disk agree
@@ -19,11 +19,7 @@ import { DEFAULT_UI_FONT_URL, FONT_URLS, UI_COMPANION_FONT_URLS, UI_FONT_URLS } 
 // ~1.2 MB; a URL the SW doesn't know gets swept out of the font cache on activate; a UI face without
 // its `size-adjust` twin reflows the whole app when it lands.
 //
-// SINCE ADR 0033 the UI face is a per-device SETTING, so "the UI typeface" is a list rather than a
-// singular. That changes two things here and nothing else: the twin table is asserted for EVERY
-// shipped face rather than for the one, and the critical-path facts (preload, boot splash, the size
-// budget) target DEFAULT_UI_FONT_URL — the face a device gets when it has never opened the setting,
-// which is still the only one on the first-paint path.
+// Both bundled UI fonts are opt-in. Neither belongs on a fresh phone's loading path.
 
 const root = resolve(import.meta.dirname, "..");
 const read = (p: string) => readFileSync(resolve(root, p), "utf8");
@@ -64,9 +60,9 @@ describe("the UI typefaces", () => {
     (u) => u.startsWith("/fonts/ui-") && !companionUrls.includes(u),
   );
 
-  it("ships exactly the shipped faces, and the default is one of them", () => {
+  it("lists every optional UI face", () => {
     expect(uiUrls).toEqual([...UI_FONT_URLS]);
-    expect(UI_FONT_URLS).toContain(DEFAULT_UI_FONT_URL);
+    expect(DEFAULT_FONT).toBe("system");
   });
 
   // The whole of K3 in one assertion. `font-display: swap` paints in a fallback first; that swap is
@@ -90,24 +86,13 @@ describe("the UI typefaces", () => {
     }
   });
 
-  // Order is the whole mechanism: webfont, then the metric-matched stand-in, then the plain system
-  // stack. Put the stand-in last and it never renders; leave it out and the swap reflows.
-  it("puts the stand-in between the webfont and the plain system stack", () => {
-    const stack = /--font-sans:\s*([\s\S]*?);/.exec(css)?.[1] ?? "";
-    expect(stack).toMatch(/^\s*"Aldrich",\s*"Aldrich Fallback",/);
-    expect(stack).toContain("system-ui");
-  });
-
-  // `crossorigin` is not optional on a font preload, even same-origin: fonts are fetched in CORS
-  // mode, and without it the browser downloads the file twice and preloads nothing useful.
-  // The DEFAULT face only. Preloading a face most devices never render would spend everyone's first
-  // paint on a minority — an opt-in face is fetched when someone opts in.
-  it("preloads the default face from index.html, with crossorigin", () => {
-    const preload = /<link\s+rel="preload"[\s\S]*?\/>/.exec(html)?.[0] ?? "";
-    expect(preload).toContain(DEFAULT_UI_FONT_URL);
-    expect(preload).toContain('as="font"');
-    expect(preload).toContain('type="font/woff2"');
-    expect(preload).toContain("crossorigin");
+  it("uses the native stack on a fresh device and never preloads a font", () => {
+    for (const source of [css, html]) {
+      const stack = /--font-sans:\s*([\s\S]*?);/.exec(source)?.[1] ?? "";
+      expect(stack.trim()).toMatch(/^ui-sans-serif, system-ui/);
+      expect(source).toMatch(/:root\.font-aldrich\s*\{\s*--font-sans:\s*"Aldrich",\s*"Aldrich Fallback",/);
+    }
+    expect(html).not.toMatch(/<link[^>]+as="font"/);
   });
 
   // The boot splash paints before index.css exists, and its caption is the same string at the same
@@ -127,21 +112,15 @@ describe("the UI typefaces", () => {
   // The splash resolves --font-sans, so the root-class blocks have to be mirrored into it or the
   // face declared above is never actually selected for the caption.
   it("mirrors the typeface root classes into the boot splash", () => {
-    expect(html).toContain(":root.font-system");
+    expect(html).toContain(":root.font-aldrich");
     expect(html).toContain(":root.font-grotesk");
   });
 
-  it("is small enough to sit on the critical path", () => {
-    // 27 KB today. The two symbol faces are 641 KB and 504 KB and are lazy behind `unicode-range`;
-    // this one is not, so a candidate that cannot be subset under ~60 KB is the wrong candidate.
-    // Only the DEFAULT is held to this: an opt-in face is not on anybody's first paint.
-    const bytes = statSync(resolve(root, `public${DEFAULT_UI_FONT_URL}`)).size;
-    expect(bytes).toBeLessThan(60 * 1024);
+  it.each(UI_FONT_URLS)("keeps the optional face %s under budget", (url) => {
+    expect(statSync(resolve(root, `public${url}`)).size).toBeLessThan(60 * 1024);
   });
 });
 
-// ── The Cyrillic companion ──────────────────────────────────────────────────────────────────────
-//
 // Aldrich draws no Cyrillic. Play 400 covers it, under the SAME family name, behind a `unicode-range`
 // — which is the whole of its laziness: a browser fetches a face only when text in its range is on
 // screen. Every assertion here protects one of the ways that quietly stops being true: a preload or
@@ -281,7 +260,7 @@ describe("operator fonts stay off the shipped path", () => {
     const sheet = operatorFontCss([{ family: "Departure Mono", basename: "d.woff2" }], "op:gone.woff2");
     expect(sheet).not.toContain("--font-operator-family");
     expect(sheet).toBe("");
-    expect(cssRootOperatorStack()).toContain('var(--font-operator-family, "Aldrich")');
+    expect(cssRootOperatorStack()).toContain('var(--font-operator-family, ui-sans-serif)');
   });
 
   function cssRootOperatorStack(): string {

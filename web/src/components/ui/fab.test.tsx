@@ -6,14 +6,11 @@ import { Fab } from "./fab";
 const BOTTOM = "bottom-[calc(3.5rem_+_1px_+_env(safe-area-inset-bottom)_+_1rem)]";
 
 describe("Fab, the dashboard's one floating New button", () => {
-  it("reads \"+ New\" at rest, a 48px-tall outline pill in the house 2px corner, named by the caller", () => {
+  it("reads \"+ New\" at rest, a 48px primary action, named by the caller", () => {
     render(<Fab label="New" onClick={vi.fn()} bottom={BOTTOM} />);
     const button = screen.getByRole("button", { name: "New" });
-    expect(button).toHaveClass("h-12", "w-24", "rounded-md", "bg-background", "text-foreground", "border-border", "shadow-md");
-    // Quiet: no filled primary, no heavy shadow.
-    expect(button.className).not.toMatch(/(^|\s)(bg-primary|text-primary-foreground|shadow-lg)(\s|$)/);
-    // Hover and press take the accent the outline buttons use, in both themes.
-    expect(button).toHaveClass("hover:bg-accent", "active:bg-accent", "dark:bg-card", "dark:hover:bg-accent");
+    expect(button).toHaveClass("h-12", "w-24", "rounded-xl", "bg-primary", "text-primary-foreground", "border-transparent", "shadow-md");
+    expect(button).toHaveClass("hover:bg-primary/95", "active:bg-primary/90");
     expect(button).not.toHaveClass("rounded-[24px]");
     expect(button).toHaveTextContent("New");
     // One uniform 1px edge, reserved at rest (DESIGN.md §2): a state recolours, never re-lays-out.

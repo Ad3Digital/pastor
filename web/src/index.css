@@ -209,154 +209,39 @@
 :root {
   color-scheme: light dark;
 
-  /* 2px, not the stock 0.65rem, and it does not ramp. The radius descends from the mark: the mark
-     holds a disc and a traced line, and it holds no stadium and no soft-cornered box anywhere. A
-     corner is either a full circle (width == height — a dot, an avatar, the switch thumb) or it is
-     effectively square. 2px is the smallest radius that still reads as intentional rather than as a
-     rasterizer artefact, so it is the floor the whole surface sits on. The four derived steps below
-     are hard-set to the same 2px: the stock shadcn calc() ramp subtracts up to 4px, which at this
-     base computes negative and is invalid. */
-  --radius: 2px;
-  /* Light deviates from stock shadcn in two places, both measured rather than taste:
-     --background is a step off white (stock has background == card == popover == pure white, so the
-     entire dashboard hierarchy rests on one 1.26:1 hairline), and --muted-foreground is darkened
-     for headroom (see below). oklch(0.97) rasterizes to rgb(245,245,245), which is exactly the
-     terminal mirror's inverted background — so the mirror stops showing a seam against the page. */
+  /* Pastor Next. Keep the mirror's paper in both schemes so a terminal can
+     still meet the edge of the page. Lift the interactive surfaces instead. */
+  --radius: 10px;
   --background: light-dark(oklch(0.97 0 0), oklch(0.145 0 0));
-  --foreground: light-dark(oklch(0.145 0 0), oklch(0.985 0 0));
-  --card: light-dark(oklch(1 0 0), oklch(0.205 0 0));
-  --card-foreground: light-dark(oklch(0.145 0 0), oklch(0.985 0 0));
-  /* THE GROUND UNDER THE THUMB — the composer's chrome block, and nothing else. Chrome is normally
-     the page colour separated by a rule (see --muted below), and that rule holds everywhere the
-     chrome sits on the PAGE. It cannot hold here: this block sits on the terminal mirror, and in
-     dark --background IS the mirror's fill (components/mirror-space.ts), so page-coloured chrome
-     against it is invisible and the grab handle inside it stops reading as a control at all.
-     It needs a fill, and the fill it had was --muted: rgb(38) in dark, a bright slab under a
-     rgb(10) terminal, which the operator read as too light. This is the same value as --card in
-     dark — one raised-chrome surface app-wide, shared with the sheets — and the same value --muted
-     already had in light, where --card is pure white and would land 1.04:1 against the inverted
-     mirror. One name, because it answers one question: what does chrome stand on when it cannot
-     stand on the page. */
-  --chrome: light-dark(oklch(0.94 0 0), oklch(0.205 0 0));
-  /* Pinned to --card, not a value of its own. `bg-popover` / `text-popover-foreground` appear ZERO
-     times in src/ — Pastor's floating layer is the BottomSheet (ui/sheet.tsx), which is
-     `bg-background` over a `bg-black/50` scrim. The pair is kept rather than deleted only so a
-     future `npx shadcn add` of a Popover/Tooltip primitive lands on a Pastor surface instead of
-     stock white; it is an alias, and there is no third paper behind it. */
+  --foreground: light-dark(#171a21, #f4f5f9);
+  --card: light-dark(#ffffff, #191b20);
+  --card-foreground: var(--foreground);
+  --chrome: light-dark(#ebedf1, #16181c);
   --popover: var(--card);
-  --popover-foreground: var(--card-foreground);
-  --primary: light-dark(oklch(0.205 0 0), oklch(0.922 0 0));
-  --primary-foreground: light-dark(oklch(0.985 0 0), oklch(0.205 0 0));
-  /* The "this control is ON" tint — a very light sky. Its own token pair rather than reusing
-     --secondary because the two say different things: secondary is a quieter surface, this is a
-     STATE, and the row needs the difference legible at a glance (an open dock, an armed mode). Kept
-     low-chroma so a row of grey controls doesn't turn into a traffic light when two are on.
+  --popover-foreground: var(--foreground);
 
-     The light half is tuned by CHROMA, not luminance: at "very light sky" lightness the tint is only
-     ~1.2:1 against the page by WCAG, and no value that still reads as light sky does better — what
-     makes it visible is that it is the one saturated thing in a neutral row. Don't "fix" that number
-     by darkening it into a mid blue. Text on the tint is what has to clear a contrast bar, and does:
-     7.3:1 light, 9.2:1 dark. */
-  --control-on: light-dark(oklch(0.9 0.06 235), oklch(0.32 0.05 240));
-  --control-on-foreground: light-dark(
-    oklch(0.38 0.12 245),
-    oklch(0.89 0.06 235)
-  );
-  --secondary: light-dark(oklch(0.94 0 0), oklch(0.269 0 0));
-  --secondary-foreground: light-dark(oklch(0.205 0 0), oklch(0.985 0 0));
-  /* The INERT fill — a well, a disabled track, a quiet chip on a card. Value unchanged (rgb 235
-     light / 38 dark), but its old job is gone: it used to be the chrome band behind the header,
-     "a step BELOW --background so the band still reads as a distinct surface". The band existed
-     because the line it competed with was not a line — `border-border/60` composites to 1.09:1
-     against the page in light and 1.16:1 in dark, i.e. a rumour. --rule below is that line drawn
-     properly, and chrome is now the page colour (app-header.tsx, settings.tsx, pack.tsx).
-     Do NOT put --muted back behind chrome: on the pane screen it re-opens the seam --background's
-     0.97 was chosen to close, and it is the worst ground a status chip has ever landed on. */
-  --muted: light-dark(oklch(0.94 0 0), oklch(0.269 0 0));
-  /* Light was oklch(0.556) — 4.74:1 on white, i.e. zero headroom, so every /70, /80 and opacity-60
-     derivative in the app fell under 3:1 while its dark counterpart passed. Darkened to buy that
-     headroom back; the alpha modifiers on small text were dropped as well, since no token value
-     rescues a /70. */
-  --muted-foreground: light-dark(oklch(0.48 0 0), oklch(0.708 0 0));
-  /* Light --accent must be a real step off --background, not stock shadcn's 0.97. Stock is right
-     only while background is pure white; 0.18.0 deliberately moved background to 0.97 (see above),
-     which silently made accent === background — so every "this is the current one" highlight
-     (`bg-accent` in the pane switcher and session switcher) and every `hover:bg-accent` rendered
-     as nothing at all in light mode. It sits a step BELOW --muted (0.94), not between it and
-     --background: the switcher needs three separable values — resting 0.97, hover (bg-muted/60)
-     ~0.94, active 0.92 — and 0.94 would have collided the last two. */
-  --accent: light-dark(oklch(0.92 0 0), oklch(0.269 0 0));
-  --accent-foreground: light-dark(oklch(0.205 0 0), oklch(0.985 0 0));
-  --destructive: light-dark(
-    oklch(0.577 0.245 27.325),
-    oklch(0.704 0.191 22.216)
-  );
-  --destructive-foreground: light-dark(oklch(0.985 0 0), oklch(0.985 0 0));
-  --border: light-dark(oklch(0.922 0 0), oklch(1 0 0 / 12%));
-  --input: light-dark(oklch(0.922 0 0), oklch(1 0 0 / 15%));
-  /* The STRUCTURAL line, and deliberately stronger than --border. --border draws one component's
-     edge; --rule draws the cut between two regions of chrome — the header's bottom edge, a strip
-     separator, the composer's top edge — where the whole job is to separate chrome from page
-     without a fill.
-     Measured against --background, which is the only ground chrome sits on:
-       border-border/60  1.09:1 light  ·  1.16:1 dark   ← what the header used, invisible
-       border-border     1.16:1 light  ·  1.26:1 dark
-       --rule            1.34:1 light  ·  2.06:1 dark
-     rgb(214) on rgb(245) light; white 24% over rgb(10) = rgb(69) dark. At 3x DPR on a phone that
-     is a crisp 1px cut, which is the mark's own vocabulary — a cut, not a wash. */
-  --rule: light-dark(oklch(0.875 0 0), oklch(1 0 0 / 24%));
-  /* Light is darkened off stock shadcn (0.708 → 0.62): at 0.708 the focus ring measures 2.58:1 on
-     white, under the 3:1 WCAG 1.4.11 floor for a non-text indicator — and components draw it at
-     `ring-ring/50`, which halves that again. On an app whose buttons type into a live shell, a focus
-     ring you can't locate is a real problem. Still worth an on-device look: even at 0.62 the /50
-     variant is marginal. */
-  --ring: light-dark(oklch(0.62 0 0), oklch(0.556 0 0));
+  /* The primary pair is also the focus colour. Lifecycle and terminal colours
+     stay independent. A focused control never implies a busy agent. */
+  --primary: light-dark(#2055b5, #92b8ff);
+  --primary-foreground: light-dark(#ffffff, #091832);
+  --control-on: light-dark(#dfeaff, #233650);
+  --control-on-foreground: light-dark(#133f86, #c3daff);
+  --secondary: light-dark(#eaeef4, #262931);
+  --secondary-foreground: var(--foreground);
+  --muted: light-dark(#ebedf1, #23262d);
+  --muted-foreground: light-dark(#585f70, #abb2c0);
+  --accent: light-dark(#e2e8f0, #2c303a);
+  --accent-foreground: var(--foreground);
+  --destructive: light-dark(oklch(0.52 0.22 27), oklch(0.6 0.21 25));
+  --destructive-foreground: #ffffff;
+  --border: light-dark(#dfe2e8, #2e323b);
+  --input: light-dark(#c9ced8, #3b414c);
+  --rule: light-dark(#d1d5de, #363a43);
+  --ring: var(--primary);
 
-  /* Agent lifecycle status palette — the app's primary at-a-glance signal, so both halves are
-     tuned against their own ground rather than one set being reused. The dark values glow on
-     near-black; the light values are picked to clear 4.5:1 on white (measured, not estimated —
-     blocked 5.4:1, working 4.8:1, done 4.6:1, idle 5.5:1, unknown 6.5:1).
-
-     These carry text AND fills (`text-status-working`, `bg-status-blocked` dots). Tuning for text
-     makes the dots darker; if that costs the dashboard its glance-ability outdoors, the fallback is
-     splitting fill and text into separate tokens.
-
-     Measure the CHIP, never the dot: the chip is `bg-status-X/15` under `text-status-X`, so the
-     translucent wash lifts the ground toward the ink and the ratio is always worse than the solid
-     text. /15 is the strict case and the one the table below uses; status-badge.tsx draws its chip
-     at /10, which is ~0.4 kinder everywhere, so anything that passes here passes there too. Tuned against plain white these read 5.4/4.8/4.6 and failed on the chip; tuned against
-     the chip on a white card they read 4.90/4.58/4.46 and still failed, because the ground varies.
-
-     The historic worst ground was the header band, `bg-muted` rgb(235) — that band is GONE (see
-     --muted). Chips now land on --background or --card and on nothing else. The table below is
-     RASTERISED, not arithmetic: each cell was rendered by the browser at DPR 1 and the pixel read
-     back, so the oklab `color-mix` Tailwind emits for `/15` is measured rather than modelled. Plain
-     sRGB alpha arithmetic agrees to within 0.08 and always in the pessimistic direction.
-
-       ground              blocked working done  idle  unknown info
-       --card    255        5.71   5.75   5.39  5.96  6.40    5.19   (light)
-       --background 245     5.23   5.28   4.95  5.47  5.88    4.77   (light, the only chrome ground)
-       --muted   235        4.83   4.89   4.58  5.06  5.44   *4.41   (light, the old header band)
-       --accent  228        4.55   4.60  *4.31  4.77  5.12   *4.16   (light, NOT A PERMITTED GROUND)
-       --background 10      5.59   8.67   7.37  6.79  5.75    8.41   (dark)
-       --card     23        4.90   7.47   6.39  5.89  5.01    7.28   (dark)
-       --muted    38       *4.13   6.16   5.29  4.87 *4.16    6.02   (dark, the old header band)
-       --accent   38       *4.13   6.16   5.29  4.87 *4.16    6.02   (dark, NOT A PERMITTED GROUND)
-
-     Every cell on --background and --card clears 4.5. The starred cells are why the two fills are
-     not permitted grounds, and they are recorded so nobody re-derives them the expensive way.
-
-     Both of the failures this table used to record are now CLOSED, and the fixes were of two
-     different kinds — keep the distinction, because it is the rule for the next one:
-       · dark `unknown` was 4.35 on --background and 3.82 on --card. No ground could reach it, so
-         the TOKEN moved. See --status-idle / --status-unknown below.
-       · the switcher active row was `bg-accent` (rgb 228 light / 38 dark) and it CONTAINS status
-         count pills: blocked 4.55 / working 4.60 light — hairline — and blocked 4.13 dark, an
-         outright fail. The GROUND moved: the fill is gone and the row is marked by a 2px inset rail
-         in --primary (session-switcher.tsx, server-switcher.tsx), so the pills land on the sheet's
-         --background at 5.23 / 5.28 light and 5.59 / 8.67 dark.
-     A chip belongs on --background or --card and on nothing else. */
-  --status-blocked: light-dark(oklch(0.46 0.2 25), oklch(0.7 0.2 24));
+  /* Agent states always pair this ink with a shape or a label. Check tinted
+     chips on both --background and --card when adjusting these colours. */
+  --status-blocked: light-dark(#a21d31, #ff8689);
   --status-working: light-dark(oklch(0.46 0.12 72), oklch(0.82 0.15 82));
   --status-done: light-dark(oklch(0.45 0.14 152), oklch(0.74 0.16 152));
   /* The two quiet ends of the palette, and the only pair in it tuned as a PAIR. Light halves are
@@ -509,14 +394,11 @@
 }
 
 @theme inline {
-  /* One radius, four names. There is no ramp to walk: sm/md/lg/xl all resolve to the same 2px, so
-     `rounded-md` and `rounded-xl` are the same corner and no component can drift rounder than its
-     neighbour by picking a bigger step. Written out rather than left as calc(): at --radius: 2px
-     the stock `- 2px` and `- 4px` forms compute 0 and -2px, and a negative radius is invalid. */
-  --radius-sm: 2px;
-  --radius-md: 2px;
-  --radius-lg: 2px;
-  --radius-xl: 2px;
+  /* Small controls, actions, grouped lists, then sheets and the composer. */
+  --radius-sm: 6px;
+  --radius-md: var(--radius);
+  --radius-lg: 14px;
+  --radius-xl: 18px;
 
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -577,8 +459,8 @@
      below hold the others. See the @font-face block for what "chrome only" means and why the
      stand-in family in the middle of the stack is not optional. */
   --font-sans:
-    "Aldrich", "Aldrich Fallback", ui-sans-serif, system-ui, -apple-system,
-    "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, "Noto Sans", sans-serif;
 
   /* The CONTENT stack: exactly what the app rendered in before the UI typeface arrived. Anything an
      agent or a machine authored wears this, so the custom face never dresses someone else's words
@@ -629,7 +511,7 @@
   unicode-range: U+F0000-F1AFF;
 }
 
-/* The UI typefaces — Space Grotesk (the default) and Aldrich, both bundled. The app's own voice,
+/* The UI typefaces — Space Grotesk and Aldrich, both bundled. The app's own voice,
  * and NOTHING ELSE'S.
  *
  * WHAT IT DRESSES. Chrome: headers, section labels, buttons, settings rows, banners, counts, the
@@ -652,30 +534,8 @@
  *      this second mechanism for family. A new surface that prints an agent's words takes one of
  *      the two. If you cannot tell whether a surface is chrome or content, it is content.
  *
- * WHY THIS FACE. The mark is a line-art pastor head in an ellipse with monotone beads: one stroke,
- * constant curvature, mitred corners (pastor-brand/src/bead.ts). Space Grotesk is the candidate
- * drawn from the same idea — geometric skeleton, monotone stroke, cut terminals — so the wordmark
- * at 18px reads as one drawing with the mark beside it. Its cost is the small end: x-height is
- * 486/1000, the lowest of the three faces measured, so 11px uppercase labels and the 13px tier are
- * where it has to be judged. The other two candidates (IBM Plex Sans 3.201, Geist 1.800) are on
- * disk in public/fonts/ and wired into the playground's "UI typeface" card behind a live switcher —
- * that card is where a candidate is AUDITIONED before anyone argues for shipping it.
- *
- * WEIGHT. 27 KB, subset to Latin + Latin-Ext-A + the punctuation this app actually prints (·, —, …,
- * ‹›, arrows, ×, ✓) and instanced to wght 400–700. Compare 641 KB / 504 KB for the two Nerd Font
- * faces — those are lazy behind `unicode-range`; this one is on the critical path, which is why it
- * had to be this small. `tnum` is kept in the subset: every count in the app is `tabular-nums`.
- * Rebuild with scripts/build-ui-font.sh; the version is in the filename because public/ assets are
- * unhashed and the SW caches them forever by URL (lib/sw-routes.ts FONT_URLS).
- *
- * NO LAYOUT SHIFT — the part that is not negotiable. `font-display: swap` paints immediately in a
- * fallback, so the only question is whether the swap MOVES anything. It does not, because the two
- * families below are the local system face re-declared with Space Grotesk's own metrics:
- * `size-adjust` matches the average advance width over the app's real charset, and the
- * ascent/descent overrides restore the line box after that scaling. A glyph changes shape at swap;
- * no box changes size. index.html preloads the DEFAULT face's file (Aldrich, since the default
- * moved there), so on a warm tailnet its swap usually never happens at all. Measured in Chrome by forcing the swap with an observer running: see the
- * stand-in's own comment below for what it is matching and why one table covers every platform.
+ * Rebuild the Latin subsets with scripts/build-ui-font.sh and keep their
+ * versioned filenames in step with the boot splash and lib/sw-routes.ts.
  *
  * Space Grotesk is SIL OFL 1.1 — public/fonts/LICENSE-space-grotesk.txt. The two other candidates
  * ship their licences beside it. */
@@ -804,9 +664,7 @@
  * a font list, sets a family, or writes a custom property — because a font stack in JavaScript is a
  * second source of truth for something this file already states, and the two would drift.
  *
- * The DEFAULT (Aldrich) is deliberately NOT a class: no class means the `--font-sans` in the
- * @theme block above, which is the stack index.html preloads and the boot splash re-declares. A
- * device that never opens the setting therefore has no JavaScript in its first-paint path at all.
+ * An unpinned phone starts in its native UI font, with no font request.
  *
  * Each block sets BOTH properties. `--font-sans` is what `body` resolves through; Tailwind's
  * `--default-font-family` is what preflight hands to form controls, which would otherwise keep the
@@ -814,13 +672,10 @@
  *
  * Specificity, since it is load-bearing: `:root.font-*` is (0,2,0) and unlayered, and the @theme
  * block emits (0,1,0) inside Tailwind's `theme` layer. These win on both counts. */
-:root.font-system {
-  /* No webfont, no stand-in, no bytes: the phone's own interface face. This is the same stack
-     --font-content uses, spelled out rather than aliased — the two are equal today by coincidence
-     of both wanting "the system face", not because one is defined as the other. */
+:root.font-aldrich {
   --font-sans:
-    ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
-    "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+    "Aldrich", "Aldrich Fallback", ui-sans-serif, system-ui, -apple-system,
+    "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --default-font-family: var(--font-sans);
 }
 :root.font-grotesk {
@@ -834,19 +689,12 @@
    declares the matching `@font-face` — one validated name and one validated URL, nothing else. The
    stack around it still lives here.
  *
- * THE `var()` FALLBACK IS THE OFFLINE STORY, and it is not decoration. A device set to an operator
- * face that cannot be resolved — first paint before /api/config answers, offline, or the operator
- * deleted the row — has no `--font-operator-family`, so the stack starts at "Space Grotesk": the
- * DEFAULT SHIPPED FACE, never a bare `sans-serif`. Aldrich is named a second time after the
- * var() so that a resolved-but-unfetchable face lands there too rather than on the metric twin,
- * which is Arial wearing Aldrich's measurements and not the same thing at all.
- *
+ * Until a selected face is available use the system stack.
  * The preference is NOT cleared when this happens. A phone that is briefly offline must not
  * silently forget a choice it will be able to honour again in a minute. */
 :root.font-operator {
   --font-sans:
-    var(--font-operator-family, "Aldrich"), "Aldrich", "Aldrich Fallback",
-    ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+    var(--font-operator-family, ui-sans-serif), system-ui, -apple-system, "Segoe UI", Roboto,
     "Helvetica Neue", Arial, sans-serif;
   --default-font-family: var(--font-sans);
 }
