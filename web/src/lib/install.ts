@@ -9,12 +9,8 @@ import { useSyncExternalStore } from "react";
 // listener hangs off the module's import (main.tsx pulls it in), because the event fires early and
 // a component-mounted listener would usually be too late to hear it.
 //
-// WHAT ABSENCE MEANS, because the button's absence is this module's main output: the browser never
-// made the offer. Already installed (Chromium does not fire it for a running installed app, and
-// `appinstalled` below clears a held one), not a secure context (the SW comment in CLAUDE.md — over
-// plain HTTP the whole PWA machinery no-ops silently), or a browser that has no such event at all —
-// iOS Safari installs through the share sheet and never fires it. All three resolve the same way:
-// no card, no dead button, nothing to explain.
+// A missing offer alone cannot tell us if an app is installed. Mobile tabs can still install
+// through the browser menu. Track completion separately so the guide goes away on installation.
 //
 // The event is SINGLE-USE by contract (`prompt()` rejects the second time), so `promptInstall`
 // takes it off the table before calling it — a dismissal is the operator's answer, not an invitation
@@ -33,6 +29,7 @@ function isInstallPrompt(e: Event): e is InstallPromptEvent {
 }
 
 let offer: InstallPromptEvent | null = null;
+let installed = false;
 const listeners = new Set<() => void>();
 
 function emit(): void {
@@ -48,6 +45,7 @@ if (typeof window !== "undefined") {
   window.addEventListener("beforeinstallprompt", (e) => {
     if (!isInstallPrompt(e)) return;
     e.preventDefault();
+    installed = false;
     offer = e;
     emit();
   });
@@ -55,13 +53,17 @@ if (typeof window !== "undefined") {
   // offer is spent either way.
   window.addEventListener("appinstalled", () => {
     offer = null;
+    installed = true;
     emit();
   });
 }
 
-/** True while the browser's install offer is on the table. */
+export function useInstallState() {
+  return useSyncExternalStore(subscribe, () => installed ? "installed" : offer ? "offered" : "idle", () => "idle");
+}
+
 export function useInstallOffer(): boolean {
-  return useSyncExternalStore(subscribe, () => offer !== null, () => false);
+  return useInstallState() === "offered";
 }
 
 /** Show the browser's install dialog and spend the offer. A no-op when none is held. */
@@ -81,6 +83,7 @@ export async function promptInstall(): Promise<void> {
 /** Test-only: drop a held offer so cases start equal. */
 export function __resetInstall(): void {
   offer = null;
+  installed = false;
   emit();
 }
 
@@ -103,21 +106,22 @@ export function installsViaShareSheet(touch: boolean, apple: boolean, standalone
  */
 export function probeShareSheetInstall(): boolean {
   if (typeof navigator === "undefined" || typeof window === "undefined") return false;
+  if (window.isSecureContext === false) return false;
   // Some privacy settings mask the touch count. An explicit iOS identity
   // suffices, while iPadOS in desktop mode still needs the Mac + touch check.
   const identity = `${navigator.platform} ${navigator.userAgent}`;
   const handheld = /iPhone|iPad|iPod/.test(identity);
   const touch = handheld || navigator.maxTouchPoints > 0;
   const apple = handheld || /Mac/.test(identity);
-  // Standalone is either half: the display-mode media query (the PWA spec's answer) or WebKit's
-  // nonstandard `navigator.standalone` (the older answer iOS itself gives). Either one true means
-  // the app is already installed and running as itself, and the hint would be noise.
-  if (!touch || !apple) return false;
-  // Only reached on a real Apple touch device, which always has matchMedia — the guard is for
-  // jsdom, which does not, and answers false above anyway (no touch points).
-  const standalone =
-    (typeof window.matchMedia === "function" &&
-      window.matchMedia("(display-mode: standalone)").matches) ||
+  return installsViaShareSheet(touch, apple, isStandalone());
+}
+
+function isStandalone(): boolean {
+  return window.matchMedia?.("(display-mode: standalone)").matches === true ||
     ("standalone" in navigator && navigator.standalone === true);
-  return installsViaShareSheet(touch, apple, standalone);
+}
+
+export function probeAndroidInstall(): boolean {
+  return typeof window !== "undefined" && window.isSecureContext !== false &&
+    /Android/i.test(navigator.userAgent) && !isStandalone();
 }

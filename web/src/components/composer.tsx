@@ -70,8 +70,10 @@ import { AUDIO_ACCEPT, sttRecordingSupported, useHandsFree, useHostSttCapability
 import { NoEchoNotice } from "@/components/no-echo-notice";
 
 export interface ComposerHandle {
-  /** Focus the input and put the caret at the end — used by the mirror-tap-to-focus in AgentChat. */
+  /** Focus the input and put the caret at the end on desktop. */
   focusInput: () => void;
+  /** A tap in the conversation must leave active controls within reach. */
+  canFold: boolean;
 }
 
 interface ComposerProps {
@@ -202,7 +204,7 @@ interface ComposerProps {
 // `pane.send_keys`), attachment upload, display prefs, and the reply Send (with a destructive-command
 // two-tap guard). Its state (draft, sending, upload, pending preview, its own Keys/Quick/Agent
 // sheets) is entirely local; it reaches AgentChat only through `onSent` (to re-follow the tail) and
-// exposes `focusInput` so the mirror tap can bring up the keyboard.
+// exposes `focusInput` for desktop clicks and `canFold` for taps on the conversation.
 //
 // "display" joined the drawer union when the permanent icon-only View row was retired: wrap / raw
 // terminal / font size are settings you touch once, so they cost a whole row of a phone viewport for
@@ -812,7 +814,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const effectiveStable = suppressEcho(terminalDraft);
   const effectiveRaw = suppressEcho(rawTerminalDraft);
 
-  useImperativeHandle(ref, () => ({ focusInput: focusInputImmediately }), []);
+  const canFold = !locked && !sending && !uploading && !direct.active && recorder.phase === "idle" &&
+    drawer === null && !clearedDraft && !sendConfirm.pending && !forceConfirm.pending;
+  useImperativeHandle(ref, () => ({ focusInput: focusInputImmediately, canFold }), [canFold]);
 
   useEffect(
     () => () => {

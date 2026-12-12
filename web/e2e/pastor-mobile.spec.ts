@@ -11,6 +11,49 @@ test.beforeEach(async ({ page }) => {
   await pinLocale(page, "pt");
 });
 
+test("tapping Chat or Terminal folds the keyboard and preserves the draft until Write", async ({ page }) => {
+  const replies: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/reply")) replies.push(request.url());
+  });
+  await page.route(/\/api\/snapshot/, (route) => route.fulfill({ json: {
+    ...fixtureSnapshot,
+    agents: fixtureSnapshot.agents.map((a) => Object.assign({}, a, { hasSession: true })),
+  } }));
+  await page.route(/\/api\/pane\/[^/?]+(?:\?.*)?$/, (route) => route.fulfill({ json: {
+    paneId: "w2:p1", text: "Saída do terminal", revision: 1, truncated: false,
+  } }));
+  await page.route(/\/api\/pane\/[^/]+\/chat/, (route) => route.fulfill({ json: {
+    paneId: "w2:p1", available: true, page: "live", gen: FIXTURE_CHAT_GEN, rev: 1,
+    head: FIXTURE_SEQ_BASE + fixtureTranscript.length - 1, oldest: FIXTURE_SEQ_BASE, hasOlder: false,
+    upserts: fixtureTranscript.map((entry, index) => Object.assign({}, entry, { seq: FIXTURE_SEQ_BASE + index })),
+  } }));
+  await page.goto("/pane/w2:p1");
+  const message = page.getByText("what changed today?", { exact: true });
+  const draft = page.getByPlaceholder(pt["composer.placeholder.reply"]);
+  const resume = page.getByRole("button", { name: pt["composer.resumeDraft"] });
+  await draft.tap();
+  await draft.fill("Não enviar\nAinda estou escrevendo");
+  await expect(draft).toBeFocused();
+  await message.tap();
+  await expect(draft).not.toBeFocused();
+  await expect(draft).toBeHidden();
+  await expect(resume).toBeInViewport();
+  await message.tap();
+  await expect(draft).toBeHidden();
+  await resume.tap();
+  await expect(draft).toBeFocused();
+  await expect(draft).toHaveValue("Não enviar\nAinda estou escrevendo");
+  await page.getByRole("button", { name: pt["chat.mode.option.terminal"], exact: true }).tap();
+  await expect(draft).toBeVisible();
+  await draft.fill("");
+  await page.getByText("Saída do terminal", { exact: true }).tap();
+  await expect(draft).toBeHidden();
+  await page.getByRole("button", { name: pt["composer.write"], exact: true }).tap();
+  await expect(draft).toBeFocused();
+  expect(replies).toHaveLength(0);
+});
+
 test("a failed conversation recovers without losing the live terminal or a draft", async ({ page }) => {
   let recovered = false;
   await page.route(/\/api\/snapshot/, (route) => route.fulfill({ json: {

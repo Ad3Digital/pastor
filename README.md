@@ -150,6 +150,8 @@ No macOS não há binário pronto neste fork: instale como plugin do Herdr (acim
 - **Ver as cores.** Use **Terminal** no topo da conversa para ver a tela original. Toque em
   **Chat** para voltar ao histórico. O Chat preserva as cores que o agente grava na saída dos
   comandos. Se o histórico falhar, o Pastor continua mostrando o terminal enquanto tenta de novo.
+- **Recolher o teclado.** Toque no texto ou no fundo do Chat ou Terminal. A caixa de mensagem
+  se recolhe sem enviar nada. Toque em **Continuar rascunho** ou **Escrever** para voltar.
 - **Ditar uma mensagem.** Em **Configurações → Voz**, escolha onde transcrever. Abra o endereço HTTPS
   do Pastor, toque no microfone, permita o acesso e fale. Toque em **OK**, revise e envie.
   Com um rascunho aberto, use o clipe e escolha **Gravar mensagem de voz**.
@@ -163,11 +165,17 @@ O Whistle também permite transcrever no próprio celular. Veja [as opções de 
 
 ## Receber avisos no celular
 
-1. Abra o link HTTPS do seu Pastor. No **iPhone ou iPad a partir do iOS 16.4**, toque em
-   **Compartilhar → Adicionar à Tela de Início**. Se faltar essa opção no Brave ou Chrome,
-   adicione pelo Safari. Abra o Pastor pelo ícone antes de parear.
+1. No **iPhone ou iPad a partir do iOS 16.4**, abra o link HTTPS do Pastor. Se usa Brave,
+   toque em **Instalar o app → Copiar link para o Safari** e cole o endereço no Safari.
+   Toque em **⋯ → Compartilhar** ou no quadrado com seta para cima. Escolha
+   **Adicionar à Tela de Início**. Se faltar a opção, role até **Editar Ações**.
+   Ative **Abrir como App da Web** se aparecer e toque em **Adicionar**. Abra pelo ícone
+   antes de parear. O roteiro também fica em **Configurações** e no sino.
    [Guia do WebKit para apps da Tela de Início](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/).
-2. No **Android**, abra pelo Brave ou Chrome em uma aba normal. Confira as permissões de
+2. No **Android**, abra o link HTTPS em uma aba normal. Toque em **Instalar** se o Pastor
+   oferecer o botão. No Brave, procure **⋮ → Instalar app** ou **Adicionar à tela inicial**.
+   No Chrome, procure **⋮ → Instalar e criar atalho → Instalar**. Algumas versões mostram
+   **Adicionar à tela inicial**. Confira as permissões de
    notificação do navegador no Android e [as permissões do site no Chrome](https://support.google.com/chrome/answer/3220216?co=GENIE.Platform%3DAndroid&hl=pt-br).
 3. Após parear, toque no **sino → Avisos neste aparelho** e permita as notificações.
    **Testar neste aparelho** mostra um aviso local. Para testar a entrega pela rede,

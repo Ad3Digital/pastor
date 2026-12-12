@@ -29,9 +29,7 @@ import { BandMain } from "@/components/ui/strip-host";
 // asked to read at once, and that is the whole of it.
 //
 // ── WHAT STAYS ON THIS PAGE, AND WHY ─────────────────────────────────────────
-// `InstallControl` is not a setting: it is a one-shot offer the browser makes and then stops
-// making, and it renders NOTHING unless that offer is actually on the table (lib/install.ts). On a
-// phone that can install, it must not be filed under a heading nobody opens.
+// Keep the install prompt or mobile menu instructions at the top of Settings.
 //
 // `BuildStamp` stays because it is the answer to "what am I running", which is the question you ask
 // before you go looking for anything else. It costs one line and it is also on the System page,

@@ -6,6 +6,7 @@ import { Switch } from "@/components/ui/switch";
 import type { DisplayPrefs } from "@/hooks/use-display-prefs";
 import { CHAT_FONT_MAX, CHAT_FONT_MIN, FONT_MAX, FONT_MIN } from "@/hooks/use-display-prefs";
 import { useLocale } from "@/hooks/use-locale";
+import { useMediaQuery } from "@/hooks/use-media-query";
 import { t } from "@/lib/i18n";
 import type { PaneView } from "@/lib/pane-view";
 import { cn } from "@/lib/utils";
@@ -218,6 +219,7 @@ export function DisplayPrefsContent({
   paneView,
 }: DisplayPrefsContentProps) {
   useLocale();
+  const touchScreen = useMediaQuery("(pointer: coarse)");
   // What is on screen, not what was chosen: a pane with no journal holds `chat` and draws the
   // terminal, and the rows must answer for the terminal it is actually drawing.
   const chat = paneView?.showing === "chat";
@@ -275,19 +277,21 @@ export function DisplayPrefsContent({
               />
             }
           />
-          <Row
-            label={t("settings.display.tapToType.label")}
-            hint={t("settings.display.tapToType.hint")}
-            htmlFor="pref-tap-to-focus"
-            control={
-              <Switch
-                id="pref-tap-to-focus"
-                checked={prefs.tapToFocus}
-                onCheckedChange={setTapToFocus}
-                aria-label={t("settings.display.tapToType.label")}
-              />
-            }
-          />
+          {!touchScreen && (
+            <Row
+              label={t("settings.display.tapToType.label")}
+              hint={t("settings.display.tapToType.hint")}
+              htmlFor="pref-tap-to-focus"
+              control={
+                <Switch
+                  id="pref-tap-to-focus"
+                  checked={prefs.tapToFocus}
+                  onCheckedChange={setTapToFocus}
+                  aria-label={t("settings.display.tapToType.label")}
+                />
+              }
+            />
+          )}
           <Row
             label={t("settings.display.fullReply.label")}
             hint={t("settings.display.fullReply.hint")}

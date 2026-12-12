@@ -1,47 +1,105 @@
-import { MonitorDown, Share } from "lucide-react";
+import { useState } from "react";
+import { Check, ChevronDown, Copy, MonitorDown, Share } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Collapse } from "@/components/ui/collapse";
 import { useLocale } from "@/hooks/use-locale";
+import { basePath } from "@/lib/base-path";
+import { copyText } from "@/lib/clipboard";
 import { t } from "@/lib/i18n";
-import { probeShareSheetInstall, promptInstall, useInstallOffer } from "@/lib/install";
+import { probeAndroidInstall, probeShareSheetInstall, promptInstall, useInstallState } from "@/lib/install";
 
-// The PWA install card. Present ONLY while the browser holds an install offer (lib/install.ts) —
-// which is what makes it honest: a device that already installed and an insecure origin both render
-// nothing, instead of a button that cannot deliver.
-//
-// iOS is the one deliberate exception to absence-as-answer. Its browsers never fire the offer —
-// install lives in the share sheet — so the honest button can never exist there, and the people
-// with the least-known install path were the only ones the card said nothing to. They get prose
-// instead of a button: one line naming the share-sheet steps, shown exactly while it applies
-// (an Apple touch device, not yet running installed — lib/install.ts's probe).
-//
-// Arrival goes through `Collapse` (DESIGN.md §1): the offer usually lands after first paint, and a
-// card popping into the middle of Settings at full height is exactly the shift §2 forbids. The iOS
-// hint does NOT collapse in: its fact is known at first render and never changes, so it is simply
-// there, with nothing to animate.
-export function InstallControl({ shareSheet = probeShareSheetInstall() }: { shareSheet?: boolean }) {
+// Copy only the public entry point for this installation. A conversation URL can carry
+// a pane, a server, a pairing fragment or other state that should stay in this browser.
+function SafariLink() {
+  const [result, setResult] = useState<"idle" | "copied" | "manual">("idle");
+  const link = window.location.origin + basePath();
+  async function copy() {
+    try {
+      await copyText(link);
+      setResult("copied");
+    } catch {
+      setResult("manual");
+    }
+  }
+  return result === "manual" ? (
+    <div role="status" className="mt-2">
+      <p>{t("copyable.failed")}</p>
+      <code className="block select-all rounded-md bg-background p-2 text-sm wrap-anywhere">{link}</code>
+    </div>
+  ) : (
+    <Button
+      type="button"
+      variant="outline"
+      className="mt-2 h-auto min-h-11 w-full whitespace-normal px-2 text-primary"
+      onClick={() => void copy()}
+    >
+      {result === "copied" ? <Check aria-hidden /> : <Copy aria-hidden />}
+      <span aria-live="polite">
+        {result === "copied" ? t("status.detail.copied") : t("settings.install.copySafari")}
+      </span>
+    </Button>
+  );
+}
+
+function InstallGuide({ apple, expanded }: { apple: boolean; expanded: boolean }) {
+  const Icon = apple ? Share : MonitorDown;
+  return (
+    <details className="group w-full rounded-xl border bg-card text-left text-card-foreground" open={expanded}>
+      <summary className="flex min-h-12 cursor-pointer list-none items-center gap-2 px-3 py-2 font-medium [&::-webkit-details-marker]:hidden">
+        <Icon aria-hidden className="size-5 shrink-0 text-primary" />
+        <span className="min-w-0 flex-1">{t("settings.install.title")}</span>
+        <ChevronDown aria-hidden className="size-4 shrink-0 group-open:rotate-180" />
+      </summary>
+      {apple ? (
+        <ol className="list-decimal space-y-3 pb-4 pl-8 pr-3 text-sm leading-relaxed marker:font-semibold marker:text-primary">
+          <li><p>{t("settings.install.iosHint")}</p><SafariLink /></li>
+          <li>{t("settings.install.iosShare")}</li>
+          <li>{t("settings.install.iosConfirm")}</li>
+          <li>{t("settings.install.iosOpen")}</li>
+        </ol>
+      ) : (
+        <div className="space-y-2 px-3 pb-4 text-sm leading-relaxed">
+          <p>{t("settings.install.normalTab")}</p>
+          <p>{t("settings.install.androidBrave")}</p>
+          <p>{t("settings.install.androidChrome")}</p>
+        </div>
+      )}
+    </details>
+  );
+}
+
+// Settings can offer the native prompt on desktop too. Pairing and alerts show only
+// phone-specific guidance, expanded where iOS actually requires installation for push.
+export function InstallControl({
+  shareSheet = probeShareSheetInstall(),
+  placement = "settings",
+}: {
+  shareSheet?: boolean;
+  placement?: "settings" | "pair" | "alerts";
+}) {
   useLocale();
-  const offered = useInstallOffer();
+  const state = useInstallState();
+  const mobile = shareSheet || probeAndroidInstall();
+  if (state === "installed" || (!mobile && placement !== "settings")) return null;
+  const offered = state === "offered";
 
   return (
     <>
       <Collapse open={offered}>
         {offered ? (
           <Card className="gap-0 py-0">
-            <div className="flex items-center justify-between gap-4 p-4">
-              <div className="flex min-w-0 items-start gap-3">
-                <MonitorDown className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
-                <div className="min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-3 p-3 text-left">
+              <div className="flex min-w-0 flex-1 items-start gap-2">
+                <MonitorDown aria-hidden className="mt-0.5 size-5 shrink-0 text-primary" />
+                <div className="min-w-0 wrap-anywhere">
                   <div className="font-medium">{t("settings.install.title")}</div>
-                  <p className="text-sm text-muted-foreground">
-                    {t("settings.install.description")}
-                  </p>
+                  {placement === "settings" && (
+                    <p className="text-sm text-muted-foreground">{t("settings.install.description")}</p>
+                  )}
                 </div>
               </div>
-              {/* min-h-11 rather than the compact size: this is a one-shot action button, and §6's
-                  44px floor applies to it like any other tap target. */}
               <Button
                 type="button"
                 variant="outline"
@@ -54,19 +112,9 @@ export function InstallControl({ shareSheet = probeShareSheetInstall() }: { shar
           </Card>
         ) : null}
       </Collapse>
-      {/* The offer wins if both are somehow true: a browser that CAN prompt should, and one card is
-          enough. In practice the two never coexist — no iOS browser fires the offer. */}
-      {shareSheet && !offered ? (
-        <Card className="gap-0 py-0">
-          <div className="flex min-w-0 items-start gap-3 p-4">
-            <Share className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
-            <div className="min-w-0">
-              <div className="font-medium">{t("settings.install.title")}</div>
-              <p className="text-sm text-muted-foreground">{t("settings.install.iosHint")}</p>
-            </div>
-          </div>
-        </Card>
-      ) : null}
+      {mobile && !offered && (
+        <InstallGuide apple={shareSheet} expanded={placement === "alerts" && shareSheet} />
+      )}
     </>
   );
 }

@@ -79,6 +79,64 @@ async function simulateDevice(page: Page, device: "installed" | "tab" | "blocked
 test.describe("device alerts", () => {
   test.use({ serviceWorkers: "block" });
 
+  test("an iPhone tab hands Safari the entry URL and leaves pairing and chat state behind", async ({ page }) => {
+    await simulateDevice(page, "tab");
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "clipboard", { value: {
+        writeText: async (value: string) => sessionStorage.setItem("copied", value),
+      } });
+    });
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.goto("/settings/alerts?example=private#discard");
+    await expect(page.getByText(pt["settings.install.iosShare"])).toBeVisible();
+    await page.getByRole("button", { name: pt["settings.install.copySafari"] }).tap();
+    await expect(page.getByText(pt["status.detail.copied"], { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => sessionStorage.getItem("copied"))).toBe(new URL("/", page.url()).href);
+    expect(await page.evaluate(() => sessionStorage.getItem("events"))).toBeNull();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  });
+
+  test("when copying is blocked the iPhone guide offers the clean address for manual selection", async ({ page }) => {
+    await simulateDevice(page, "tab");
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "clipboard", { value: {
+        writeText: async () => { throw new Error("blocked"); },
+      } });
+    });
+    await page.goto("/settings");
+    await page.getByText(pt["settings.install.title"], { exact: true }).tap();
+    await page.getByRole("button", { name: pt["settings.install.copySafari"] }).tap();
+    await expect(page.getByText(new URL("/", page.url()).href, { exact: true })).toBeVisible();
+    await expect(page.getByText(pt["settings.install.iosOpen"])).toBeVisible();
+  });
+
+  test("Android tabs offer menu instructions, a native install when available and no prompt after installation", async ({ page }) => {
+    await simulateDevice(page, "unsupported");
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.goto("/settings");
+    const title = page.getByText(pt["settings.install.title"], { exact: true });
+    await title.tap();
+    await expect(page.getByText(pt["settings.install.normalTab"])).toBeVisible();
+    await expect(page.getByText(pt["settings.install.androidBrave"])).toBeVisible();
+    await expect(page.getByText(pt["settings.install.androidChrome"])).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+    await page.evaluate(() => {
+      window.dispatchEvent(Object.assign(new Event("beforeinstallprompt"), {
+        prompt: async () => { sessionStorage.setItem("prompted", "yes"); },
+        userChoice: Promise.resolve({ outcome: "accepted" }),
+      }));
+    });
+    const install = page.getByRole("button", { name: pt["settings.install.button"], exact: true });
+    await expect(install).toBeVisible();
+    await expect(page.getByText(pt["settings.install.androidBrave"])).toHaveCount(0);
+    expect(await page.evaluate(() => sessionStorage.getItem("prompted"))).toBeNull();
+    await install.tap();
+    expect(await page.evaluate(() => sessionStorage.getItem("prompted"))).toBe("yes");
+    await page.evaluate(() => window.dispatchEvent(new Event("appinstalled")));
+    await expect(title).toHaveCount(0);
+    expect(await page.evaluate(() => sessionStorage.getItem("events"))).toBeNull();
+  });
+
   test("an unsupported browser still shows a translated alert when the agent finishes", async ({ page }) => {
     await simulateDevice(page, "unsupported");
     let finished = false;
@@ -114,6 +172,7 @@ test.describe("device alerts", () => {
     await expect(bell).toBeVisible();
     await bell.click();
     await expect(page).toHaveURL(/\/settings\/alerts/);
+    await expect(page.getByText(pt["settings.install.title"], { exact: true })).toHaveCount(0);
     const toggle = page.getByRole("switch", { name: pt["settings.push.title"] });
     const events = () => page.evaluate(() => sessionStorage.getItem("events"));
     await expect(toggle).toBeEnabled();

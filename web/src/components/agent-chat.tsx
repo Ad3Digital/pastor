@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
+import { flushSync } from "react-dom";
 import { useRevalidator } from "react-router";
 import {
   ArrowUpToLine,
@@ -8,6 +9,7 @@ import {
   Loader2,
   MessageSquare,
   Minimize2,
+  Pencil,
   RefreshCw,
   ScrollText,
   TerminalSquare,
@@ -246,7 +248,7 @@ function useComposerFocus(): boolean {
 // terminal mirror (freeze, find highlighting, load-older scrollback), and navigation (the nav hub +
 // swipe-up switcher). The composer cluster — draft, send, keys, quick actions, slash-commands, image
 // upload, display prefs, and the find-in-output trigger — lives in <Composer>; it reaches back here
-// only to re-follow the tail after a send, focus on a mirror tap, and open find (which freezes the tail).
+// only to re-follow the tail after a send, handle taps, and open find (which freezes the tail).
 export function AgentChat({
   paneId,
   scope,
@@ -532,6 +534,9 @@ export function AgentChat({
   }, [landscape, zen, autoZenActive]);
   const listRef = useRef<ChatMessageListHandle>(null);
   const composerRef = useRef<ComposerHandle>(null);
+  const composerBlock = useRef<HTMLDivElement>(null);
+  const [foldedInput, setFoldedInput] = useState<"empty" | "draft" | null>(null);
+  const touchScreen = useMediaQuery("(pointer: coarse)");
   // The box the composer's terminal-draft notice floats in (ADR 0061), at the mirror's bottom edge.
   // State rather than a ref: the composer portals into it, so it must re-render once it exists.
   const [draftNoticeSlot, setDraftNoticeSlot] = useState<HTMLDivElement | null>(null);
@@ -1524,7 +1529,7 @@ export function AgentChat({
 
   // NOTE: the composer is deliberately NOT auto-focused on open/switch — that would pop the Android
   // keyboard and cover the output. You read the pane first, then tap the input to type. (Explicit
-  // actions inside the composer still focus it; the mirror tap focuses it via composerRef.)
+  // actions inside the composer still focus it, as does a desktop click via composerRef.)
 
   // Switch to another thread by its bare id — the in-pane tab bar and the pane strip (goToTab,
   // closeCurrentTab below), where every candidate already shares THIS pane's host and session, so
@@ -1604,32 +1609,36 @@ export function AgentChat({
     nav.upTo(spacePath(workspaceId, scope));
   }
 
-  // Tapping the terminal mirror focuses the composer so you can start typing right away. Three bails:
-  //  - the operator turned "Tap to type" off (View). It is on by default and always has been — the
-  //    mirror as one big "start typing" target is the fastest path from reading to replying on a
-  //    phone. But the same handler makes the mirror unable to behave like a document, which is what
-  //    someone expects who is trying to interact with a LINE rather than reply to it, and they read
-  //    it as the tap being absorbed. Off, the mirror keeps its buttons and its links; it just stops
-  //    volunteering the keyboard. (What it still cannot offer is a tappable agent-printed hyperlink:
-  //    herdr's `pane.read` strips OSC 8, so the link target never reaches Pastor at all.)
-  //  - the tap landed on an interactive control INSIDE the mirror — a native prompt/wizard/preview
-  //    button, the Load-older button, or the note editor's own textarea. Their click bubbles up to
-  //    this handler, and focusing the composer here would pop the soft keyboard on every option tap
-  //    (and steal focus from the note editor). Only a tap on the raw terminal text should focus.
-  //  - the user is selecting text (a long-press selection), so copy works instead of the tap
-  //    collapsing the selection and popping the keyboard.
-  function focusFromMirror(e: ReactMouseEvent<HTMLDivElement>) {
-    if (!prefs.tapToFocus) return;
-    // SAFETY: a React mouse event's `target` is the DOM node the tap landed on — an Element by
-    // construction for a click inside this div. React types it as the generic `EventTarget`, which
-    // has no `closest`; the optional call below still covers a target that somehow isn't one.
-    const target = e.target as Element | null;
-    // The `a` is what keeps a tap on an autolinked URL (components/ansi-output) from popping the
-    // keyboard on top of the page it just opened. Don't trim it out of this selector.
-    if (target?.closest?.("button, a, input, textarea, select, [role='textbox']")) return;
+  function replyField() {
+    return composerBlock.current?.querySelector<HTMLTextAreaElement>('[data-slot="chat-input"]');
+  }
+
+  function resumeWriting() {
+    // iOS needs focus in the tap itself. Keep the same textarea, caret and attachments.
+    flushSync(() => setFoldedInput(null));
+    replyField()?.focus({ preventScroll: true });
+  }
+
+  // Click fires after a completed tap. Scrolling, selecting and using controls stay independent.
+  // The browser may already have blurred the field by this point.
+  function onConversationClick(e: ReactMouseEvent<HTMLDivElement>) {
+    if (e.defaultPrevented || !(e.target instanceof Element)) return;
+    if (e.target.closest("button, a, input, textarea, select, label, summary, [contenteditable], [role='button'], [role='textbox']")) return;
     const sel = window.getSelection();
     if (sel && !sel.isCollapsed) return;
-    composerRef.current?.focusInput();
+    const touch = touchScreen || ("pointerType" in e.nativeEvent && e.nativeEvent.pointerType === "touch");
+    if (!touch) {
+      if (prefs.tapToFocus) {
+        if (foldedInput) resumeWriting();
+        else composerRef.current?.focusInput();
+      }
+      return;
+    }
+    const field = replyField();
+    if (!field || field.disabled || liveOpen || foldedInput) return;
+    field.blur();
+    if (composerRef.current?.canFold === false) return;
+    setFoldedInput(field.value ? "draft" : "empty");
   }
 
   return (
@@ -2193,8 +2202,7 @@ export function AgentChat({
             )}
           </Collapse>
 
-          {/* Terminal mirror — tapping it focuses the composer so you can start typing right away
-              (unless you're selecting text to copy, which the tap must not collapse). */}
+          {/* The conversation handles completed taps outside links and controls. */}
           {/* min-w-0 only — do NOT set overflow-x-hidden here: that forces overflow-y to `auto` (CSS
               quirk) and makes this wrapper a second vertical scroller competing with ChatMessageList. */}
           {/* THE MIRROR'S OWN TOP EDGE, and the PAGE the folder tab opens onto — `mt-1
@@ -2255,7 +2263,7 @@ export function AgentChat({
           {/* `role="presentation"` because that is what this element is: a layout wrapper with no
               semantics of its own. Its click handler adds nothing a keyboard user needs — focusing the
               composer is what a keyboard user already has (the textarea is the next tabbable thing),
-              and `focusFromMirror` deliberately declines a tap that landed on a control or a text
+              and `onConversationClick` deliberately declines a tap that landed on a control or a text
               selection. It is a touch convenience layered over an already-reachable action. */}
           <div
             role="presentation"
@@ -2266,7 +2274,7 @@ export function AgentChat({
               mirrorFace.className,
             )}
             style={mirrorFace.style}
-            onClick={focusFromMirror}
+            onClick={onConversationClick}
           >
             {/* THE TWO BODIES. One box, one top rule, one face, one list handle — a send snaps
                 whichever body is on screen back to its tail without knowing which one it is. The
@@ -2518,7 +2526,7 @@ export function AgentChat({
               wrap={prefs.wrap}
               faceClassName={mirrorFace.className}
               faceStyle={mirrorFace.style}
-              onClick={focusFromMirror}
+              onClick={onConversationClick}
             />
           )}
 
@@ -2678,7 +2686,26 @@ export function AgentChat({
               {/* `relative` is the box the voice takeover is drawn over: it is `absolute inset-0` in this
                   block, a sibling of the composer, so it fills exactly the composer's own box and
                   adds no height (components/voice-takeover.tsx). */}
-              <div data-slot="chrome-block" className="relative border-t border-rule bg-chrome">
+              {foldedInput && (
+                <div className="border-t border-rule bg-chrome pb-[env(safe-area-inset-bottom)]">
+                  <Button
+                    data-slot="resume-composer"
+                    type="button"
+                    variant="ghost"
+                    className="h-11 w-full gap-2 rounded-none text-primary"
+                    onClick={resumeWriting}
+                  >
+                    <Pencil className="size-4" aria-hidden />
+                    {foldedInput === "draft" ? t("composer.resumeDraft") : t("composer.write")}
+                  </Button>
+                </div>
+              )}
+              <div
+                ref={composerBlock}
+                hidden={foldedInput !== null && !gridless}
+                data-slot="chrome-block"
+                className="relative border-t border-rule bg-chrome"
+              >
                 {liveCapable && (
                   <LiveCallControl
                     paneId={paneId}
@@ -2693,6 +2720,7 @@ export function AgentChat({
                   // turn the phone saw, and a Stop control posts the abort route. The keys bar, the
                   // Type button and the terminal-draft machinery are not mounted (ADR 0101).
                   <DurableComposer
+                    folded={foldedInput !== null}
                     paneId={paneId}
                     scope={scope}
                     turnId={agent?.turnId}

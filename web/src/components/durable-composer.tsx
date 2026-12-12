@@ -71,6 +71,8 @@ export interface DurableComposerProps {
   offline: boolean;
   /** The soft keyboard is up: the bottom pad gives back the home-indicator inset. */
   composing?: boolean;
+  /** Keep the turn controls available while the reply field is folded. */
+  folded?: boolean;
   display: { open: boolean; onToggle: () => void };
   pullHandle?: {
     ref: (node: HTMLElement | null) => void;
@@ -101,6 +103,7 @@ export function DurableComposer({
   lockedWhy,
   offline,
   composing = false,
+  folded = false,
   display,
   pullHandle,
   changesPill,
@@ -182,6 +185,7 @@ export function DurableComposer({
   return (
     <div
       data-slot="durable-composer"
+      hidden={folded && !canStop && !canSteer}
       className={cn(
         "relative bg-chrome px-3",
         composing ? "pb-2" : "pb-[calc(env(safe-area-inset-bottom)_+_0.5rem)]",
@@ -239,6 +243,7 @@ export function DurableComposer({
         data-slot="composer-box"
         className={cn(
           "relative flex items-end gap-1 rounded-xl border border-input bg-background p-1 focus-within:border-ring focus-within:ring-1 focus-within:ring-ring",
+          folded && "hidden",
           hand === "left" && "flex-row-reverse",
           locked && "bg-muted/40",
         )}

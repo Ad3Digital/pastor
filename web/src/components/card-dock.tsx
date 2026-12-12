@@ -88,9 +88,7 @@ export interface CardDockProps {
    *  keep the family the mirror above them is drawn in. */
   faceClassName?: string;
   faceStyle?: CSSProperties;
-  /** The mirror's "tap to type" handler, so a tap on the card's own terminal rows (the unread-dialog
-   *  card's whole-pane mirror, a card put down to Terminal) still focuses the composer, exactly as it
-   *  did while the card lived inside the mirror. The handler declines a tap on a control itself. */
+  /** The same tap behaviour as the conversation, excluding the card's own controls. */
   onClick?: (event: MouseEvent<HTMLDivElement>) => void;
   /** The device's Wrap lines setting, for the unread-dialog card, the one card that mirrors the whole
    *  pane: its mirror wraps or pans as the pane mirror above it does (#372). */

@@ -72,6 +72,12 @@ async function type(text: string) {
 }
 
 describe("send", () => {
+  it("keeps the Stop control available when a running conversation folds its input", () => {
+    draw({ status: "working", folded: true });
+    expect(screen.getByRole("button", { name: "Stop the running turn" })).toBeEnabled();
+    expect(field().closest('[data-slot="composer-box"]')).toHaveClass("hidden");
+  });
+
   it("posts the text with the turn the phone saw and a request id, then clears the draft", async () => {
     const seen = stub("send", () => HttpResponse.json({ ok: true, outcome: "ok" }));
     const { onSent, onReload } = draw();

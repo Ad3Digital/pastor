@@ -176,6 +176,10 @@ test("the takeover opens, records, transcribes and closes without moving anythin
   await mic.click();
   const region = page.getByRole("group", { name: en["composer.voice.regionAria"] });
   await expect(region).toBeVisible();
+  // Reading the conversation during dictation must leave Stop and Discard in reach.
+  await page.getByText("hello from the pane").first().tap();
+  await expect(region).toBeVisible();
+  await expect(page.locator('[data-slot="resume-composer"]')).toHaveCount(0);
 
   // It fills the composer's own box exactly (the block less its 1px top rule).
   const regionBox = (await region.boundingBox())!;

@@ -6,7 +6,7 @@ import { en } from "@/lib/i18n/messages/en";
 import { InstallControl } from "./install-control";
 import { __resetInstall, installsViaShareSheet } from "@/lib/install";
 
-// The card exists exactly while the browser's install offer does. The offer is a nonstandard event
+// A native install offer is a nonstandard event
 // this file has to counterfeit: a plain Event carrying `prompt` and `userChoice`, which is the same
 // structural shape lib/install.ts trusts in the real browser.
 
@@ -50,10 +50,12 @@ describe("InstallControl", () => {
     await waitFor(() => expect(screen.queryByText("Install the app")).not.toBeInTheDocument());
   });
 
-  it("renders the share-sheet hint on iOS — prose, no button, since no offer can ever arrive there", () => {
+  it("offers a Safari handoff on iOS without a fake native install button", async () => {
     render(<InstallControl shareSheet />);
+    await userEvent.setup().click(screen.getByText(en["settings.install.title"]));
     expect(screen.getByText(en["settings.install.iosHint"])).toBeInTheDocument();
-    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: en["settings.install.copySafari"] })).toBeVisible();
+    expect(screen.queryByRole("button", { name: en["settings.install.button"] })).not.toBeInTheDocument();
   });
 
   it("lets an offer win over the hint — a browser that CAN prompt shows one card, the button", async () => {

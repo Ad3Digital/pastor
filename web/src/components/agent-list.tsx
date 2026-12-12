@@ -5,7 +5,7 @@ import { clockTime } from "@/lib/format";
 import { useMuxCapability } from "@/lib/mux-capability";
 import { SectionHeader } from "@/components/section-header";
 import { Button } from "@/components/ui/button";
-import { probeShareSheetInstall } from "@/lib/install";
+import { InstallControl } from "@/components/install-control";
 import { pairCommand } from "@/lib/pair-command";
 import { ListGroup } from "@/components/ui/list-group";
 import { groupPanesByWorkspace, type WorkspaceGroup } from "@/lib/pane-groups";
@@ -329,11 +329,7 @@ export function AgentList({
             <p className="text-[15px] leading-relaxed text-muted-foreground">
               {before}<code className="whitespace-nowrap font-mono text-sm font-semibold text-primary">{command}</code>{after}
             </p>
-            {probeShareSheetInstall() && (
-              <p className="rounded-lg bg-primary/10 px-3 py-2.5 text-left text-sm leading-relaxed">
-                {t("settings.install.iosHint")}
-              </p>
-            )}
+            <InstallControl placement="pair" />
             {onPair && (
               <Button className="mt-1 h-12 w-full rounded-lg text-base font-semibold" onClick={onPair}>
                 {t("tour.pair.button")}

@@ -4,6 +4,7 @@ import { Bell, BellRing, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
+import { InstallControl } from "@/components/install-control";
 import { usePushControl } from "@/hooks/use-push";
 import { useLocale } from "@/hooks/use-locale";
 import { t } from "@/lib/i18n";
@@ -74,11 +75,7 @@ export function PushControl({ children }: { children?: ReactNode }) {
             )}
           </div>
         </div>
-        {installFirst ? (
-          <p className="mx-4 mb-4 rounded-lg bg-primary/10 p-3 text-sm leading-relaxed">
-            {t("settings.install.iosHint")}
-          </p>
-        ) : state && blocked && (
+        {!installFirst && state && blocked && (
           <div className="border-t border-border px-4 py-3 text-sm text-muted-foreground">
             <p>{availabilityNote(state.availability)}</p>
             {state.availability === "server-off" && (
@@ -112,6 +109,7 @@ export function PushControl({ children }: { children?: ReactNode }) {
           </p>
         )}
       </Card>
+      <InstallControl placement="alerts" />
       {state?.availability !== "server-off" && children}
     </>
   );

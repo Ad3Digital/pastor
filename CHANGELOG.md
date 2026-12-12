@@ -44,6 +44,7 @@ install. Check the result with `pastor version`. The phone app updates itself wi
 - **Voice input recovers from a slow sign-in or recorder failure.** Pastor rechecks voice availability, retries supported recording formats and holds off automatic reloads while a clip is active.
 - **Keep phone alerts and workspace navigation reachable on narrow screens.** Two session and machine pickers retain their touch targets, and the iPhone install guide still appears if a browser reports no touch points.
 - **In-app alerts recognise agents that return to idle after working.** Reading a chat leaves alerts on for conversations with the same pane number on other machines or in other sessions.
+- **Tapping the conversation on a phone folds the reply box.** Resume keeps the draft in Chat and Terminal. The install guide copies the app link for Safari and shows the Brave and Chrome menu paths on Android when a native prompt is unavailable.
 
 ### Docs
 
