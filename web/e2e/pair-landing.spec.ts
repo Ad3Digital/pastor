@@ -50,3 +50,21 @@ test("Settings without a code stays the index", async ({ page }) => {
   await expect(page).toHaveURL(/\/settings$/);
   await expect(page.getByRole("button", { name: new RegExp(en["settings.section.system.title"]) })).toBeVisible();
 });
+
+test("a fresh unpaired phone can open the code form directly without a working snapshot", async ({ page }) => {
+  await page.route(/\/api\/(?!health|pair)/, (route) => route.fulfill({ status: 403, body: "device not paired" }));
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto("/");
+  const landing = page.getByRole("main");
+  await expect(landing.getByRole("heading", { name: en["settings.devices.pair.title"] })).toBeVisible();
+  await expect(landing.locator("code")).toHaveText(/^pastor(?:-next)? pair$/u);
+  await expect(page.locator('[data-slot="home-dock"]')).toBeHidden();
+  await landing.getByRole("button", { name: en["tour.pair.button"] }).click();
+  await expect(page).toHaveURL(/\/settings\/system.*#paired-devices$/u);
+  const code = page.getByLabel(en["settings.devices.pair.codeLabel"]);
+  await expect(code).toBeInViewport();
+  await expect(code).toHaveCSS("font-size", "16px");
+  await expect(page.getByLabel(en["settings.devices.pair.nameLabel"])).toHaveCSS("font-size", "16px");
+  await expect(page.getByRole("button", { name: en["settings.devices.pair.title"], exact: true })).toBeDisabled();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+});

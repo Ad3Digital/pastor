@@ -155,11 +155,11 @@ export const es: Dictionary = {
   "settings.devices.pair.networkError":
     "No se pudo conectar con el bridge. Comprueba la red y vuelve a intentarlo.",
   "settings.devices.pair.failure.noPending":
-    "No hay códigos pendientes. Ejecuta `bin/pastor pair` en el host para generar uno.",
+    "No hay códigos pendientes. Ejecuta `{command}` en el host para generar uno.",
   "settings.devices.pair.failure.expired":
-    "El código ha caducado. Ejecuta `bin/pastor pair` en el host para obtener uno nuevo.",
+    "El código ha caducado. Ejecuta `{command}` en el host para obtener uno nuevo.",
   "settings.devices.pair.failure.exhausted":
-    "Demasiados intentos fallidos. La vinculación fue invalidada. Ejecuta `bin/pastor pair` en el host para generar otra.",
+    "Demasiados intentos fallidos. La vinculación fue invalidada. Ejecuta `{command}` en el host para generar otra.",
   "settings.devices.pair.failure.badCode":
     "El código no coincide. Compruébalo e inténtalo de nuevo; unos pocos fallos más y quedará invalidado.",
   "settings.devices.pair.failure.duplicateLabel":
@@ -1634,7 +1634,7 @@ export const es: Dictionary = {
   // Do this next. At most two cards, first match wins, in this order.
   "tour.doNext": "Hacer a continuación",
   "tour.pair.title": "Vincular este teléfono",
-  "tour.pair.body": "Ejecute pastor pair en el host y escriba el código en Configuración.",
+  "tour.pair.body": "Ejecute {command} en el host y escriba el código en Configuración.",
   "tour.pair.button": "Vincular",
   "tour.space.title": "Aún no hay nada en ejecución",
   "tour.space.body": "Inicie un agente en su terminal o cree un espacio aquí.",

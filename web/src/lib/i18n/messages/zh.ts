@@ -148,10 +148,10 @@ export const zh: Dictionary = {
   "settings.devices.pair.nameLabel": "设备名称",
   "settings.devices.pair.namePlaceholder": "例如：my-phone",
   "settings.devices.pair.networkError": "无法连接网桥以完成配对。请检查网络后重试。",
-  "settings.devices.pair.failure.noPending": "当前无等待中的配对代码。请在主机运行 `bin/pastor pair` 生成。",
-  "settings.devices.pair.failure.expired": "配对代码已过期。请在主机重新运行 `bin/pastor pair`。",
+  "settings.devices.pair.failure.noPending": "当前无等待中的配对代码。请在主机运行 `{command}` 生成。",
+  "settings.devices.pair.failure.expired": "配对代码已过期。请在主机重新运行 `{command}`。",
   "settings.devices.pair.failure.exhausted":
-    "错误次数过多，该配对已作废。请在主机重新运行 `bin/pastor pair`。",
+    "错误次数过多，该配对已作废。请在主机重新运行 `{command}`。",
   "settings.devices.pair.failure.badCode": "代码错误。请核对后重试，连续错误将作废该代码。",
   "settings.devices.pair.failure.duplicateLabel": "该设备名称已被占用。请更换名称，配对代码仍然有效。",
   "settings.devices.pair.failure.badRequest": "代码或名称格式错误。名称长度须为 1 到 48 个字符。",
@@ -1604,7 +1604,7 @@ export const zh: Dictionary = {
   // Do this next. At most two cards, first match wins, in this order.
   "tour.doNext": "接下来执行此操作",
   "tour.pair.title": "配对此手机",
-  "tour.pair.body": "在主机上运行 pastor pair，然后在“设置”中输入该代码。",
+  "tour.pair.body": "在主机上运行 {command}，然后在“设置”中输入该代码。",
   "tour.pair.button": "配对",
   "tour.space.title": "尚无运行内容",
   "tour.space.body": "在终端中启动 agent，或者在此处创建一个 space。",

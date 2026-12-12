@@ -9,6 +9,7 @@ import { t } from "@/lib/i18n";
 import { pairDevice, revokeDevice } from "@/lib/api";
 import { createPasskey, pairWithPasskey } from "@/lib/passkeys";
 import { dateTime, timeAgo } from "@/lib/format";
+import { pairCommand } from "@/lib/pair-command";
 import { PAIRED_DEVICES_HASH } from "@/lib/nav";
 import { setDeviceToken, usePairing } from "@/lib/pairing";
 import { clearLastWipe, lastWipeReason, type PairingEndReason, wipeDevice } from "@/lib/wipe";
@@ -356,7 +357,7 @@ function PairForm({
   // A browser that never held a token gets its own sentence, which says plainly that it is not paired
   // and names the verb as the operator types it on a binary install, `pastor pair`.
   const neverPaired = !expired && !heldToken && wipeCause === null;
-  const command = neverPaired ? "pastor pair" : "bin/pastor pair";
+  const command = pairCommand(!neverPaired);
   const hintMessage = expired
     ? t("settings.devices.pair.expired", { command })
     : neverPaired
@@ -372,7 +373,7 @@ function PairForm({
         {wipeCause !== null && <p className="text-sm">{wipeCauseText(wipeCause)}</p>}
         <p className="text-sm text-muted-foreground">
           {hintBefore}
-          <code className="font-mono text-[13px]">{command}</code>
+          <code className="whitespace-nowrap font-mono text-[13px] font-medium text-primary">{command}</code>
           {hintAfter}
         </p>
       </div>
@@ -389,7 +390,7 @@ function PairForm({
           autoComplete="off"
           spellCheck={false}
           aria-label={t("settings.devices.pair.codeLabel")}
-          className="h-11 rounded-lg border border-border bg-background px-3 font-mono text-sm tracking-widest focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+          className="h-12 rounded-lg border border-input bg-background px-3 font-mono text-base tracking-widest focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
         />
       </label>
       <label className="flex flex-col gap-1">
@@ -404,11 +405,11 @@ function PairForm({
           autoCorrect="off"
           autoComplete="off"
           aria-label={t("settings.devices.pair.nameLabel")}
-          className="h-11 rounded-lg border border-border bg-background px-3 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+          className="h-12 rounded-lg border border-input bg-background px-3 text-base focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
         />
       </label>
       {error && <p className="text-xs text-status-blocked">{error}</p>}
-      <Button className="h-11" disabled={!ready} onClick={submit}>
+      <Button className="h-12 rounded-lg text-base font-semibold" disabled={!ready} onClick={submit}>
         {busy && <Loader2 className="size-4 animate-spin" />}
         {title}
       </Button>
@@ -498,11 +499,11 @@ function wipeCauseText(reason: PairingEndReason): string {
 function failureText(reason: PairFailure): string {
   switch (reason) {
     case "no-pending":
-      return t("settings.devices.pair.failure.noPending");
+      return t("settings.devices.pair.failure.noPending", { command: pairCommand(true) });
     case "expired":
-      return t("settings.devices.pair.failure.expired");
+      return t("settings.devices.pair.failure.expired", { command: pairCommand(true) });
     case "exhausted":
-      return t("settings.devices.pair.failure.exhausted");
+      return t("settings.devices.pair.failure.exhausted", { command: pairCommand(true) });
     case "bad-code":
       return t("settings.devices.pair.failure.badCode");
     case "duplicate-label":

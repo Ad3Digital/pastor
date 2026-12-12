@@ -153,11 +153,11 @@ export const ja: Dictionary = {
   "settings.devices.pair.networkError":
     "ペアリング用のブリッジに接続できませんでした。ネットワーク接続を確認して再試行してください。",
   "settings.devices.pair.failure.noPending":
-    "待機中のペアリングコードがありません。ホスト側で `bin/pastor pair` を実行して生成してください。",
+    "待機中のペアリングコードがありません。ホスト側で `{command}` を実行して生成してください。",
   "settings.devices.pair.failure.expired":
-    "コードの有効期限が切れています。ホスト側で `bin/pastor pair` を再実行してください。",
+    "コードの有効期限が切れています。ホスト側で `{command}` を再実行してください。",
   "settings.devices.pair.failure.exhausted":
-    "試行回数の上限を超えたため、このペアリングは破棄されました。ホスト側で `bin/pastor pair` を再実行してください。",
+    "試行回数の上限を超えたため、このペアリングは破棄されました。ホスト側で `{command}` を再実行してください。",
   "settings.devices.pair.failure.badCode":
     "コードが一致しません。確認して再入力してください。誤入力が続くとコードが無効になります。",
   "settings.devices.pair.failure.duplicateLabel":
@@ -1624,7 +1624,7 @@ export const ja: Dictionary = {
   // Do this next. At most two cards, first match wins, in this order.
   "tour.doNext": "次の操作を行ってください",
   "tour.pair.title": "このスマートフォンをペアリング",
-  "tour.pair.body": "ホストでpastor pairを実行し、設定画面でコードを入力してください。",
+  "tour.pair.body": "ホストで{command}を実行し、設定画面でコードを入力してください。",
   "tour.pair.button": "ペアリング",
   "tour.space.title": "実行中の項目はまだありません",
   "tour.space.body": "ターミナルでエージェントを起動するか、ここでスペースを作成してください。",

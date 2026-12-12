@@ -31,6 +31,7 @@ install. Check the result with `pastor version`. The phone app updates itself wi
 - **Pastor Next opens the agent list with less JavaScript.** Other screens load on demand. The installed app keeps its routes offline and saves each language as you use it.
 - **Pastor Next uses the phone’s own typeface by default.** Blue highlights the main action, the app has its own home-screen name, and saved typeface choices still work.
 - **Chats, setup and starting an agent fit small screens.** Replies use a conversation bubble, the prompt preview steps aside in a short window, and the Start bar compacts above the keyboard. Terminal colours and saved text sizes are preserved.
+- **The first phone connection has a direct path to pairing.** A separate Next installation can show its own pairing command through the build flag `VITE_PASTOR_NEXT_COMMAND=1`. The code and device name fields use 16px text.
 
 ### Fixed
 

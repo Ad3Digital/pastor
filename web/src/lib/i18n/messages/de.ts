@@ -157,11 +157,11 @@ export const de: Dictionary = {
   "settings.devices.pair.networkError":
     "Bridge nicht erreichbar. Verbindung prüfen und erneut versuchen.",
   "settings.devices.pair.failure.noPending":
-    "Kein offener Kopplungscode vorhanden. `bin/pastor pair` auf dem Host ausführen, um einen zu generieren.",
+    "Kein offener Kopplungscode vorhanden. `{command}` auf dem Host ausführen, um einen zu generieren.",
   "settings.devices.pair.failure.expired":
-    "Dieser Code ist abgelaufen. `bin/pastor pair` auf dem Host ausführen, um einen neuen zu erzeugen.",
+    "Dieser Code ist abgelaufen. `{command}` auf dem Host ausführen, um einen neuen zu erzeugen.",
   "settings.devices.pair.failure.exhausted":
-    "Zu viele Fehlversuche. Die Kopplung wurde verworfen. `bin/pastor pair` auf dem Host ausführen, um neu zu starten.",
+    "Zu viele Fehlversuche. Die Kopplung wurde verworfen. `{command}` auf dem Host ausführen, um neu zu starten.",
   "settings.devices.pair.failure.badCode":
     "Code stimmt nicht überein. Eingabe prüfen. Nach weiteren Fehlversuchen verfällt der Code.",
   "settings.devices.pair.failure.duplicateLabel":
@@ -1638,7 +1638,7 @@ export const de: Dictionary = {
   // Do this next. At most two cards, first match wins, in this order.
   "tour.doNext": "Als Nächstes tun",
   "tour.pair.title": "Dieses Telefon koppeln",
-  "tour.pair.body": "Führen Sie pastor pair auf dem Host aus und geben Sie den Code dann in den Einstellungen ein.",
+  "tour.pair.body": "Führen Sie {command} auf dem Host aus und geben Sie den Code dann in den Einstellungen ein.",
   "tour.pair.button": "Koppeln",
   "tour.space.title": "Es läuft noch nichts",
   "tour.space.body": "Starten Sie einen Agent in Ihrem Terminal oder erstellen Sie hier einen Bereich.",

@@ -147,10 +147,10 @@ export const zhTW: Dictionary = {
   "settings.devices.pair.nameLabel": "裝置名稱",
   "settings.devices.pair.namePlaceholder": "例如：my-phone",
   "settings.devices.pair.networkError": "無法連線 Bridge 以完成配對。請檢查網路後再試一次。",
-  "settings.devices.pair.failure.noPending": "目前沒有等待中的配對代碼。請在主機執行 `bin/pastor pair` 產生。",
-  "settings.devices.pair.failure.expired": "配對代碼已過期。請在主機重新執行 `bin/pastor pair`。",
+  "settings.devices.pair.failure.noPending": "目前沒有等待中的配對代碼。請在主機執行 `{command}` 產生。",
+  "settings.devices.pair.failure.expired": "配對代碼已過期。請在主機重新執行 `{command}`。",
   "settings.devices.pair.failure.exhausted":
-    "錯誤次數過多，此配對已失效。請在主機重新執行 `bin/pastor pair`。",
+    "錯誤次數過多，此配對已失效。請在主機重新執行 `{command}`。",
   "settings.devices.pair.failure.badCode": "代碼錯誤。請核對後再試一次，連續錯誤將使該代碼失效。",
   "settings.devices.pair.failure.duplicateLabel": "此裝置名稱已被使用。請更換名稱，配對代碼仍然有效。",
   "settings.devices.pair.failure.badRequest": "代碼或名稱格式錯誤。名稱長度必須為 1 到 48 個字元。",
@@ -1598,7 +1598,7 @@ export const zhTW: Dictionary = {
   // Do this next. At most two cards, first match wins, in this order.
   "tour.doNext": "下一步操作",
   "tour.pair.title": "配對此手機",
-  "tour.pair.body": "在主機上執行 pastor pair，然後在「設定」中輸入代碼。",
+  "tour.pair.body": "在主機上執行 {command}，然後在「設定」中輸入代碼。",
   "tour.pair.button": "配對",
   "tour.space.title": "尚未執行任何內容",
   "tour.space.body": "在您的終端機中啟動 agent，或在此處建立空間。",

@@ -40,7 +40,7 @@ import type { DashView } from "@/lib/dash-view";
 import { t, tn } from "@/lib/i18n";
 import { prefetchFolders } from "@/lib/folders";
 import { glideForward } from "@/lib/glide";
-import { newPath, spaceChangesPath, spacePath } from "@/lib/nav";
+import { newPath, pairedDevicesPath, spaceChangesPath, spacePath } from "@/lib/nav";
 import type { WorkspaceGroup } from "@/lib/pane-groups";
 import { scopeKey, type Scope } from "@/lib/scope";
 import { countBlocked, hasReady } from "@/lib/triage";
@@ -265,6 +265,7 @@ export function HomeRoute() {
               onPress={paneOpen.press}
               error={data.error}
               notPaired={notPaired}
+              onPair={() => nav.down(pairedDevicesPath(data.scope))}
               lastSeenAt={data.lastSeenAt}
               stale={data.stale === true}
               tabs={data.tabs}
@@ -340,7 +341,7 @@ export function HomeRoute() {
 
       {/* The inbox owns the attention count across tabs. The project view keeps the
           original filters and the per-workspace creation controls. */}
-      <div data-slot="home-dock" className="flex shrink-0 items-center border-t border-rule bg-chrome pb-[env(safe-area-inset-bottom)]">
+      <div hidden={notPaired} data-slot="home-dock" className="flex shrink-0 items-center border-t border-rule bg-chrome pb-[env(safe-area-inset-bottom)]">
         <TabBar<DashView>
           className="min-w-0 flex-1 border-t-0 pb-0"
           label={t("home.tabs.aria")}

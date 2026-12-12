@@ -12,6 +12,7 @@ import { useLocale } from "@/hooks/use-locale";
 import { usePushControl } from "@/hooks/use-push";
 import { t, tn } from "@/lib/i18n";
 import { promptInstall, useInstallOffer } from "@/lib/install";
+import { pairCommand } from "@/lib/pair-command";
 import { reasonText } from "@/lib/push-copy";
 import type { EnableResult, PushState } from "@/lib/push";
 import type { HomeData } from "@/lib/loaders";
@@ -174,7 +175,7 @@ export function TourSheet({
       id: "pair",
       icon: KeyRound,
       title: t("tour.pair.title"),
-      body: t("tour.pair.body"),
+      body: t("tour.pair.body", { command: pairCommand() }),
       action: (
         <Button variant="outline" className="min-h-11 shrink-0 px-4" onClick={() => onClose("pair")}>
           {t("tour.pair.button")}

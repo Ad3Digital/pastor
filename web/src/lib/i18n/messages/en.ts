@@ -177,11 +177,11 @@ export const en = {
   "settings.devices.pair.networkError":
     "Couldn’t reach the bridge to pair. Check the connection and try again.",
   "settings.devices.pair.failure.noPending":
-    "No pairing code is waiting. Run `bin/pastor pair` on the host to mint one.",
+    "No pairing code is waiting. Run `{command}` on the host to mint one.",
   "settings.devices.pair.failure.expired":
-    "That code has expired. Run `bin/pastor pair` on the host for a fresh one.",
+    "That code has expired. Run `{command}` on the host for a fresh one.",
   "settings.devices.pair.failure.exhausted":
-    "Too many wrong codes, so that pairing was destroyed. Run `bin/pastor pair` on the host to mint a new one.",
+    "Too many wrong codes, so that pairing was destroyed. Run `{command}` on the host to mint a new one.",
   "settings.devices.pair.failure.badCode":
     "That code doesn’t match. Check it and try again — a few more wrong tries and it’s destroyed.",
   "settings.devices.pair.failure.duplicateLabel":
@@ -1765,7 +1765,7 @@ export const en = {
   // Do this next. At most two cards, first match wins, in this order.
   "tour.doNext": "Do this next",
   "tour.pair.title": "Pair this phone",
-  "tour.pair.body": "Run pastor pair on the host, then type the code in Settings.",
+  "tour.pair.body": "Run {command} on the host, then type the code in Settings.",
   "tour.pair.button": "Pair",
   "tour.space.title": "Nothing is running yet",
   "tour.space.body": "Start an agent in your terminal, or make a space here.",

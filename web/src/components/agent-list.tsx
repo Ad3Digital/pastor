@@ -4,6 +4,8 @@ import { useEffect, type ReactNode } from "react";
 import { clockTime } from "@/lib/format";
 import { useMuxCapability } from "@/lib/mux-capability";
 import { SectionHeader } from "@/components/section-header";
+import { Button } from "@/components/ui/button";
+import { pairCommand } from "@/lib/pair-command";
 import { ListGroup } from "@/components/ui/list-group";
 import { groupPanesByWorkspace, type WorkspaceGroup } from "@/lib/pane-groups";
 import { StatusCounts, StatusSummaryLine } from "@/components/status-counts";
@@ -68,6 +70,7 @@ interface AgentListProps {
    * pairing rather than a lost connection: the bridge answered, it asked to be paired.
    */
   notPaired?: boolean;
+  onPair?: () => void;
   /** When the stale data was fetched, for the "last seen HH:MM" half of the disconnected placeholder. */
   lastSeenAt?: number;
   /**
@@ -261,6 +264,7 @@ export function AgentList({
   onFirstStart,
   error = false,
   notPaired = false,
+  onPair,
   lastSeenAt,
   stale = false,
   tabs,
@@ -312,13 +316,24 @@ export function AgentList({
     // herd is empty there is the bug this branch exists to prevent, so the outage is named instead.
     // `bridge` is no help on its own: a cached snapshot still says "connected".
     if (error && notPaired) {
-      // The strip above the list is the link to the pair form; this names what to run on the host
-      // first. The command stays literal, never translated, as on the pair form itself.
+      const command = pairCommand();
+      const [before, after] = t("settings.devices.pair.never", { command }).split(command);
       return (
-        <div className="flex flex-col items-center justify-center gap-3 px-4 py-24 text-muted-foreground">
-          <KeyRound className="size-7" />
-          <span className="text-sm font-medium text-foreground">{t("settings.devices.pair.title")}</span>
-          <code className="font-mono text-[13px]">pastor pair</code>
+        <div className="mx-auto max-w-sm px-4 py-6">
+          <section className="flex flex-col items-center gap-3 rounded-xl bg-card p-5 text-center">
+            <span className="grid size-12 place-items-center rounded-lg bg-primary/15 text-primary">
+              <KeyRound className="size-6" aria-hidden />
+            </span>
+            <h1 className="text-xl font-semibold tracking-tight">{t("settings.devices.pair.title")}</h1>
+            <p className="text-[15px] leading-relaxed text-muted-foreground">
+              {before}<code className="whitespace-nowrap font-mono text-sm font-semibold text-primary">{command}</code>{after}
+            </p>
+            {onPair && (
+              <Button className="mt-1 h-12 w-full rounded-lg text-base font-semibold" onClick={onPair}>
+                {t("tour.pair.button")}
+              </Button>
+            )}
+          </section>
         </div>
       );
     }

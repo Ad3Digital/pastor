@@ -153,11 +153,11 @@ export const ko: Dictionary = {
   "settings.devices.pair.namePlaceholder": "예: 내 휴대폰",
   "settings.devices.pair.networkError": "브리지에 연결할 수 없습니다. 네트워크 상태를 확인한 뒤 다시 시도하세요.",
   "settings.devices.pair.failure.noPending":
-    "대기 중인 페어링 코드가 없습니다. 호스트에서 `bin/pastor pair`를 실행해 새 코드를 생성하세요.",
+    "대기 중인 페어링 코드가 없습니다. 호스트에서 `{command}`를 실행해 새 코드를 생성하세요.",
   "settings.devices.pair.failure.expired":
-    "만료된 코드입니다. 호스트에서 `bin/pastor pair`를 다시 실행하세요.",
+    "만료된 코드입니다. 호스트에서 `{command}`를 다시 실행하세요.",
   "settings.devices.pair.failure.exhausted":
-    "입력 실패 횟수를 초과해 페어링 요청이 삭제되었습니다. 호스트에서 `bin/pastor pair`로 다시 생성하세요.",
+    "입력 실패 횟수를 초과해 페어링 요청이 삭제되었습니다. 호스트에서 `{command}`로 다시 생성하세요.",
   "settings.devices.pair.failure.badCode":
     "코드가 일치하지 않습니다. 다시 확인하세요. 추가 실패 시 요청이 취소됩니다.",
   "settings.devices.pair.failure.duplicateLabel":
@@ -1617,7 +1617,7 @@ export const ko: Dictionary = {
   // Do this next. At most two cards, first match wins, in this order.
   "tour.doNext": "다음에 할 작업",
   "tour.pair.title": "이 전화 페어링",
-  "tour.pair.body": "호스트에서 pastor pair를 실행한 다음 설정에 코드를 입력하십시오.",
+  "tour.pair.body": "호스트에서 {command}를 실행한 다음 설정에 코드를 입력하십시오.",
   "tour.pair.button": "페어링",
   "tour.space.title": "아직 실행 중인 항목이 없습니다",
   "tour.space.body": "터미널에서 에이전트를 시작하거나 여기에서 공간을 만드십시오.",
