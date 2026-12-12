@@ -386,7 +386,7 @@ PASTOR_MUX=herdr-app pastor start
 
 | Capability | herdr-core |
 | --- | --- |
-| `paneGrid` | `terminal.read` with `format: "ansi"` for `preserve`. For recent reads on a core that ignores the format, Pastor takes only matching SGR styles from the initial `hc attach --observe` paint (tested on 0.1.23). A mismatch falls back to the plain read. Alternate screens use the viewport. The observer never types, resizes or forwards a live stream. |
+| `paneGrid` | `terminal.read` with `format: "ansi"` for `preserve`. For recent reads on a core that ignores the format, Pastor takes only matching SGR styles from the initial `hc attach --observe` paint (tested on 0.1.23). Alternate screens use the viewport. When the rows align, a changed row keeps its fresh plain text and the rest keep their colours. A mismatch in history or reflow falls back to the plain read. The observer never types, resizes or forwards a live stream. |
 | `gridScrollback` | `terminal.read {lines}`, the screen plus that many lines of history. The core reports no depth, so `readableLines` is absent |
 | `agentDetection` | the `app` of the status a program reported (`claude-code` reads as `claude`), else the name of the foreground program, mapped to a Pastor harness; a shell in the foreground reads as a shell whatever an agent that exited left behind. `status.state` is `idle`, `working`, `blocked` or `done` |
 | `agentSessionRef` | the `resume.session` label, when something wrote one. The core itself knows no agent session |

@@ -40,6 +40,11 @@ export function withPaint(text: string, paint: FirstPaint): string {
   if (text.includes(ESC) || text === "") return text;
   const lines = text.split("\n");
   let row = paint.rows.length;
+  // With no history or joined wraps the screen coordinates correspond one-to-one.
+  // A spinner can change between these reads. Keep that row fresh and unstyled while
+  // keeping the colours on the rows whose text still agrees.
+  const aligned = paint.alternate && row === lines.length;
+  nextLine:
   for (let i = lines.length - 1; i >= 0 && row > 0; i--) {
     const expected = lines[i]!;
     let remaining = expected.length;
@@ -50,6 +55,7 @@ export function withPaint(text: string, paint: FirstPaint): string {
       // No cursor motion, links, titles, clipboard controls or bytes from a subsequent repaint.
       if (plain.includes(ESC)) return text;
       const visible = parts.length === 0 ? plain.trimEnd() : plain;
+      if (aligned && visible !== expected) continue nextLine;
       if (!expected.endsWith(visible, remaining)) return text;
       remaining -= visible.length;
       // Right padding can carry a background and resets. Drop it without dropping the resets.

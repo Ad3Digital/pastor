@@ -32,6 +32,7 @@ install. Check the result with `pastor version`. The phone app updates itself wi
 
 - **The Herdr app mirror preserves colours when the core supplies them.** Pastor requests ANSI for styled terminal reads and remains compatible with older herdr-core builds.
 - **Slow pane reads no longer hide other terminals.** A failed history read falls back to the live screen. Older cores can supply matching colours from a read-only snapshot.
+- **A moving progress indicator no longer strips colour from the whole screen.** Full-screen apps keep the colours on rows whose text still matches.
 - **Voice input recovers from a slow sign-in or recorder failure.** Pastor rechecks voice availability, retries supported recording formats and holds off automatic reloads while a clip is active.
 
 ### Docs

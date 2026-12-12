@@ -190,6 +190,15 @@ describe("reading the core's records", () => {
     expect(withPaint("\x1b[33mnative", paint)).toBe("\x1b[33mnative");
   });
 
+  test("an advancing counter never replaces fresh text or strips the rest of an alternate screen", () => {
+    const rows = ["\x1b[32mBuild\x1b[0m", "\x1b[33m19%\x1b[0m", "\x1b[34mLog\x1b[0m"];
+    const fresh = "Build\n20%\nLog";
+    expect(withPaint(fresh, { alternate: true, rows })).toBe("\x1b[32mBuild\x1b[0m\n20%\n\x1b[34mLog\x1b[0m");
+    // A scrolling history or a reflow cannot be aligned by screen coordinates.
+    expect(withPaint(fresh, { alternate: false, rows })).toBe(fresh);
+    expect(withPaint(fresh, { alternate: true, rows: ["other", ...rows] })).toBe(fresh);
+  });
+
   test("a slow history read falls back to a fresh viewport, never to cached output", async () => {
     class BusyWire extends ScriptedWire {
       override call(method: string, params: JsonObject, options?: HcCallOptions) {
