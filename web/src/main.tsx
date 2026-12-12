@@ -6,6 +6,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { onPreloadError } from "./lib/chunk-reload";
 import { initDesign } from "./lib/design";
+import { getLocaleSnapshot } from "./lib/i18n";
 import { initOperatorFonts } from "./lib/operator-config";
 import "./index.css";
 // Registers the service worker (precaches the app shell, enables install) and wires auto/manual
@@ -28,6 +29,14 @@ initOperatorFonts();
 // Leaves this device's push titles, in its own language, where the service worker can read them —
 // a worker woken by a push cannot see the language setting itself (lib/push-titles.ts, ADR 0074).
 startPushTitleSync();
+
+// The first page fetches its dictionary before a worker controls it. Ask the
+// newly installed worker to save that one immutable asset for the next launch.
+if ("serviceWorker" in navigator && !navigator.serviceWorker.controller) {
+  void navigator.serviceWorker.ready.then(({ active }) => {
+    return active?.postMessage({ type: "pastor-language", locale: getLocaleSnapshot().locale }, []);
+  }).catch(() => undefined);
+}
 
 // An old page asking for a chunk the new build dropped (the worker deletes the old precache at once):
 // reload once onto the new build rather than leave a blank app. lib/chunk-reload.ts has the guards.

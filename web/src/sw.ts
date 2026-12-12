@@ -6,7 +6,7 @@ import { clientsClaim } from "workbox-core";
 import { decidePush, notificationPath, type NotifData, type PushPayload } from "./lib/push-decision";
 import { askInApp, openNotificationTarget, type OpenOutcome, type OpenTargetClient } from "./lib/notification-open";
 import { readPushTitles } from "./lib/push-title-store";
-import { FONT_URLS, navigationNetworkOnlyUnder } from "./lib/sw-routes";
+import { FONT_URLS, languageAssets, navigationNetworkOnlyUnder } from "./lib/sw-routes";
 import { stripMount, sttCacheName, sttCopyToStore, sttStorable, sttSweepKeeps } from "./lib/stt-cache";
 
 // Where this worker is mounted (ADR 0052): the directory it was fetched from, which is the mount
@@ -27,7 +27,7 @@ const under = (path: string): string => (MOUNT === "/" ? path : `${MOUNT.slice(0
 // documented vite-plugin-pwa pattern). `__WB_MANIFEST` is the injection point workbox-build fills in
 // at build time — it must appear verbatim, exactly once, or the build fails.
 declare const self: ServiceWorkerGlobalScope & {
-  __WB_MANIFEST: (string | { url: string; revision: string | null })[];
+  __WB_MANIFEST: { url: string; revision: string | null }[];
 };
 
 // ── App-shell caching (parity with the previous generateSW config) ──────────────────────────────
@@ -41,7 +41,7 @@ declare const self: ServiceWorkerGlobalScope & {
 //
 // Best-effort, and off the response path: the asset is returned whatever the postMessage does. A
 // client list that cannot be read costs the bar, never the install.
-const PRECACHE_MANIFEST = self.__WB_MANIFEST;
+const { core: PRECACHE_MANIFEST, scripts: languages } = languageAssets(self.__WB_MANIFEST, MOUNT);
 let precached = 0;
 
 addPlugins([
@@ -70,6 +70,45 @@ addPlugins([
 ]);
 
 precacheAndRoute(PRECACHE_MANIFEST);
+
+// Language choices are independent of the offline app shell. Keep every route,
+// but only download a dictionary when this device uses it. The built-in English
+// fallback also covers switching to a new language while offline.
+const LANGUAGE_CACHE = `pastor-languages:${MOUNT}`;
+const languagePaths = new Set(languages.values());
+
+async function readLanguage(path: string): Promise<Response> {
+  const cache = await caches.open(LANGUAGE_CACHE).catch(() => null);
+  const hit = await cache?.match(path).catch(() => undefined);
+  if (hit) return hit;
+  const response = await fetch(path);
+  if (cache && response.status === 200 && !response.redirected &&
+      response.headers.get("content-type")?.includes("javascript")) {
+    await cache.put(path, response.clone()).catch(() => undefined);
+  }
+  return response;
+}
+
+registerRoute(
+  ({ url, sameOrigin }) => sameOrigin && !url.search && languagePaths.has(url.pathname),
+  ({ url }) => readLanguage(url.pathname),
+);
+
+self.addEventListener("activate", (event: ExtendableEvent) => {
+  event.waitUntil((async () => {
+    const cache = await caches.open(LANGUAGE_CACHE);
+    for (const key of await cache.keys()) {
+      if (!languagePaths.has(new URL(key.url).pathname)) await cache.delete(key);
+    }
+  })().catch(() => undefined));
+});
+
+self.addEventListener("message", (event: ExtendableMessageEvent) => {
+  if (event.data?.type !== "pastor-language") return;
+  const path = languages.get(event.data.locale);
+  if (path) event.waitUntil(readLanguage(path).catch(() => undefined));
+});
+
 // SPA fallback so deep links (/pane/:id) resolve offline too. The denylist is the set of paths this
 // SW must never answer from the precache — the API, and the `/auth/` namespace reserved for a
 // fronting proxy's sign-in page. Without that second entry an installed PWA, which has no address

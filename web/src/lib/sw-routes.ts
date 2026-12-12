@@ -21,6 +21,19 @@
 /** The reserved prefix a fronting proxy owns. Trailing slash: it's a namespace, not one page. */
 export const PROXY_AUTH_PATH = "/auth/";
 
+// The build puts the optional dictionaries here. Never infer a fetch URL from
+// a page message. A language can only select one of this build's hashed scripts.
+export function languageAssets<T extends { url: string }>(manifest: readonly T[], mount: string) {
+  const scripts = new Map<string, string>();
+  const core = manifest.filter(({ url }) => {
+    const locale = /^assets\/lang\/([a-z]{2}(?:-[A-Z]{2})?)-[\w-]+\.js$/u.exec(url)?.[1];
+    if (!locale) return true;
+    scripts.set(locale, mount + url);
+    return false;
+  });
+  return { core, scripts };
+}
+
 /**
  * Navigation paths the SW passes straight to the network. `/api/` was always here (the API must
  * never be answered from a cache); `/auth` joins it, with or without the trailing slash, so a proxy

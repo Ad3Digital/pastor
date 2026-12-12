@@ -27,6 +27,7 @@ install. Check the result with `pastor version`. The phone app updates itself wi
 - **Pastor has a redesigned shepherd’s crook.** The new silhouette and amber grip carry through the app and its icons.
 - **Each device gets its own release notice.** Closing the band hides that version on this device. Tap the band to review the update, including a new major version.
 - **Chat and Terminal are one tap apart.** Phones start with larger text and keep existing size preferences. Command output keeps the colours recorded in the session.
+- **Pastor Next opens the agent list with less JavaScript.** Other screens load on demand. The installed app keeps its routes offline and saves each language as you use it.
 
 ### Fixed
 

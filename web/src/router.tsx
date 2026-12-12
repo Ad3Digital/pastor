@@ -8,27 +8,7 @@ import { UPDATE_MODE_HOLD, isReloadHeldBy, subscribeReloadHeld } from "@/lib/rel
 
 import { BootSplash, RootError, RootLayout } from "@/routes/root";
 import { HomeRoute } from "@/routes/home";
-import { SpaceRoute } from "@/routes/space";
-import { NewRoute } from "@/routes/new";
-import { NewAddRoute } from "@/routes/new-add";
-import { DetailRoute } from "@/routes/detail";
-import { HistoryRoute } from "@/routes/history";
-import { ChangesRoute } from "@/routes/changes";
-import { SettingsRoute } from "@/routes/settings";
-import {
-  SettingsAlertsRoute,
-  SettingsAppearanceRoute,
-  SettingsExperimentsRoute,
-  SettingsDeviceRoute,
-  SettingsVoiceRoute,
-  SettingsVoiceHostRoute,
-  SettingsVoiceModelRoute,
-  SettingsSystemRoute,
-} from "@/routes/settings-sections";
-import { CrewRoute } from "@/routes/crew";
-import { MachineRoute } from "@/routes/machine";
-import { MachinesRoute } from "@/routes/machines";
-import { UpdatesRoute } from "@/routes/updates";
+import { loadDetailRoute } from "@/lib/detail-route";
 import {
   devicesLoader,
   historyLoader,
@@ -84,15 +64,17 @@ export const router = createBrowserRouter([
     // shows a recoverable screen instead of React Router's blank default.
     errorElement: <RootError />,
     HydrateFallback: BootSplash,
+    // Keep loaders static. A deep link can read its data and fetch its component in
+    // parallel, and the inbox never evaluates the terminal, editor or settings code.
     children: [
       { index: true, element: <HomeRoute /> },
-      { path: "space/:spaceId", element: <SpaceRoute /> },
+      { path: "space/:spaceId", lazy: { Component: async () => (await import("@/routes/space")).SpaceRoute } },
       // The New page (M48), a page since 1.19.0 and a bottom sheet before. No loader: it reads the root
       // snapshot (for a pane's folder and branch) and asks the chosen machine's bridge for its own lists.
       // Where it was opened from rides in the query (`?machine=`, `?pane=`, `?s=`), so a reload keeps it.
-      { path: "new", element: <NewRoute /> },
+      { path: "new", lazy: { Component: async () => (await import("@/routes/new")).NewRoute } },
       // "Add your own" (ADR 0094): a page below New, for a launcher this phone adds on one machine.
-      { path: "new/add", element: <NewAddRoute /> },
+      { path: "new/add", lazy: { Component: async () => (await import("@/routes/new-add")).NewAddRoute } },
       // Settings is an INDEX of four sections (routes/settings.tsx). Its only loader is the pairing
       // forward: the QR `pastor pair` prints still names `/settings?pair=<code>`, and the form now
       // lives on System. `replace`, as for `/pack` below, so Back does not land on the index and
@@ -103,39 +85,39 @@ export const router = createBrowserRouter([
           const target = pairLandingPath(new URL(request.url).search);
           return target === null ? null : replace(target);
         },
-        element: <SettingsRoute />,
+        lazy: { Component: async () => (await import("@/routes/settings")).SettingsRoute },
       },
-      { path: "settings/appearance", element: <SettingsAppearanceRoute /> },
-      { path: "settings/device", element: <SettingsDeviceRoute /> },
-      { path: "settings/voice", element: <SettingsVoiceRoute /> },
+      { path: "settings/appearance", lazy: { Component: async () => (await import("@/routes/settings-sections")).SettingsAppearanceRoute } },
+      { path: "settings/device", lazy: { Component: async () => (await import("@/routes/settings-sections")).SettingsDeviceRoute } },
+      { path: "settings/voice", lazy: { Component: async () => (await import("@/routes/settings-sections")).SettingsVoiceRoute } },
       // Two pages below Voice: the host's option for every device, and the Whistle model's copies.
-      { path: "settings/voice/host", element: <SettingsVoiceHostRoute /> },
-      { path: "settings/voice/model", element: <SettingsVoiceModelRoute /> },
-      { path: "settings/alerts", element: <SettingsAlertsRoute /> },
+      { path: "settings/voice/host", lazy: { Component: async () => (await import("@/routes/settings-sections")).SettingsVoiceHostRoute } },
+      { path: "settings/voice/model", lazy: { Component: async () => (await import("@/routes/settings-sections")).SettingsVoiceModelRoute } },
+      { path: "settings/alerts", lazy: { Component: async () => (await import("@/routes/settings-sections")).SettingsAlertsRoute } },
       // The fifth section. It is routable whether or not the index offers a row for it — a page
       // reachable only by URL is the ordinary case for a section that comes and goes, and it is
       // what an operator who bookmarked it gets after the last experiment graduates: an empty page
       // rather than a 404.
-      { path: "settings/experiments", element: <SettingsExperimentsRoute /> },
+      { path: "settings/experiments", lazy: { Component: async () => (await import("@/routes/settings-sections")).SettingsExperimentsRoute } },
       // The System section carries the paired-device registry, so it gets the loader Settings used
       // to hold — a revoke or a pair is then the app's standard mutation shape (api call →
       // revalidate), with no second data path.
-      { path: "settings/system", loader: devicesLoader, element: <SettingsSystemRoute /> },
+      { path: "settings/system", loader: devicesLoader, lazy: { Component: async () => (await import("@/routes/settings-sections")).SettingsSystemRoute } },
       // The Updates page, a sibling of settings and crew. No loader of its own: everything on it is
       // either the snapshot (root loader) or the card's own read of /api/update/check. It is
       // deliberately ON the poll loop for `crew`'s stated reason — a run in progress and a member
       // going quiet are exactly what this page exists to show without a reload.
-      { path: "settings/updates", element: <UpdatesRoute /> },
+      { path: "settings/updates", lazy: { Component: async () => (await import("@/routes/updates")).UpdatesRoute } },
       // The crew census, likewise on its own loader — and deliberately ON the poll loop: the payload
       // is one small object per machine, and the whole point of the page is that a member going
       // quiet shows up here without the operator reloading. (History opts out; this one wants in.)
-      { path: "crew", loader: crewLoader, element: <CrewRoute /> },
+      { path: "crew", loader: crewLoader, lazy: { Component: async () => (await import("@/routes/crew")).CrewRoute } },
       // The machines list and one machine's page. Both read the census through the same loader and
       // both stay ON the poll loop: a value moving and an alert firing should show without a reload.
       // The detail page's history is its own timed read (hooks/use-machine-history.ts), because every
       // active loader is refetched on each tick and 1440 points a tick would be pure waste.
-      { path: "machines", loader: machinesListLoader, element: <MachinesRoute /> },
-      { path: "machines/:id", loader: machinesLoader, element: <MachineRoute /> },
+      { path: "machines", loader: machinesListLoader, lazy: { Component: async () => (await import("@/routes/machines")).MachinesRoute } },
+      { path: "machines/:id", loader: machinesLoader, lazy: { Component: async () => (await import("@/routes/machine")).MachineRoute } },
       // The path was `crew` until 1.7.0 (M24 renamed the word a person reads). The service worker
       // caches the app shell, so a client sitting on /crew when the new bundle arrives, a bookmark
       // and an installed PWA's start URL all still ask for the old spelling. `replace` rather than
@@ -147,11 +129,11 @@ export const router = createBrowserRouter([
       },
       // Named, so RootLayout can ask for THIS route's data by id (react-router hands back undefined
       // whenever it isn't the active route) — see the "last seen" note there.
-      { id: PANE_ROUTE_ID, path: "pane/:paneId", loader: paneLoader, element: <DetailRoute /> },
+      { id: PANE_ROUTE_ID, path: "pane/:paneId", loader: paneLoader, lazy: { Component: loadDetailRoute } },
       {
         path: "pane/:paneId/history",
         loader: historyLoader,
-        element: <HistoryRoute />,
+        lazy: { Component: async () => (await import("@/routes/history")).HistoryRoute },
         // Opt OUT of the poll loop. revalidate() re-runs every active loader, and a transcript can be
         // hundreds of turns — re-pulling it every 1.5s would be pure waste, and it would fight the
         // view's own "load older" paging by resetting the page under it. History is fetched on
@@ -167,7 +149,7 @@ export const router = createBrowserRouter([
         // and the same mounted component: the list keeps its state under the commit. A folder or a
         // file of the folder tree (`changes/files`, ADR 0083) is matched here too, the same screen.
         path: "pane/:paneId/changes/*",
-        element: <ChangesRoute />,
+        lazy: { Component: async () => (await import("@/routes/changes")).ChangesRoute },
         shouldRevalidate: () => false,
       },
       {
@@ -175,7 +157,7 @@ export const router = createBrowserRouter([
         // this form lets a dashboard entry open it without naming a pane. Host-aware through the
         // scope query like every other route.
         path: "space/:spaceId/changes/*",
-        element: <ChangesRoute />,
+        lazy: { Component: async () => (await import("@/routes/changes")).ChangesRoute },
         shouldRevalidate: () => false,
       },
     ],

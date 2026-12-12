@@ -368,7 +368,26 @@ export default defineConfig({
   build: {
     outDir: "dist",
     emptyOutDir: true,
-    // A couple of small chunks beat one big one on a phone over the tailnet.
+    // Keep the static dependencies of the entry together. Splitting by route alone
+    // otherwise adds a dozen tiny requests to every cold start over the tailnet.
+    // Dynamic imports stay outside this group, including dictionaries and the pane.
+    rolldownOptions: {
+      output: {
+        // This directory contains only the lazy translations. The worker uses the
+        // generated filenames to cache the active language on demand.
+        chunkFileNames: (chunk) =>
+          chunk.facadeModuleId?.includes("/src/lib/i18n/messages/")
+            ? "assets/lang/[name]-[hash].js"
+            : "assets/[name]-[hash].js",
+        codeSplitting: {
+          groups: [
+            { name: "shell", test: /\/src\/main\.tsx$/, priority: 3 },
+            { name: "syntax", test: /\/node_modules\/sugar-high\//, priority: 2 },
+            { name: "shared", minShareCount: 2, priority: 1 },
+          ],
+        },
+      },
+    },
     chunkSizeWarningLimit: 900,
   },
   server: {

@@ -1,4 +1,5 @@
 import { useNav } from "@/hooks/use-nav";
+import { loadDetailRoute } from "@/lib/detail-route";
 import { glideForwardWhenReady } from "@/lib/glide";
 import { paneScope } from "@/lib/hosts";
 import { prefetchPaneData } from "@/lib/loaders";
@@ -36,10 +37,14 @@ export function usePaneOpen(
   const glideKeyOf = (pane: AgentView) => panePath(pane.paneId, scopeOf(pane));
   return {
     glideKeyOf,
-    press: (pane) => void prefetchPaneData(pane.paneId, scopeOf(pane)),
+    press: (pane) => {
+      void prefetchPaneData(pane.paneId, scopeOf(pane));
+      // A cancelled gesture has no error surface. The router handles a failed navigation.
+      void loadDetailRoute().catch(() => undefined);
+    },
     open: (pane, row) => {
       const to = glideKeyOf(pane);
-      const ready = prefetchPaneData(pane.paneId, scopeOf(pane));
+      const ready = Promise.allSettled([prefetchPaneData(pane.paneId, scopeOf(pane)), loadDetailRoute()]);
       glideForwardWhenReady("pane", to, ready, () => nav.down(to), row);
     },
   };

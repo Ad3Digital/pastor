@@ -8,7 +8,21 @@ import {
   PROXY_AUTH_PATH,
   navigationNetworkOnlyUnder,
   isNetworkOnlyNavigation,
+  languageAssets,
 } from "./sw-routes";
+
+describe("offline languages", () => {
+  it("keeps every screen and restricts language requests to the manifest at this mount", () => {
+    const shell = ["index.html", "assets/detail-123.js", "assets/lang/pt-xyz.js.map", "/api/config"].map((url) => ({ url }));
+    const { core, scripts } = languageAssets(
+      [...shell, { url: "assets/lang/pt-X1_a-fx.js" }, { url: "assets/lang/zh-TW-xY1.js" }],
+      "/next/",
+    );
+    expect(core).toEqual(shell);
+    expect([...scripts]).toEqual([["pt", "/next/assets/lang/pt-X1_a-fx.js"], ["zh-TW", "/next/assets/lang/zh-TW-xY1.js"]]);
+    expect(scripts.get("../unsafe")).toBeUndefined();
+  });
+});
 
 // These rules are the difference between an installed PWA that can reach its front door and one that
 // is bricked behind a refused session, and the failure is silent in both directions: too narrow and
@@ -194,16 +208,17 @@ describe("the service worker's runtime caching", () => {
     .filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line))
     .join("\n");
 
-  it("registers exactly three routes: the navigation fallback, the /fonts/ cache and the /stt/ cache", () => {
-    expect(SW_CODE.match(/registerRoute\(/g)?.length).toBe(3);
+  it("registers only the navigation fallback, built languages, fonts and speech", () => {
+    expect(SW_CODE.match(/registerRoute\(/g)?.length).toBe(4);
+    expect(SW_CODE).toContain("sameOrigin && !url.search && languagePaths.has(url.pathname)");
     expect(SW_CODE).toContain("new NavigationRoute(createHandlerBoundToURL(");
     expect(SW_CODE).toContain('url.pathname.startsWith(under("/fonts/"))');
     expect(SW_CODE).toContain('url.pathname.startsWith(under("/stt/"))');
   });
 
-  it("opens two runtime caches, the font cache and the speech cache, and never names an /api path", () => {
+  it("opens only the language, font and speech caches and never names an API path", () => {
     const opened = [...SW_CODE.matchAll(/caches\.open\(([^)]*)\)/g)].map((m) => m[1]);
-    expect(new Set(opened)).toEqual(new Set(["FONT_CACHE", "STT_CACHE"]));
+    expect(new Set(opened)).toEqual(new Set(["FONT_CACHE", "STT_CACHE", "LANGUAGE_CACHE"]));
     expect(SW_CODE).not.toMatch(/["'`]\/api\//);
     expect(SW_CODE).not.toMatch(/files\/image/);
   });
