@@ -130,6 +130,7 @@ describe("the route table read off server.ts", () => {
     expect(paths.length).toBeGreaterThanOrEqual(45);
     for (const known of [
       "/api/snapshot",
+      "/api/devices/handoff",
       "/api/devices/revoke",
       "/api/pane/id1/reply",
       "/api/workspace/id1/changes",

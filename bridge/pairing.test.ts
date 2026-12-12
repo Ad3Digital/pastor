@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { HOST } from "./host.ts";
+import { DeviceHandoffs, handoffScope, readInstallCookie } from "./pair-handoff.ts";
 import { ensureOwnerOnlyDir, isOwnerOnly, privateRoot } from "./owner-only.ts";
 import {
   addDevice,
@@ -1095,5 +1096,144 @@ describe("concurrent claims", () => {
     await io.writePending(newPending("ABCD2345", 0));
     expect(await new PairingStore(io, () => 999).claim("ABCD2345", "phone")).toEqual({ ok: false, reason: "duplicate-label" });
     expect((await new PairingStore(io, () => 1000).claim("ABCD2345", "phone")).ok).toBe(true);
+  });
+});
+
+describe("one-use browser and Home Screen handoffs", () => {
+  function fixture() {
+    let now = 1_000;
+    const clock = () => now;
+    const { io, state } = memoryIo({
+      registry: {
+        devices: [{ tokenHash: sha256Hex("original"), label: "Phone", createdAt: 0, lastSeenAt: now }],
+      },
+      pending: newPending("ABCD2345", now),
+    });
+    const store = new PairingStore(io, clock);
+    const grants = new DeviceHandoffs(clock);
+    return { store, state, grants, advance: (ms: number) => { now += ms; } };
+  }
+
+  function request(host = "pastor.example", origin = "https://" + host, cookie = "") {
+    return new Request("https://" + host + "/api/pair", { headers: { host, origin, cookie } });
+  }
+  const scope = handoffScope(request(), "/p/", "100.64.0.12", "phone")!;
+
+  test("a write device links Safari and its app without spending the terminal's pending code", async () => {
+    const { store, grants, state } = fixture();
+    const pending = state.pending;
+    expect(grants.issue(store, null, scope, "browser")).toBeNull();
+    expect(grants.issue(store, "unknown", scope, "browser")).toBeNull();
+    const { ticket, cookie } = grants.issue(store, "original", scope, "browser")!;
+    expect(ticket).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(cookie).toBeNull();
+    expect(store.resolve(ticket)).toBeNull();
+    const claims = await Promise.all([
+      grants.claim(store, scope, "browser", ticket),
+      grants.claim(store, scope, "browser", ticket),
+    ]);
+    expect(claims.filter(Boolean)).toHaveLength(1);
+    const browser = claims.find(Boolean)!;
+    expect(browser.cookie).toContain("Path=/p/api/pair; Max-Age=300; HttpOnly; Secure; SameSite=Strict");
+    expect(browser.cookie).not.toContain(browser.token);
+    expect(browser.cookie).not.toContain("Domain=");
+    const proof = readInstallCookie(scope, request(undefined, undefined, "theme=a; " + browser.cookie.split(";")[0]!));
+    expect(proof).toHaveLength(43);
+    expect(store.resolve(proof)).toBeNull();
+    expect(await grants.claim(store, scope, "browser", proof)).toBeNull();
+    const app = (await grants.claim(store, scope, "install", proof))!;
+    expect(app.cookie).toContain("Max-Age=0");
+    expect(await grants.claim(store, scope, "install", proof)).toBeNull();
+    expect(new Set(["original", browser.token, app.token]).size).toBe(3);
+    const credentials = ["original", browser.token, app.token];
+    for (const value of credentials) {
+      expect(store.resolve(value)?.label).toBe("Phone");
+      expect(JSON.stringify(state.registry)).not.toContain(value);
+    }
+    expect(JSON.stringify(state.registry)).not.toContain(ticket!);
+    expect(state.pending).toEqual(pending);
+    expect(store.registry().devices).toHaveLength(1);
+    const wire = toDeviceWire(store.registry(), "Phone");
+    expect(wire[0]?.current).toBe(true);
+    expect(JSON.stringify(wire)).not.toContain("Hash");
+    expect(await store.revoke("Phone")).toBe(true);
+    for (const value of credentials) expect(store.resolve(value)).toBeNull();
+    expect((await store.claim("ABCD2345", "other")).ok).toBe(true);
+  });
+
+  test("HTTPS, source, port, mount and proxy device must agree before the link can be spent", async () => {
+    const { store, grants } = fixture();
+    expect(handoffScope(request("pastor.example", "http://pastor.example"), "/", "a", null)).toBeNull();
+    expect(handoffScope(request("pastor.example", "https://other.example"), "/", "a", null)).toBeNull();
+    expect(handoffScope(request(), "/p/;path=/", "a", null)).toBeNull();
+    expect(handoffScope(request(), "/", "", null)).toBeNull();
+    const { ticket } = grants.issue(store, "original", scope, "browser")!;
+    for (const other of [
+      handoffScope(request("pastor.example:8443"), "/p/", "100.64.0.12", "phone")!,
+      handoffScope(request(), "/", "100.64.0.12", "phone")!,
+      handoffScope(request(), "/p/", "100.64.0.13", "phone")!,
+      handoffScope(request(), "/p/", "100.64.0.12", "another")!,
+    ]) {
+      expect(await grants.claim(store, other, "browser", ticket)).toBeNull();
+    }
+    expect(await grants.claim(store, scope, "install", ticket)).toBeNull();
+    expect((await grants.claim(store, scope, "browser", ticket))?.label).toBe("Phone");
+  });
+
+  test("a replacement, a restart, two minutes or a revoke all cancel unused links", async () => {
+    const { store, grants, advance } = fixture();
+    const issue = () => grants.issue(store, "original", scope, "browser")!.ticket;
+    const a = issue();
+    const b = issue();
+    expect(await grants.claim(store, scope, "browser", a)).toBeNull();
+    expect(await new DeviceHandoffs().claim(store, scope, "browser", b)).toBeNull();
+    advance(120_000);
+    expect(await grants.claim(store, scope, "browser", b)).toBeNull();
+    const c = issue();
+    await store.revoke("Phone");
+    expect(await grants.claim(store, scope, "browser", c)).toBeNull();
+  });
+
+  test("a manual install grant is short-lived and only travels in its scoped cookie", async () => {
+    const { store, grants, advance } = fixture();
+    const issued = grants.issue(store, "original", scope, "install")!;
+    expect(issued.ticket).toBeNull();
+    const attr = issued.cookie!.split(";")[0]!;
+    const proof = readInstallCookie(scope, request(undefined, undefined, attr));
+    expect(proof).toHaveLength(43);
+    expect(readInstallCookie(scope, request(undefined, undefined, attr + "; " + attr))).toBeNull();
+    const other = handoffScope(request("pastor.example:8443"), "/p/", "100.64.0.12", "phone")!;
+    expect(readInstallCookie(other, request(undefined, undefined, attr))).toBeNull();
+    advance(300_000);
+    expect(await grants.claim(store, scope, "install", proof)).toBeNull();
+  });
+
+  test("a short-lived pairing and grants made before expiry never escape its lifetime", async () => {
+    const { store, grants, state, advance } = fixture();
+    state.registry = setDeviceExpiry(state.registry!, "Phone", 5_000);
+    const { ticket } = grants.issue(store, "original", scope, "browser")!;
+    const linked = (await grants.claim(store, scope, "browser", ticket))!;
+    expect(linked.expiresAt).toBe(5_000);
+    const other = grants.issue(store, linked.token, scope, "browser")!;
+    advance(4_000);
+    expect(store.resolve(linked.token)).toBeNull();
+    expect(store.expired(linked.token)).toBe(true);
+    expect(grants.issue(store, linked.token, scope, "browser")).toBeNull();
+    expect(await grants.claim(store, scope, "browser", other.ticket)).toBeNull();
+    expect((await store.claim("ABCD2345", "Phone")).ok).toBe(true);
+    expect(store.resolve(linked.token)).toBeNull();
+  });
+
+  test("reinstalling keeps the original paired browser, bounds companion storage and survives a restart", async () => {
+    const { store, grants, state } = fixture();
+    const issued: string[] = [];
+    for (let i = 0; i < 7; i++) {
+      const { ticket } = grants.issue(store, "original", scope, "browser")!;
+      issued.push((await grants.claim(store, scope, "browser", ticket))!.token);
+    }
+    const after = new PairingStore(memoryIo({ registry: state.registry! }).io);
+    expect(after.resolve("original")?.linkedHashes).toHaveLength(4);
+    expect(after.resolve(issued[0]!)).toBeNull();
+    expect(after.resolve(issued.at(-1)!)).toBeTruthy();
   });
 });

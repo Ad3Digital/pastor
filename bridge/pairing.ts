@@ -72,6 +72,8 @@ export type PairedDevice = {
   label: string;
   /** SHA-256 (hex) of the bearer token. */
   tokenHash: string;
+  /** The same device in another browser or its Home Screen app. Never exported to a deputy. */
+  linkedHashes?: string[];
   createdAt: number;
   lastSeenAt: number;
   /**
@@ -101,6 +103,9 @@ export interface PairedDeviceWire {
 }
 
 export const EMPTY_REGISTRY: PairedRegistry = { devices: [] };
+// The original pairing is never displaced. Keep bounded space for a browser and a Home Screen
+// installation, with room to reinstall either before retiring the oldest companion.
+const MAX_LINKED_TOKENS = 4;
 
 /**
  * The registry file is THERE and cannot be read as a registry: a half-written or truncated file, a
@@ -293,6 +298,11 @@ export function coerceRegistry(raw: JsonValue | undefined): PairedRegistry {
       createdAt: typeof d.createdAt === "number" ? d.createdAt : 0,
       lastSeenAt: typeof d.lastSeenAt === "number" ? d.lastSeenAt : 0,
     };
+    if (Array.isArray(d.linkedHashes)) {
+      const linked = d.linkedHashes.slice(-MAX_LINKED_TOKENS)
+        .filter((hash): hash is string => typeof hash === "string" && /^[a-f0-9]{64}$/.test(hash));
+      if (linked.length) device.linkedHashes = linked;
+    }
     // Only a present value adds the key at all — an entry from before expiry existed keeps its exact
     // shape. `null` is read as "no expiry" (what a hand edit meaning "never" would write). Anything
     // else that is not a finite number (a string, a date written by hand) is read as ALREADY
@@ -389,13 +399,19 @@ export function checkClaim(
 /** The device whose token hash matches, or null. Every entry is compared, in constant time each. */
 export function findByToken(registry: PairedRegistry, token: string | null): PairedDevice | null {
   if (token === null || token === "") return null;
-  const hash = sha256Hex(token);
+  return findByHash(registry, sha256Hex(token));
+}
+
+function findByHash(registry: PairedRegistry, hash: string): PairedDevice | null {
   // Not short-circuited on the first match: `find` would return early, but the loop still visits
   // every entry before that one, so the timing signal is "how far down the list you are" — which is
   // not a secret (labels are readable) and is unrelated to the token bytes.
   let found: PairedDevice | null = null;
   for (const d of registry.devices) {
     if (hashesEqual(d.tokenHash, hash)) found = d;
+    for (const linked of d.linkedHashes ?? []) {
+      if (hashesEqual(linked, hash)) found = d;
+    }
   }
   return found;
 }
@@ -772,6 +788,30 @@ export class PairingStore {
       });
     }
     return device;
+  }
+
+  /**
+   * A one-use handoff has already proved possession of a grant. Re-read its issuer inside the
+   * registry queue so that a revoke, expiry or replacement cannot mint an independent pairing.
+   * Only a fresh digest goes to disk. The original token never leaves the originating browser.
+   */
+  async linkBrowser(issuerHash: string, deadline: number): Promise<{
+    token: string; label: string; expiresAt: number | null;
+  } | null> {
+    return this.serialize(async () => {
+      const registry = coerceRegistry(await this.io.readRegistry());
+      const now = this.now();
+      const device = findByHash(registry, issuerHash);
+      if (now >= deadline || !device || isExpired(device, now)) return null;
+      const token = generateToken(this.random);
+      const linked = [...(device.linkedHashes ?? []), sha256Hex(token)];
+      if (linked.length > MAX_LINKED_TOKENS) {
+        linked.splice(linked[0] === issuerHash ? 1 : 0, 1);
+      }
+      device.linkedHashes = linked;
+      await this.io.writeRegistry(registry);
+      return { token, label: device.label, expiresAt: device.expiresAt ?? null };
+    });
   }
 
   /**

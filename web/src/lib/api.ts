@@ -1931,6 +1931,26 @@ export async function pairDevice(code: string, label: string): Promise<PairResul
   return "token" in res ? { ok: true, token: res.token, label: res.label } : res;
 }
 
+/** An authorised, write-enabled browser can link this pairing to another browser on the phone.
+ *  The install proof stays in an HttpOnly cookie. Neither flow reads the CLI's pending code. */
+export function issueHandoff(target: "browser" | "install") {
+  return req<{ ticket: string | null }>("/api/devices/handoff", {
+    method: "POST",
+    body: JSON.stringify({ target }),
+    cache: "no-store",
+    timeoutMs: 8_000,
+  });
+}
+
+export function claimHandoff(ticket: string | null) {
+  return req<{ token: string; expiresAt: number | null }>("/api/pair", {
+    method: "POST",
+    body: JSON.stringify(ticket === null ? { handoff: "install" } : { handoff: "browser", ticket }),
+    cache: "no-store",
+    timeoutMs: 6_000,
+  });
+}
+
 // ── Chaves de acesso (patch local, bridge/passkeys.ts) ─────────────────────────────────────────
 
 /** A refusal from a passkey route, carried as a value: the caller words it for the person. */

@@ -331,7 +331,7 @@ export function AgentList({
             </p>
             <InstallControl placement="pair" />
             {onPair && (
-              <Button className="mt-1 h-12 w-full rounded-lg text-base font-semibold" onClick={onPair}>
+              <Button className="mt-1 h-12 w-full rounded-lg text-base font-semibold peer-open/access:hidden" onClick={onPair}>
                 {t("tour.pair.button")}
               </Button>
             )}

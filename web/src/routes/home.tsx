@@ -6,6 +6,7 @@ import { RouteHeader, SettingsGear } from "@/components/app-header";
 import { SessionSwitcher } from "@/components/session-switcher";
 import { ServerSwitcher } from "@/components/server-switcher";
 import { ReadOnlyBanner } from "@/components/read-only-banner";
+import { BrowserArrival } from "@/components/browser-handoff";
 import { AgentList } from "@/components/agent-list";
 import { PaneActionsSheet } from "@/components/pane-actions-sheet";
 import { LaunchStrip } from "@/components/launch-strip";
@@ -254,6 +255,7 @@ export function HomeRoute() {
         <ReadOnlyBanner device={data.device} />
 
         <main className="flex-1">
+          <BrowserArrival />
           {/* One list: every pane under the workspace it lives in, or one ranked list in Activity and
               Cache order (components/agent-list.tsx). Bare shells go in with the agents — grouped by
               place they sit beside the work they belong to, which is what stopped them being a pen

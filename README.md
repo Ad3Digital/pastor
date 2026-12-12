@@ -163,13 +163,21 @@ O Whistle também permite transcrever no próprio celular. Veja [as opções de 
 
 ## Receber avisos no celular
 
-1. No **iPhone ou iPad a partir do iOS 16.4**, abra o link HTTPS do Pastor. Se usa Brave,
-   toque em **Instalar o app → Copiar link para o Safari** e cole o endereço no Safari.
-   Toque em **⋯ → Compartilhar** ou no quadrado com seta para cima. Escolha
-   **Adicionar à Tela de Início**. Se faltar a opção, role até **Editar Ações**.
-   Ative **Abrir como App da Web** se aparecer e toque em **Adicionar**. Abra pelo ícone
-   antes de parear. O roteiro também fica em **Configurações** e no sino.
-   [Guia do WebKit para apps da Tela de Início](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/).
+1. No **iPhone ou iPad**, abra o endereço HTTPS do Pastor. Os [avisos pelo ícone](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/)
+   exigem iOS ou iPadOS 16.4 ou posterior.
+   - **Brave ou Chrome já pareado.** Em **Configurações → Instalar o app**, toque em
+     **Conectar no Safari**. Cole o link de uso único na barra do Safari no mesmo aparelho
+     em até 2 minutos. Espere aparecer **Navegador conectado**. Não compartilhe o link.
+   - **Safari já pareado.** Toque em **Instalar o app → Preparar Tela de Início**.
+   - **Primeiro acesso.** Use **Copiar link para o Safari** para abrir o endereço. Deixe o
+     primeiro pareamento para o app instalado.
+
+   No Safari, toque em **⋯ → Compartilhar → Adicionar à Tela de Início**. Se faltar a opção,
+   consulte **Editar Ações**. Ative **Abrir como App da Web** se aparecer e toque em
+   **Adicionar**. No [iOS ou iPadOS 17.2 ou posterior](https://webkit.org/blog/14787/webkit-features-in-safari-17-2/),
+   abra o novo ícone em até 5 minutos para aproveitar o acesso. Se o ícone já existia ou a
+   sessão não veio junto, gere outro link no navegador pareado e use **Colar link de acesso**
+   na tela de pareamento do ícone. Use o mesmo endereço do Pastor em todo o processo.
 2. No **Android**, abra o link HTTPS em uma aba normal. Toque em **Instalar** se o Pastor
    oferecer o botão. No Brave, procure **⋮ → Instalar app** ou **Adicionar à tela inicial**.
    No Chrome, procure **⋮ → Instalar e criar atalho → Instalar**. Algumas versões mostram
@@ -186,8 +194,9 @@ O Whistle também permite transcrever no próprio celular. Veja [as opções de 
 
 Se a tela pedir para ativar o envio no computador, execute `pastor push-keys` uma vez e depois
 `pastor restart` no terminal. Siga os comandos mostrados no celular para uma prévia lado a lado.
-Em uma turma, cada aluno deve parear com o próprio computador. O código de pareamento dá acesso
-aos agentes daquele computador e os alertas podem mostrar nomes de projetos.
+Em uma turma, cada aluno deve parear com o próprio computador. O código e o link de acesso dão
+acesso aos agentes daquele computador. Revogar o aparelho encerra também os acessos vinculados
+a ele. Os alertas podem mostrar nomes de projetos.
 
 ## Ligação ao vivo: fale com o Codex pelo celular
 

@@ -15,5 +15,5 @@ import "@/lib/chat-tail";
 import { checkPairingExpiry } from "@/lib/pairing";
 import { resumePendingWipe } from "@/lib/wipe";
 
-void resumePendingWipe();
+export const pendingWipe = resumePendingWipe();
 checkPairingExpiry();

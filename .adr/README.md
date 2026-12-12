@@ -178,6 +178,7 @@ the pointer, it was a supersede.
 | [0101](./0101-a-control-on-a-screenless-pane-names-the-turn-it-saw.md) | A control on a screenless pane names the turn it saw: send and abort carry a turn id or ask id and a request id, and a stale one gets 409 | Accepted |
 | [0102](./0102-starters-are-launcher-rows.md) | Starters are launcher rows: a program's starters ride `GET /api/launchers` and `POST /api/launch` with the ADR 0091 receipt | Accepted |
 | [0103](./0103-the-wire-has-two-transports-a-private-socket-or-tls-with-a-token.md) | The wire has two transports: a private socket, or TLS with a token: `COLLIE_DURABLE_URL` and `COLLIE_DURABLE_TOKEN` as a pair, exclusive with the socket; `https://` only, loopback `http://` with a port for `wrangler dev`; a token of at least 32 bytes on every request, never printed; 401 or 403 is `token-refused`; 2 s and 10 s polls and 5000 ms budgets because each poll is billed; the program checks the token first, in constant time; version stays 1 (amends 0099 in scope) | Accepted |
+| [0104](./0104-browser-access-shares-device-lifetime.md) | Safari and the installed app share the paired phone’s expiry and revocation through one-time grants | Accepted |
 
 Numbers are claimed across **both** branches: 0011–0016 were accepted here on `v1` while `main` was
 still at 0010, so a new ADR continues from the highest number in use anywhere, not the highest one on

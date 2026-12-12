@@ -413,8 +413,11 @@ door (tailnet-only by default; one per **crew** — §2.1). These four are genui
   **Device pairing (`bridge/pairing.ts`) is the second, independent factor**, and the one that
   needs no proxy at all: `pastor pair` mints a one-time code out of band (the operator's own
   terminal), the phone trades it at `POST /api/pair` for a 256-bit bearer token, and the bridge keeps
-  only its SHA-256. It is always on, and reads need the pairing token as well as writes: every
-  `/api/*` route but `/api/health` and `/api/pair` answers `403 device not paired` without a valid
+  only its SHA-256. A write-authorised device can also link another browser on that phone to
+  its current pairing ([ADR 0104](.adr/0104-browser-access-shares-device-lifetime.md)).
+  The browser and installed app get separate bearer tokens under the same revocation and expiry.
+  Pairing is always on, and reads need a token as well as writes. Every `/api/*` route outside
+  health, pairing and the passkey login ceremony answers `403 device not paired` without a valid
   token, so an install that has paired nothing answers no device
   ([ADR 0086](./.adr/0086-reads-need-the-pairing-token.md)). Revocation (`pastor devices revoke`)
   lands on the running service without a restart because the registry is re-read per request. The

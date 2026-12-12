@@ -32,10 +32,8 @@ function splitAroundValue(message: string, value: string): [string, string] {
 // devicesLoader) and every mutation is an api call followed by `revalidator.revalidate()` — the same
 // shape as every other write in the app.
 //
-// Enrolment is deliberately out-of-band: the operator runs `bin/pastor pair` in a terminal on the
-// host and types the 8-character code in here, or scans the QR that verb prints and arrives with
-// `?pair=<code>` already filled in. Nothing on this screen can mint a code, which is the whole
-// point — a phone that could ask for one would be a phone that could pair itself.
+// First enrolment uses the host's code or QR. A passkey or one-use browser transfer must be
+// authorised from an already paired device. An unpaired tab cannot request its own code.
 
 export function PairedDevices({ data }: { data: DevicesData }) {
   useLocale();

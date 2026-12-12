@@ -212,6 +212,14 @@ export const ACK_MANIFEST = {
     channel: "inline",
     why: "A mistyped or expired code is a refusal the operator fixes IN the form, one field away, so the sentence belongs beside the field rather than floating over the page (components/paired-devices.tsx).",
   },
+  issueHandoff: {
+    channel: "inline",
+    why: "The install guide keeps the next step and its time limit beside the button so the operator knows when to switch browsers or retry copying.",
+  },
+  claimHandoff: {
+    channel: "inline",
+    why: "Safari shows the installation steps on arrival. An expired link leaves the recovery instructions beside the pairing form where the operator can try again.",
+  },
   revokeDevice: {
     channel: "inline",
     why: "A failed revoke leaves the row it was aimed at still on screen, and that row is the only place the message is unambiguous about WHICH device is still paired.",

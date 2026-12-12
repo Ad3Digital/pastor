@@ -105,6 +105,14 @@ export function installsViaShareSheet(touch: boolean, apple: boolean, standalone
  * changing this one, so there is no event to subscribe to and nothing to re-check.
  */
 export function probeShareSheetInstall(): boolean {
+  return appleTouchDevice() && !isStandalone();
+}
+
+export function probeInstalledApple(): boolean {
+  return appleTouchDevice() && isStandalone();
+}
+
+function appleTouchDevice(): boolean {
   if (typeof navigator === "undefined" || typeof window === "undefined") return false;
   if (window.isSecureContext === false) return false;
   // Some privacy settings mask the touch count. An explicit iOS identity
@@ -113,7 +121,7 @@ export function probeShareSheetInstall(): boolean {
   const handheld = /iPhone|iPad|iPod/.test(identity);
   const touch = handheld || navigator.maxTouchPoints > 0;
   const apple = handheld || /Mac/.test(identity);
-  return installsViaShareSheet(touch, apple, isStandalone());
+  return touch && apple;
 }
 
 function isStandalone(): boolean {

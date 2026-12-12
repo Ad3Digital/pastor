@@ -4,11 +4,13 @@ import { Check, ChevronDown, Copy, MonitorDown, Share } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Collapse } from "@/components/ui/collapse";
+import { HandoffActions, PasteAccess } from "@/components/browser-handoff";
 import { useLocale } from "@/hooks/use-locale";
 import { basePath } from "@/lib/base-path";
 import { copyText } from "@/lib/clipboard";
 import { t } from "@/lib/i18n";
-import { probeAndroidInstall, probeShareSheetInstall, promptInstall, useInstallState } from "@/lib/install";
+import { probeAndroidInstall, probeInstalledApple, probeShareSheetInstall, promptInstall, useInstallState } from "@/lib/install";
+import { usePairing } from "@/lib/pairing";
 
 // Copy only the public entry point for this installation. A conversation URL can carry
 // a pane, a server, a pairing fragment or other state that should stay in this browser.
@@ -45,6 +47,8 @@ function SafariLink() {
 
 function InstallGuide({ apple, expanded }: { apple: boolean; expanded: boolean }) {
   const Icon = apple ? Share : MonitorDown;
+  const { token, refused } = usePairing();
+  const connected = !!token && !refused;
   return (
     <details className="group w-full rounded-xl border bg-card text-left text-card-foreground" open={expanded}>
       <summary className="flex min-h-12 cursor-pointer list-none items-center gap-2 px-3 py-2 font-medium [&::-webkit-details-marker]:hidden">
@@ -54,7 +58,13 @@ function InstallGuide({ apple, expanded }: { apple: boolean; expanded: boolean }
       </summary>
       {apple ? (
         <ol className="list-decimal space-y-3 pb-4 pl-8 pr-3 text-sm leading-relaxed marker:font-semibold marker:text-primary">
-          <li><p>{t("settings.install.iosHint")}</p><SafariLink /></li>
+          <li>
+            {connected ? (
+              <><p>{t("handoff.hint")}</p><HandoffActions /></>
+            ) : (
+              <><p>{t("settings.install.iosHint")}</p><SafariLink /></>
+            )}
+          </li>
           <li>{t("settings.install.iosShare")}</li>
           <li>{t("settings.install.iosConfirm")}</li>
           <li>{t("settings.install.iosOpen")}</li>
@@ -81,6 +91,7 @@ export function InstallControl({
 }) {
   useLocale();
   const state = useInstallState();
+  if (placement === "pair" && probeInstalledApple()) return <PasteAccess />;
   const mobile = shareSheet || probeAndroidInstall();
   if (state === "installed" || (!mobile && placement !== "settings")) return null;
   const offered = state === "offered";

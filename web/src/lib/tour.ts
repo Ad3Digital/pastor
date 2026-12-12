@@ -57,7 +57,7 @@ export function tourSeenVersion(): number {
   return seen;
 }
 
-/** Called from exactly one place: the effect in `TourHost` that OPENS the screen. Never on close. */
+/** On first open, or when this phone continues a pairing from its existing browser. */
 export function markTourSeen(): void {
   write(TOUR_VERSION);
 }

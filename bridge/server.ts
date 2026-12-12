@@ -149,6 +149,7 @@ import {
   type PairingStore,
 } from "./pairing.ts";
 import { createPairLimiter, pairSourceKey } from "./pair-limit.ts";
+import { DeviceHandoffs, handoffScope, installCookie, readInstallCookie } from "./pair-handoff.ts";
 import { PasskeyStore, relyingPartyOf } from "./passkeys.ts";
 import { LOCAL_LABEL, type LocalCredential } from "./local-secret.ts";
 import { modeForWire } from "./crew/mode.ts";
@@ -913,8 +914,8 @@ export interface UpdateActionDeps {
   beginCrewRun?: (a: { runId: string; to: string }) => void;
 }
 
-/** A passkey route's body. Anything that is not JSON reads as `{}` and fails the field checks. */
-async function passkeyBody(req: Request): Promise<JsonValue> {
+/** An enrolment route's body. Anything that is not JSON reads as `{}` and fails the field checks. */
+async function credentialBody(req: Request): Promise<JsonValue> {
   try {
     // SAFETY: `Request.json()` output IS a JsonValue by construction; every caller checks fields.
     return (await req.json()) as JsonValue;
@@ -2048,14 +2049,19 @@ export function startServer(opts: {
 
   // Ten attempts per source address per minute on POST /api/pair, in memory (bridge/pair-limit.ts).
   const pairLimiter = createPairLimiter();
+  const handoffs = new DeviceHandoffs();
+  const handoffLimiter = createPairLimiter();
+  function pairingSource(req: Request) {
+    const peer = server.requestIP(req)?.address;
+    return pairSourceKey(peer, isLoopbackPeer(peer), req.headers.get("x-forwarded-for"));
+  }
   // Chaves de acesso (patch local, bridge/passkeys.ts): uma segunda porta para o pareamento.
   const passkeys = new PasskeyStore(cfg.stateDir);
   /** The login routes' door: same-origin like `/api/pair`, and under the same per-source brake. */
   const passkeyLoginDoor = (req: Request): Response | null => {
     const gate = checkAccess(req, cfg, "write");
     if (!gate.ok) return text(gate.reason, 403);
-    const peer = server.requestIP(req)?.address;
-    const limited = pairLimiter.hit(pairSourceKey(peer, isLoopbackPeer(peer), req.headers.get("x-forwarded-for")));
+    const limited = pairLimiter.hit(pairingSource(req));
     if (limited.allowed) return null;
     if (limited.first) audit.record({ action: "pair-refused", detail: { reason: "rate-limited" } });
     return secure(new Response("too many pairing attempts, try again in a minute", { status: 429, headers: { "retry-after": "60" } }));
@@ -2927,14 +2933,36 @@ export function startServer(opts: {
       }
 
       // ── Device pairing (bridge/pairing.ts) ───────────────────────────────
+      if (pathname === "/api/devices/handoff" && req.method === "POST") {
+        const denied = guard(req, cfg, "write", pairingGate);
+        if (denied) return denied;
+        if (!pairing) return pairingUnavailable();
+        const source = pairingSource(req);
+        const scope = handoffScope(req, cfg.basePath, source, deviceAuth(req, cfg).device);
+        if (!scope || !arrivedOverHttps(req)) return text("secure origin required", 403);
+        if (!handoffLimiter.hit(source).allowed) return text("too many requests", 429);
+        const destination = asJsonRecord(await credentialBody(req))?.target;
+        if (destination !== "browser" && destination !== "install") return text("invalid target", 400);
+        try {
+          const issued = handoffs.issue(pairing, bearerToken(req.headers), scope, destination);
+          if (!issued) return text("device not paired", 403);
+          audit.record({ action: "pair.handoff", device: issued.label, detail: { target: destination } });
+          const response = json({ ticket: issued.ticket }, null);
+          response.headers.set("cache-control", "no-store");
+          if (issued.cookie) response.headers.set("set-cookie", issued.cookie);
+          return response;
+        } catch {
+          return pairingUnavailable();
+        }
+      }
       if (pathname === "/api/pair" && req.method === "POST") {
         if (!pairing) return text("pairing unavailable", 503);
         // THE BOOTSTRAP, and the one write-shaped route that is deliberately not write-gated: a
         // device that has never paired holds no token, so gating this on one would make pairing
         // unreachable. It is not ungoverned — `checkAccess(…, "write")` still demands a same-origin
         // `Origin` (so no cross-site page can drive it), and the credential it hands out is worthless
-        // without a code the operator read off their own terminal in the last ten minutes, behind a
-        // five-attempt counter. The header device gate is skipped for the same reason and with the
+        // without the operator's code or a one-use grant from an already paired browser. For a
+        // terminal code the header device gate is skipped for the same reason and with the
         // same reasoning: it answers "is this device allowlisted", which is the question pairing
         // exists to stop asking.
         const gate = checkAccess(req, cfg, "write");
@@ -2943,8 +2971,7 @@ export function startServer(opts: {
         // 429 with `retry-after`. The five-tries-per-code rule in `pairing.claim` still applies on
         // top of this. The source is the socket address, or the rightmost `x-forwarded-for` entry only
         // when the peer is the loopback front door (an untrusted caller cannot rotate its way out).
-        const peer = server.requestIP(req)?.address;
-        const source = pairSourceKey(peer, isLoopbackPeer(peer), req.headers.get("x-forwarded-for"));
+        const source = pairingSource(req);
         const limited = pairLimiter.hit(source);
         if (!limited.allowed) {
           // Audited once per burst, not once per refused request, so a flood cannot fill the trail.
@@ -2963,6 +2990,33 @@ export function startServer(opts: {
           body = (await req.json()) as JsonValue;
         } catch {
           return jsonError(apiError("pairing.bad_request"), 400, req.headers.get("accept-encoding"));
+        }
+        const fields = asJsonRecord(body);
+        // A malformed or spent handoff must never count as a wrong guess at a pending CLI code.
+        if (fields && fields.handoff !== undefined) {
+          const destination = fields.handoff;
+          if (destination !== "browser" && destination !== "install") return text("invalid handoff", 400);
+          const device = deviceAuth(req, cfg);
+          const scope = handoffScope(req, cfg.basePath, source, device.device);
+          if (!scope || !device.authorized || !arrivedOverHttps(req)) return text("handoff refused", 403);
+          const proof = destination === "install" ? readInstallCookie(scope, req)
+            : typeof fields.ticket === "string" ? fields.ticket : null;
+          try {
+            const result = await handoffs.claim(pairing, scope, destination, proof);
+            const response = result
+              ? json({ token: result.token, expiresAt: result.expiresAt }, null)
+              : json({ error: "handoff unavailable" }, null, 400);
+            response.headers.set("cache-control", "no-store");
+            if (result) {
+              response.headers.set("set-cookie", result.cookie);
+              audit.record({ action: "pair", device: result.label, detail: { via: destination } });
+            } else if (destination === "install" && proof) {
+              response.headers.set("set-cookie", installCookie(scope, null));
+            }
+            return response;
+          } catch {
+            return pairingUnavailable();
+          }
         }
         const parsed = parsePairRequest(body);
         if (!parsed) {
@@ -3033,7 +3087,7 @@ export function startServer(opts: {
         const rp = relyingPartyOf(req);
         if (!rp) return text("passkeys need an https origin on a host name", 400);
         const ae = req.headers.get("accept-encoding");
-        const record = asJsonRecord((asJsonRecord(await passkeyBody(req)) ?? {}).response);
+        const record = asJsonRecord((asJsonRecord(await credentialBody(req)) ?? {}).response);
         // SAFETY: verifyRegistrationResponse checks the whole credential and rejects a malformed one.
         if (record === null || !(await passkeys.register(rp, record as never))) {
           return json({ ok: false, error: "passkey not verified" }, ae, 400);
@@ -3057,7 +3111,7 @@ export function startServer(opts: {
         const rp = relyingPartyOf(req);
         if (!rp) return text("passkeys need an https origin on a host name", 400);
         const ae = req.headers.get("accept-encoding");
-        const fields = asJsonRecord(await passkeyBody(req)) ?? {};
+        const fields = asJsonRecord(await credentialBody(req)) ?? {};
         const label = normalizeLabel(fields.label);
         const record = asJsonRecord(fields.response);
         if (label === null || record === null) return jsonError(apiError("pairing.bad_request"), 400, ae);

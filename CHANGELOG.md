@@ -19,6 +19,7 @@ install. Check the result with `pastor version`. The phone app updates itself wi
 
 ### Added
 
+- **Continue in Safari and on the Home Screen without returning to the PC.** A paired browser can copy a single-use link for the same phone. On iOS 17.2 and later, a new Home Screen app can pick up access at installation. Expiry and revocation apply to the whole device.
 - **Start agents in the Herdr app from your phone.** New spaces and tabs run independent terminals and keep the desktop layout intact.
 - **Voice Memos become editable drafts.** Choose Transcribe audio from Attach, or dictate into an existing reply. File imports always wait for review.
 - **Pastor Next opens a searchable inbox on your phone.** Pinned agents, requests, unread replies, active work and shells share one list. The workspace filters have their own tab, and New stays in the footer clear of the last conversation.

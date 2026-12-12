@@ -1,6 +1,8 @@
 import { createBrowserRouter, replace } from "react-router";
 
 import { basePath } from "@/lib/base-path";
+import { startBrowserHandoff } from "@/lib/browser-handoff";
+import { pendingWipe } from "@/lib/wipe-resume";
 import { pairLandingPath } from "@/lib/nav";
 import { listenForInAppOpen, markBooted, openPendingTarget, probeStandalone, seedColdEntry, type OpenGate } from "@/lib/nav-entry";
 import { isReloadInFlight } from "@/lib/pwa";
@@ -35,6 +37,8 @@ try {
   // sessionStorage access can throw in locked-down / private contexts — ignore.
 }
 
+const connecting = startBrowserHandoff(pendingWipe);
+
 // A cold deep link gets its parents put behind it BEFORE the router reads the entry it boots on, so
 // the phone's first edge swipe goes up one level instead of doing nothing (ADR 0067, lib/nav-entry).
 seedColdEntry({
@@ -58,7 +62,9 @@ export const router = createBrowserRouter([
   {
     id: ROOT_ROUTE_ID,
     path: "/",
-    loader: rootLoader,
+    // Both an incoming link and a new installation land on the home route. Only its first
+    // snapshot needs to wait for the credential. Keep normal startup synchronous.
+    loader: connecting ? async (args) => { await connecting; return rootLoader(args); } : rootLoader,
     element: <RootLayout />,
     // Catches render-phase errors and loader throws (e.g. a missing :paneId) so a component bug
     // shows a recoverable screen instead of React Router's blank default.

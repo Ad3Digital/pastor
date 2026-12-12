@@ -688,6 +688,7 @@ describe("solo zero-tax — routes", () => {
       // Device pairing (bridge/pairing.ts) — a SOLO feature that legitimately extends this list.
       // It is named here, not exempted: the guard's job is that a route arrives on purpose.
       "/api/devices",
+      "/api/devices/handoff",
       "/api/devices/revoke",
       // The new-space sheet's folder list (M40/02, #289) — two SOLO routes that legitimately extend
       // this list, named here rather than exempted. Session-scoped through the same closure

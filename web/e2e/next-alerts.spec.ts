@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { pt } from "@/lib/i18n/messages/pt";
 import { fixtureSnapshot } from "@/test/handlers";
+import { TOUR_STORAGE_KEY, TOUR_VERSION } from "@/lib/tour";
 import { fill, installApiStub, pinLocale } from "./fixtures/api";
 
 test.beforeEach(async ({ page }) => {
@@ -78,6 +79,202 @@ async function simulateDevice(page: Page, device: "installed" | "tab" | "blocked
 
 test.describe("device alerts", () => {
   test.use({ serviceWorkers: "block" });
+
+  test("a paired browser copies one grant on tap and Safari spends it before its first snapshot", async ({ page, context }) => {
+    await simulateDevice(page, "tab");
+    const ticket = "A".repeat(43);
+    const linked = "B".repeat(43);
+    let minted = 0;
+    let claimed = 0;
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "clipboard", { value: {
+        writeText: async (value: string) => sessionStorage.setItem("copied", value),
+      } });
+    });
+    await page.addInitScript(() => localStorage.setItem("pastor:device-token", "original"));
+    await page.goto("/settings?private=1#discard");
+    await page.route("**/api/devices/handoff", (route) => {
+      minted++;
+      expect(route.request().headers().authorization).toBe("Bearer original");
+      expect(route.request().postDataJSON()).toEqual({ target: "browser" });
+      return route.fulfill({ json: { ticket } });
+    });
+    await page.getByText(pt["settings.install.title"], { exact: true }).tap();
+    expect(minted).toBe(0);
+    await page.getByRole("button", { name: pt["handoff.connect"] }).tap();
+    await expect(page.getByText(pt["handoff.copied"])).toBeVisible();
+    expect(minted).toBe(1);
+    const url = (await page.evaluate(() => sessionStorage.getItem("copied")))!;
+    expect(url).toBe(new URL("/?connect=1#pastor-link=" + ticket, page.url()).href);
+    expect(await page.locator("body").innerText()).not.toContain(ticket);
+    await page.evaluate((tourKey) => {
+      localStorage.removeItem("pastor:device-token");
+      localStorage.removeItem(tourKey);
+    }, TOUR_STORAGE_KEY);
+    const safari = await context.newPage();
+    await installApiStub(safari, { tour: "fresh" });
+    await simulateDevice(safari, "tab");
+    await pinLocale(safari, "pt");
+    const requests: string[] = [];
+    let firstAuth: string | null = null;
+    safari.on("request", (req) => {
+      requests.push(req.url());
+      if (new URL(req.url()).pathname === "/api/snapshot" && firstAuth === null) {
+        firstAuth = req.headers().authorization ?? "missing";
+      }
+    });
+    await safari.route("**/api/pair", (route) => {
+      claimed++;
+      expect(route.request().postDataJSON()).toEqual({ handoff: "browser", ticket });
+      return route.fulfill({ json: { token: linked, expiresAt: null } });
+    });
+    await safari.setViewportSize({ width: 320, height: 568 });
+    await safari.goto(url);
+    await expect(safari.getByText(pt["handoff.connected"])).toBeVisible();
+    await expect(safari.getByRole("dialog")).toHaveCount(0);
+    expect(await safari.evaluate((key) => localStorage.getItem(key), TOUR_STORAGE_KEY)).toBe(String(TOUR_VERSION));
+    expect(safari.url()).toBe(new URL("/", url).href);
+    expect(firstAuth).toBe("Bearer " + linked);
+    expect(requests.some((u) => new URL(u).search.includes(ticket))).toBe(false);
+    expect(await safari.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+    await safari.reload();
+    await expect(safari.getByRole("main")).toBeVisible();
+    expect(claimed).toBe(1);
+    expect(await safari.evaluate(() => localStorage.getItem("pastor:device-token"))).toBe(linked);
+  });
+
+  test("a spent grant returns to the ordinary pairing screen and never repeats on refresh", async ({ page }) => {
+    await simulateDevice(page, "tab");
+    let count = 0;
+    await page.route("**/api/pair", (route) => {
+      count++;
+      return route.fulfill({ status: 400, json: { error: "handoff unavailable" } });
+    });
+    await page.route("**/api/snapshot*", (route) => route.fulfill({ status: 403, body: "device not paired" }));
+    await page.goto("/?connect=1#pastor-link=" + "C".repeat(43));
+    await expect(page.getByText(pt["handoff.expired"])).toBeVisible();
+    await expect(page.getByRole("button", { name: pt["tour.pair.button"] })).toBeVisible();
+    expect(new URL(page.url()).hash).toBe("");
+    await page.reload();
+    await expect(page.getByRole("main")).toBeVisible();
+    expect(count).toBe(1);
+  });
+
+  test("an installed iPhone app uses its install grant once and keeps its own credential", async ({ page }) => {
+    await simulateDevice(page, "installed");
+    let count = 0;
+    const token = "P".repeat(43);
+    await page.route("**/api/pair", (route) => {
+      count++;
+      expect(route.request().postDataJSON()).toEqual({ handoff: "install" });
+      return route.fulfill({ json: { token, expiresAt: null } });
+    });
+    await page.goto("/");
+    await expect(page.getByRole("main")).toBeVisible();
+    expect(await page.evaluate(() => localStorage.getItem("pastor:device-token"))).toBe(token);
+    await page.reload();
+    await expect(page.getByRole("main")).toBeVisible();
+    expect(count).toBe(1);
+  });
+
+  test("an existing Safari pairing is never replaced by a link and installation needs a tap", async ({ page }) => {
+    await simulateDevice(page, "tab");
+    await page.addInitScript(() => localStorage.setItem("pastor:device-token", "kept"));
+    let claims = 0;
+    let prepared = 0;
+    await page.route("**/api/pair", (route) => {
+      claims++;
+      return route.fulfill({ status: 400 });
+    });
+    await page.route("**/api/devices/handoff", (route) => {
+      prepared++;
+      expect(route.request().postDataJSON()).toEqual({ target: "install" });
+      expect(route.request().headers().authorization).toBe("Bearer kept");
+      return route.fulfill({ json: { ticket: null } });
+    });
+    await page.goto("/?connect=1#pastor-link=" + "F".repeat(43));
+    await expect(page.getByText(pt["handoff.connected"])).toBeVisible();
+    expect(new URL(page.url()).hash).toBe("");
+    expect(await page.evaluate(() => localStorage.getItem("pastor:device-token"))).toBe("kept");
+    expect(prepared).toBe(0);
+    await page.getByRole("button", { name: pt["handoff.prepare"] }).tap();
+    await expect(page.getByText(pt["handoff.ready"])).toBeVisible();
+    expect(prepared).toBe(1);
+    expect(claims).toBe(0);
+  });
+
+  test("an older installed icon can accept an explicitly pasted link from this Pastor only", async ({ page }) => {
+    await simulateDevice(page, "installed");
+    let sent = 0;
+    const ticket = "S".repeat(43);
+    const appToken = "Y".repeat(43);
+    await page.route("**/api/snapshot*", (route) => route.request().headers().authorization === "Bearer " + appToken
+      ? route.fulfill({ json: fixtureSnapshot })
+      : route.fulfill({ status: 403, body: "device not paired" }));
+    await page.route("**/api/pair", (route) => {
+      if (route.request().postDataJSON().handoff === "install") return route.fulfill({ status: 400 });
+      sent++;
+      expect(route.request().postDataJSON()).toEqual({ handoff: "browser", ticket });
+      return route.fulfill({ json: { token: appToken, expiresAt: null } });
+    });
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.goto("/");
+    await page.getByText(pt["handoff.paste"], { exact: true }).tap();
+    const field = page.getByRole("textbox", { name: pt["handoff.paste"] });
+    // Only the relevant pairing action should be visible as the link field opens or closes.
+    const submit = page.getByRole("button", { name: pt["tour.pair.button"], exact: true });
+    await expect(submit).toHaveCount(1);
+    await expect(page.locator("form")).toContainText(pt["tour.pair.button"]);
+    await page.getByText(pt["handoff.paste"], { exact: true }).tap();
+    await expect(field).toBeHidden();
+    await expect(submit).toBeVisible();
+    await page.getByText(pt["handoff.paste"], { exact: true }).tap();
+    await field.fill("https://different.example/?connect=1#pastor-link=" + ticket);
+    await submit.tap();
+    await expect(page.getByText(pt["handoff.expired"])).toBeVisible();
+    expect(sent).toBe(0);
+    await field.fill(new URL("/?connect=1#pastor-link=" + ticket, page.url()).href);
+    const opened = await page.evaluate(() => performance.timeOrigin);
+    await Promise.all([
+      page.waitForResponse((r) => new URL(r.url()).pathname === "/api/snapshot" && r.status() === 200),
+      submit.tap(),
+    ]);
+    await expect(page.getByText(pt["handoff.paste"], { exact: true })).toHaveCount(0);
+    await expect(page.getByRole("main")).toBeVisible();
+    expect(sent).toBe(1);
+    expect(await page.evaluate(() => performance.timeOrigin)).toBe(opened);
+    expect(await page.evaluate(() => localStorage.getItem("pastor:device-token"))).toBe(appToken);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  });
+
+  test("a browser that blocks asynchronous clipboard writes can copy once on the next tap", async ({ page }) => {
+    await simulateDevice(page, "tab");
+    await page.addInitScript(() => {
+      localStorage.setItem("pastor:device-token", "active");
+      let writes = 0;
+      Object.defineProperty(navigator, "clipboard", { value: {
+        writeText: async (value: string) => {
+          if (++writes === 1) throw new Error("tap again");
+          sessionStorage.setItem("copied", value);
+        },
+      } });
+    });
+    let issueCount = 0;
+    const ticket = "H".repeat(43);
+    await page.route("**/api/devices/handoff", (route) => {
+      issueCount++;
+      return route.fulfill({ json: { ticket } });
+    });
+    await page.goto("/settings");
+    await page.getByText(pt["settings.install.title"], { exact: true }).tap();
+    await page.getByRole("button", { name: pt["handoff.connect"] }).tap();
+    await expect(page.getByText(pt["handoff.again"])).toBeVisible();
+    expect(await page.locator("body").innerText()).not.toContain(ticket);
+    await page.getByRole("button", { name: pt["status.detail.copy"], exact: true }).tap();
+    await expect(page.getByText(pt["handoff.copied"])).toBeVisible();
+    expect(await page.evaluate(() => sessionStorage.getItem("copied"))).toContain(ticket);
+    expect(issueCount).toBe(1);
+  });
 
   test("an iPhone tab hands Safari the entry URL and leaves pairing and chat state behind", async ({ page }) => {
     await simulateDevice(page, "tab");
