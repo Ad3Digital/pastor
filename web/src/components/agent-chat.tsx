@@ -1866,7 +1866,7 @@ export function AgentChat({
                     box (a shape does not read at 8px, issue 420), badged on the tile's corner and
                     absolute, so it is paint and moves nothing in the header.
 
-                    The line states its own 20px height either way (`items-center` over a 16px mark in
+                    The line states its own 20px height either way (`items-center` over a 20px mark in
                     a 20px line box), so the block is still 20 + 4 + 12 and the header row's floor is
                     untouched — DESIGN.md §2. A user-set pane label leads when present (the identifier
                     they chose), then Claude's own /rename session name, otherwise the default
@@ -1874,7 +1874,7 @@ export function AgentChat({
                 <div className="flex min-w-0 items-center gap-2 leading-5">
                   <div className="relative shrink-0">
                     {isShell ? (
-                      <div data-glide="tile" className="flex size-4 items-center justify-center rounded-sm border bg-muted">
+                      <div data-glide="tile" className="flex size-5 items-center justify-center rounded-sm border bg-muted">
                         <TerminalSquare className="size-2.5 text-muted-foreground" />
                         {/* A shell pane has no agent status, so there is no dot to name — and the
                             composer's status band, which used to say "shell" in words a thumb's
@@ -1884,7 +1884,7 @@ export function AgentChat({
                         <span className="sr-only">{t("status.shellBadge")}</span>
                       </div>
                     ) : (
-                      <AgentIcon agent={agent.agent} className="size-4" glide="tile" />
+                      <AgentIcon agent={agent.agent} className="size-5" glide="tile" />
                     )}
                     {/* A shell pane has no agent status, so it gets no badge — the tile alone says
                         what it is, and the composer strip's "shell" says it in words. The dot IS
@@ -1907,7 +1907,7 @@ export function AgentChat({
                       />
                     )}
                   </div>
-                  <span data-slot="pane-name" data-glide="name" className="block truncate font-semibold leading-5">
+                  <span data-slot="pane-name" data-glide="name" className="block truncate font-semibold leading-5 tracking-tight first-letter:uppercase">
                     {name}
                   </span>
                 </div>
@@ -1950,7 +1950,7 @@ export function AgentChat({
                 <div className="flex h-3 min-w-0 items-baseline gap-2">
                   <span
                     data-slot="pane-place"
-                    className="min-w-0 shrink-[3] truncate text-[11px] leading-3 text-muted-foreground"
+                    className="min-w-0 shrink-[3] truncate text-[12px] leading-3 text-muted-foreground"
                   >
                     {workspace}
                   </span>

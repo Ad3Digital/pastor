@@ -30,6 +30,7 @@ install. Check the result with `pastor version`. The phone app updates itself wi
 - **Chat and Terminal are one tap apart.** Phones start with larger text and keep existing size preferences. Command output keeps the colours recorded in the session.
 - **Pastor Next opens the agent list with less JavaScript.** Other screens load on demand. The installed app keeps its routes offline and saves each language as you use it.
 - **Pastor Next uses the phone’s own typeface by default.** Blue highlights the main action, the app has its own home-screen name, and saved typeface choices still work.
+- **Chats, setup and starting an agent fit small screens.** Replies use a conversation bubble, the prompt preview steps aside in a short window, and the Start bar compacts above the keyboard. Terminal colours and saved text sizes are preserved.
 
 ### Fixed
 

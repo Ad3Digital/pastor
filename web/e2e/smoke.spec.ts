@@ -30,6 +30,8 @@ test("the app shell renders on /", async ({ page }) => {
   // workspace label out of `fixtureSnapshot` is the shortest proof of that. It is addressed as the
   // dashboard's section heading: the label also names an <option> in the Workspace select, which is
   // never "visible" to a text query.
+  await expect(page.getByRole("searchbox", { name: en["home.inbox.find"] })).toBeVisible();
+  await page.getByRole("navigation").getByRole("button", { name: en["home.tabs.dashboard"] }).click();
   await expect(page.getByRole("heading", { name: fixtureWorkspaces[0]!.label, exact: true })).toBeVisible();
 });
 

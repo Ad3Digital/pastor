@@ -381,31 +381,21 @@ function Compacted({ item }: { item: Extract<ChatItem, { kind: "compacted" }> })
   );
 }
 
-/**
- * The reader's own turn, as pastor's transcript draws one (transcript-view.tsx): a bordered well
- * with a "You" caption. The caption is chrome; the words are content (`font-content`, §5).
- *
- * ── AND IT IS THE ONE THING ON THE PAGE WITH A COLOUR ──
- * A `bg-muted/50` well was a grey box in a column of grey boxes: a reader scrolling back for "what
- * did I actually ask" had to READ each block to find their own. The wash is `status-working`, the
- * brand's orange, so the reader's own turns are findable at a glance and at arm's length.
- *
- * ORANGE AND NOT THE INFO BLUE, which was the first cut. Inline code wears that blue now
- * (markdown-text.tsx), and History draws Markdown inside a user turn, so a chip would have landed
- * on a ground of its own hue and had only its edge left to separate it. Two colours, two jobs: the
- * blue is "this is literal", the orange is "this is yours".
- */
+// Keep chat prose on the content face. Terminal captures below keep their own palette.
 function UserTurn({ text, ts }: { text: string; ts?: string }) {
   const time = ts ? clockTimeOf(ts) : "";
   return (
-    <div className="rounded-md border border-status-working/25 bg-status-working/8 px-3 py-2">
-      <div className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-status-working">
-        <User className="size-3.5" />
+    <div
+      data-slot="user-turn"
+      className="ml-auto w-fit max-w-[92%] rounded-xl rounded-br-sm bg-primary/15 px-3.5 py-2.5"
+    >
+      <div className="mb-0.5 flex items-center gap-1.5 text-[12px] font-semibold text-primary">
+        <User className="size-3.5" aria-hidden />
         {/* The transcript's own word for the reader, so History and Chat never disagree. */}
         {t("transcript.youLabel")}
-        {time && <span className="font-normal tabular-nums opacity-80">{time}</span>}
+        {time && <span className="font-normal tabular-nums text-muted-foreground">{time}</span>}
       </div>
-      <p className="font-content whitespace-pre-wrap break-words text-sm">{text}</p>
+      <p className="font-content text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap">{text}</p>
     </div>
   );
 }

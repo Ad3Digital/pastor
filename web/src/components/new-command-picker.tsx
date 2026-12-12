@@ -62,7 +62,8 @@ export function CommandPicker({ options, value, onChoose, typed, recent }: Comma
       <Select
         aria-label={t("newPage.kind.command")}
         value={value}
-        lead={<TerminalSquare className="size-4" />}
+        prominent
+        lead={<TerminalSquare className="size-6" />}
         onChange={(event) => onChoose(event.target.value)}
       >
         {rows.map((o) => (
@@ -157,7 +158,7 @@ function TypedField({ typed }: { typed: TypedLine }) {
         autoComplete="off"
         spellCheck={false}
         enterKeyHint="go"
-        className="h-11 w-full rounded-md border border-border bg-background px-3 font-mono text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+        className="h-11 w-full rounded-md border border-border bg-background px-3 font-mono text-base focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
       />
       <p className="text-[11px] leading-tight text-muted-foreground">{t("newPage.typed.note")}</p>
     </div>

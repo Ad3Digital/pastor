@@ -96,3 +96,54 @@ test("a paired device gets its update notice even after another device dismissed
   await offer.click();
   await expect(page).toHaveURL(/\/settings\/updates/);
 });
+
+test("a short chat keeps the draft and latest answer clear when the keyboard or landscape takes the height", async ({ page }) => {
+  const entries = Array.from({ length: 16 }, (_, i) => Object.assign({}, fixtureTranscript[i % 2]!, {
+    uuid: "turn-" + i,
+    parts: [{ kind: "text", text: (i % 2 === 0 ? "Pergunta " : "Resposta ") + i + " " + "texto ".repeat(35) }],
+    seq: FIXTURE_SEQ_BASE + i,
+  }));
+  await page.route(/\/api\/snapshot/, (route) => route.fulfill({ json: {
+    ...fixtureSnapshot,
+    agents: fixtureSnapshot.agents.map((a) => Object.assign({}, a, { hasSession: true })),
+  } }));
+  await page.route(/\/api\/pane\/[^/]+\/chat/, (route) => route.fulfill({ json: {
+    paneId: "w2:p1", available: true, page: "live", gen: FIXTURE_CHAT_GEN, rev: 1,
+    head: FIXTURE_SEQ_BASE + entries.length - 1, oldest: FIXTURE_SEQ_BASE, hasOlder: false,
+    upserts: entries,
+  } }));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/pane/w2:p1");
+  const draft = page.getByPlaceholder(pt["composer.placeholder.reply"]);
+  const last = page.getByText(/^Resposta 15 /u);
+  await expect(last).toBeInViewport();
+  await expect(draft).toHaveCSS("font-size", "16px");
+  await draft.fill("Revisar antes de enviar");
+  for (const [width, height] of [[390, 400], [844, 390], [320, 380]] as const) {
+    await page.setViewportSize({ width, height });
+    await expect(page.locator('[data-slot="prompt-pin"]')).toBeHidden();
+    await expect(draft).toHaveValue("Revisar antes de enviar");
+    await expect(draft).toBeInViewport({ ratio: 0.99 });
+    await expect(last).toBeInViewport();
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  }
+});
+
+test("a short New screen keeps the chosen agent, folder and Start reachable", async ({ page }) => {
+  await page.route(/\/api\/launchers(?:\?|$)/, (route) => route.fulfill({ json: {
+    launchers: [], home: "/home/you", harnesses: [{ id: "codex", label: "Codex", found: true }],
+  } }));
+  await page.goto("/new");
+  const folder = page.getByRole("textbox", { name: pt["newPage.where"], exact: true });
+  await folder.fill("/home/you/pastor");
+  for (const [width, height] of [[320, 568], [390, 342], [844, 240]] as const) {
+    await page.setViewportSize({ width, height });
+    await folder.scrollIntoViewIfNeeded();
+    await expect(folder).toHaveCSS("font-size", "16px");
+    await expect(folder).toBeInViewport({ ratio: 0.99 });
+    const start = page.getByRole("button", { name: pt["newPage.start"], exact: true });
+    await expect(start).toBeInViewport({ ratio: 0.99 });
+    await expect(page.getByTestId("new-page-summary")).toContainText("Codex");
+    await expect.poll(async () => (await page.locator("[data-new-actions]").boundingBox())!.height).toBeLessThanOrEqual(70);
+  }
+});

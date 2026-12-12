@@ -1908,7 +1908,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         <div
           data-slot="composer-box"
           className={cn(
-            "relative flex items-end gap-1 rounded-xl border border-input bg-background p-1 focus-within:border-ring focus-within:ring-1 focus-within:ring-ring",
+            "relative flex items-end gap-1 rounded-xl border border-input bg-card p-1 focus-within:border-ring focus-within:ring-1 focus-within:ring-ring",
             // `hand="left"`: the whole row runs mirrored, so Send stands on the box's left edge, then
             // Attach, then the field. The DOM order is untouched, so the tab and reading order are
             // too. With chips, `flex-wrap` still stacks the chip strip ABOVE the row.
@@ -2021,18 +2021,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               // Mirrored, the field's right side stands against the box's border, so it takes the
               // inset the left used to take from Attach.
               hand === "left" && "pr-2",
-              // The draft is terminal-bound text, so the field wears the TERMINAL face — the same
-              // family the mirror above it renders in, not the app's chrome face. `font-mono` is
-              // the mirror's own default; the style below follows the operator's mirror-family
-              // choice (Settings → Terminal font), exactly as the mirror itself does.
-              //
-              // THE SIZE IS ITS OWN SETTING (Settings → Terminal font → Draft text), and it is not
-              // the mirror's number: the mirror is output you scan, the draft is a sentence you are
-              // writing. It used to be pinned to the primitive's 16px — not as a choice, but because
-              // a sub-16px focused input makes iOS Safari zoom the whole page and never zoom back.
-              // That fact is now handled where it belongs, as a floor inside `applyDraftFontSize`,
-              // so every other browser gets the smaller default the operator asked for.
-              "font-mono",
+              // Replies follow the conversation face. Preserve a selected terminal
+              // font, and keep literal input monospace in shells and direct mode.
+              isShell || direct.active || terminalFace !== undefined ? "font-mono" : "font-content",
             )}
             // Built above, where the two halves and their reasons sit together.
             style={draftStyle}

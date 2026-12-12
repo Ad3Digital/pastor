@@ -150,21 +150,20 @@ export function SettingsRoute() {
       <BandMain base={16} className="relative flex min-h-0 flex-1 flex-col space-y-4 overflow-y-auto p-4">
         <InstallControl />
 
-        {/* ONE card holding four rows, not four cards. They are a single list of siblings, and four
-            separated cards would say they are four unrelated subjects. The divider is on the button
-            rather than between them so the last row has none. */}
-        <Card className="gap-0 py-0">
+        <Card className="gap-0 overflow-hidden border-transparent py-0">
           {ROWS.map((row, i) => (
             <button
               key={row.id}
               type="button"
               onClick={() => nav.down(row.to(scope))}
-              className={`flex w-full items-center gap-3 p-4 text-left active:bg-muted/60 ${i > 0 ? "border-t border-border" : ""}`}
+              className={`flex w-full items-center gap-3 px-3 py-3.5 text-left active:bg-muted/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${i > 0 ? "border-t border-border" : ""}`}
             >
-              <row.icon className="size-5 shrink-0 text-muted-foreground" />
+              <span className="grid size-9 shrink-0 place-items-center rounded-md bg-primary/15 text-primary">
+                <row.icon aria-hidden className="size-5" />
+              </span>
               <div className="min-w-0 flex-1">
-                <div className="font-medium">{t(row.title)}</div>
-                <p className="truncate text-sm text-muted-foreground">{t(row.blurb)}</p>
+                <div className="font-semibold tracking-tight">{t(row.title)}</div>
+                <p className="mt-0.5 line-clamp-2 text-[13px] leading-snug text-muted-foreground">{t(row.blurb)}</p>
               </div>
               <ChevronRight aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" />
             </button>

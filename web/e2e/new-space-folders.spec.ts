@@ -3,7 +3,7 @@ import { expect, test, type Locator, type Page, type Request } from "@playwright
 import { en } from "@/lib/i18n/messages/en";
 import { fixtureNewSpace } from "@/test/handlers";
 
-import { fill, installApiStub } from "./fixtures/api";
+import { fill, installApiStub, seedDashboard } from "./fixtures/api";
 
 // FAVOURITE AND RECENT FOLDERS ON THE NEW PAGE (M40/02, issue 289; the one New sheet since M48, a page at /new
 // since 1.19.0). The machine's bridge keeps
@@ -24,6 +24,7 @@ test.beforeEach(async ({ page }, testInfo) => {
   test.skip(testInfo.project.name.startsWith("states"), "the playground has no dashboard route");
   test.skip(testInfo.project.name === "app-tablet", "a phone case; the tablet run would repeat it");
   await installApiStub(page);
+  await seedDashboard(page);
 });
 
 const FOLDER = "/home/you/src/pastor";

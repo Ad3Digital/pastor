@@ -1285,9 +1285,9 @@ describe("Composer — the draft field wears its own size", () => {
     renderComposerWithStatus();
     const box = screen.getByPlaceholderText(/type a reply/i);
     expect(box.style.fontSize).toBe("14px"); // the fixture's default
-    // The stylesheet's own `--font-mono` still applies, byte for byte as before the size existed.
+    // Chat defaults to the same face as the conversation.
     expect(box.style.fontFamily).toBe("");
-    expect(box.className).toMatch(/(?:^|\s)font-mono(?=\s|$)/);
+    expect(box).toHaveClass("font-content");
   });
 
   // What the field's class list promises, unchanged by the size landing on it: no horizontal

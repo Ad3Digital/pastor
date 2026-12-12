@@ -113,8 +113,8 @@ export function Segmented<V extends string | number>({
             }}
             className={cn(
               pad,
-              "relative -ml-px min-h-11 min-w-0 flex-1 truncate border text-sm font-medium first:ml-0 first:rounded-l-sm last:rounded-r-sm focus-visible:z-20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50",
-              on ? "z-10 border-foreground text-foreground" : "border-border text-muted-foreground active:text-foreground",
+              "relative -ml-px min-h-11 min-w-0 flex-1 truncate border text-sm font-medium first:ml-0 first:rounded-l-md last:rounded-r-md focus-visible:z-20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50",
+              on ? "z-10 border-primary/40 bg-primary/15 text-primary" : "border-border text-muted-foreground active:text-foreground",
             )}
           >
             {iconic ? <span aria-hidden className="inline-flex items-center justify-center [&>svg]:size-4">{option.icon}</span> : option.label}

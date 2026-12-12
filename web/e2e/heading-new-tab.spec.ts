@@ -3,7 +3,7 @@ import { expect, test, type Locator, type Page, type Request } from "@playwright
 import { en } from "@/lib/i18n/messages/en";
 import { fixtureNewTab } from "@/test/handlers";
 
-import { fill, installApiStub, installCrewWorld } from "./fixtures/api";
+import { fill, installApiStub, installCrewWorld, seedDashboard } from "./fixtures/api";
 
 // A NEW TAB FROM THE WORKSPACE HEADING (M40/03, issue 290). Each workspace heading on the dashboard
 // ends in a "+" that opens a new tab in that workspace and steps down into its fresh shell, as the
@@ -22,6 +22,7 @@ test.beforeEach(async ({ page }, testInfo) => {
   test.skip(testInfo.project.name.startsWith("states"), "the playground has no dashboard route");
   test.skip(testInfo.project.name === "app-tablet", "a phone case; the tablet run would repeat it");
   await installApiStub(page);
+  await seedDashboard(page);
 });
 
 /** A workspace heading's "+", by the name it reads to a screen reader. */

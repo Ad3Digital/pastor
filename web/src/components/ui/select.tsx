@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 interface SelectProps extends Omit<ComponentProps<"select">, "className"> {
   /** Sizes the box the select lives in: `flex-1`, `min-w-0`, `shrink-0`. The select fills it. */
   className?: string;
+  prominent?: boolean;
   /**
    * A glyph or dot in front of the text, drawn `aria-hidden` and inert. It owns the left gutter, so
    * the text starts after it; the caller sizes and tints it. Omit and the text starts at the edge.
@@ -30,14 +31,15 @@ interface SelectProps extends Omit<ComponentProps<"select">, "className"> {
  * Settings selects (language, typeface, terminal font) carry the same construction by hand and have
  * not been moved onto this yet.
  */
-export function Select({ className, lead, children, ...props }: SelectProps) {
+export function Select({ className, lead, prominent = false, children, ...props }: SelectProps) {
   return (
     <div data-slot="select" className={cn("relative", className)}>
       <select
         {...props}
         className={cn(
           "h-11 w-full appearance-none truncate rounded-lg border border-border bg-background pr-8 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50",
-          lead === undefined ? "pl-3" : "pl-8",
+          lead === undefined ? "pl-3" : prominent ? "pl-14" : "pl-8",
+          prominent && "h-15 rounded-xl border-transparent bg-card pr-10 text-base font-semibold",
         )}
       >
         {children}
@@ -45,7 +47,10 @@ export function Select({ className, lead, children, ...props }: SelectProps) {
       {lead !== undefined && (
         <span
           aria-hidden
-          className="pointer-events-none absolute left-3 top-1/2 flex size-4 -translate-y-1/2 items-center justify-center text-muted-foreground"
+          className={cn(
+            "pointer-events-none absolute left-3 top-1/2 flex -translate-y-1/2 items-center justify-center text-muted-foreground",
+            prominent ? "size-8" : "size-4",
+          )}
         >
           {lead}
         </span>

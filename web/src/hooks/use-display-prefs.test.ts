@@ -22,9 +22,9 @@ describe("useDisplayPrefs", () => {
   it("uses readable initial sizes on a phone and leaves saved sizes alone", () => {
     vi.stubGlobal("matchMedia", () => ({ matches: true }));
     try {
-      expect(loadDisplayPrefs()).toMatchObject({ fontSize: 12, chatFontSize: 16 });
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ fontSize: 9, chatFontSize: 14 }));
-      expect(loadDisplayPrefs()).toMatchObject({ fontSize: 9, chatFontSize: 14 });
+      expect(loadDisplayPrefs()).toMatchObject({ fontSize: 12, chatFontSize: 16, draftFontSize: 16 });
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ fontSize: 9, chatFontSize: 14, draftFontSize: 13 }));
+      expect(loadDisplayPrefs()).toMatchObject({ fontSize: 9, chatFontSize: 14, draftFontSize: 13 });
     } finally {
       vi.unstubAllGlobals();
     }

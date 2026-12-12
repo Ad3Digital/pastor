@@ -89,7 +89,7 @@ const ChatMessageList = React.forwardRef<ChatMessageListHandle, ChatMessageListP
 
         {overlay !== undefined && overlay !== null && (
           <div
-            className="pointer-events-none absolute inset-x-0 top-0 z-10 px-3 pt-1"
+            className="pointer-events-none absolute inset-0 z-10 px-3 pt-1 [container:chat-overlay_/size]"
             style={clearBand !== undefined ? { top: bandStyle?.paddingTop } : undefined}
           >
             {overlay}

@@ -1033,3 +1033,27 @@
   --belt-text: calc(0.75rem * var(--belt-scale));
   --belt-rule: round(calc(1.25rem * var(--belt-scale)), 1px);
 }
+
+/* Measure the conversation itself. The keyboard, the tool belt and a split
+   display can all make it short without changing the CSS viewport height. */
+@container chat-overlay (height < 24rem) {
+  [data-slot="prompt-pin"] {
+    display: none;
+  }
+}
+
+/* Use the actual remaining height after the keyboard and header. */
+@container new-page (height < 34rem) {
+  [data-new-actions] {
+    flex-direction: row;
+    align-items: center;
+  }
+  [data-new-actions] > button {
+    width: clamp(7rem, 35%, 12rem);
+  }
+  [data-new-actions] [data-slot="start-summary"] {
+    height: auto;
+    align-self: center;
+    text-align: start;
+  }
+}

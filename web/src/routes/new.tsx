@@ -486,7 +486,7 @@ function NewPage({ search }: { search: string }) {
   const backLabel = t("newPage.back");
 
   return (
-    <div className="mx-auto flex min-h-0 w-full max-w-screen-sm flex-1 flex-col">
+    <div className="mx-auto flex min-h-0 w-full max-w-screen-sm flex-1 flex-col [container:new-page_/size]">
       <RouteHeader
         width="column"
         override={
@@ -549,7 +549,7 @@ function NewPage({ search }: { search: string }) {
             cannot run on this machine is disabled in its select, with its reason in brackets. */}
         <div className="flex flex-col gap-2">
           {offer.startersOnly ? null : (
-          <Segmented
+            <Segmented
               label={t("newPage.what")}
               value={kind}
               onChange={chooseKind}
@@ -564,7 +564,8 @@ function NewPage({ search }: { search: string }) {
               aria-label={t("newPage.kind.agent")}
               value={agentItem?.key ?? ""}
               disabled={offer.agents.length === 0}
-              lead={<AgentIcon agent={agentItem?.harness} className="size-4 rounded-sm" />}
+              prominent
+              lead={<AgentIcon agent={agentItem?.harness} className="size-8 rounded-md" />}
               onChange={(event) => setAgentPick(event.target.value)}
             >
               {agentItem === null && <option value="" disabled aria-label={t("newPage.kind.agent")} />}
@@ -646,7 +647,7 @@ function NewPage({ search }: { search: string }) {
         {showWhere ? (
           <div className="flex flex-col gap-2">
             <label className="flex flex-col gap-1">
-              <span className="text-xs font-medium text-muted-foreground">{t("newPage.where")}</span>
+              <span className="text-sm font-semibold">{t("newPage.where")}</span>
               <input
                 value={cwd}
                 onChange={(e) => editCwd(e.target.value)}
@@ -654,7 +655,7 @@ function NewPage({ search }: { search: string }) {
                 autoCapitalize="none"
                 autoCorrect="off"
                 spellCheck={false}
-                className="h-11 rounded-md border border-border bg-background px-3 font-mono text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                className="h-12 rounded-lg border border-input bg-card px-3 font-mono text-base focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
               />
             </label>
             <FolderSections folders={folders} onUse={pickFolder} onStar={(f, s) => void star(f, s)} />
@@ -690,41 +691,43 @@ function NewPage({ search }: { search: string }) {
 
       {/* The foot: what Start will do, in one line, then Start. A sibling UNDER the scroller, so it
           stays above the keyboard (the viewport resizes with it) and clear of the home indicator. */}
-      <BottomBar className="flex flex-col gap-2 px-4">
-        {/* One reserved cell holds the summary and, when a Start was refused, the refusal in its
-            place, in the same box, so neither moves anything (DESIGN.md §2). Two summary lines are
-            reserved, so a longer sentence moves nothing either. */}
-        <OneOf
-          active={refusedText === null ? "summary" : "refusal"}
-          className="min-h-[42px] justify-items-stretch"
-          options={[
-            {
-              key: "summary",
-              node: (
-                <p className="line-clamp-2 h-10 text-sm leading-5" data-testid="new-page-summary">
-                  {summary}
-                </p>
-              ),
-            },
-            {
-              key: "refusal",
-              node:
-                refusedText === null ? null : (
-                  <Notice tone="danger" variant="box" announce="alert">
-                    <span data-testid="new-page-refusal">{refusedText}</span>
-                  </Notice>
+      <BottomBar className="flex flex-col gap-2 px-4" data-new-actions="">
+        <div className="flex min-w-0 flex-1 flex-col">
+          {/* One reserved cell holds the summary and, when a Start was refused, the refusal in its
+              place, in the same box, so neither moves anything (DESIGN.md §2). Two summary lines are
+              reserved, so a longer sentence moves nothing either. */}
+          <OneOf
+            active={refusedText === null ? "summary" : "refusal"}
+            className="min-h-10 justify-items-stretch"
+            options={[
+              {
+                key: "summary",
+                node: (
+                  <p className="line-clamp-2 h-10 text-center text-sm leading-5 wrap-anywhere text-muted-foreground" data-slot="start-summary" data-testid="new-page-summary">
+                    {summary}
+                  </p>
                 ),
-            },
-          ]}
-        />
-        <Collapse open={phase === "unknown"}>
-          {phase === "unknown" ? (
-            <p role="status" className="text-[11px] leading-tight text-status-blocked">
-              {t("newPage.unknown")}
-            </p>
-          ) : null}
-        </Collapse>
-        <Button ref={startButton} onClick={startNow} disabled={blocked || busy} aria-busy={busy || undefined} className="h-11">
+              },
+              {
+                key: "refusal",
+                node:
+                  refusedText === null ? null : (
+                    <Notice tone="danger" variant="box" announce="alert">
+                      <span data-testid="new-page-refusal">{refusedText}</span>
+                    </Notice>
+                  ),
+              },
+            ]}
+          />
+          <Collapse open={phase === "unknown"}>
+            {phase === "unknown" ? (
+              <p role="status" className="text-[11px] leading-tight text-status-blocked">
+                {t("newPage.unknown")}
+              </p>
+            ) : null}
+          </Collapse>
+        </div>
+        <Button ref={startButton} onClick={startNow} disabled={blocked || busy} aria-busy={busy || undefined} className="h-12 rounded-lg text-base font-semibold">
           {/* All three words share one reserved box, so the button keeps its width (DESIGN.md §2). */}
           <OneOf
             active={busy ? "starting" : retrying ? "retry" : "start"}
@@ -775,10 +778,10 @@ function DocsNote({
 }) {
   // A text link on its own line owes the same 44px floor as a button (DESIGN.md §6).
   const linkClass =
-    "inline-flex min-h-11 items-center text-xs underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+    "inline-flex min-h-11 items-center text-[13px] font-medium text-primary underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
   return (
     <div className="flex flex-col items-start">
-      <p className="text-xs leading-snug text-muted-foreground">{note}</p>
+      <p className="text-[13px] leading-snug text-muted-foreground">{note}</p>
       {children}
       <div className="flex flex-wrap items-center gap-x-4">
         <a href={href} target="_blank" rel="noreferrer noopener" className={linkClass}>
@@ -875,8 +878,8 @@ function BranchBlock(p: BranchBlockProps) {
     <div className="flex flex-col gap-3">
       <div className="flex min-h-11 items-center justify-between gap-3">
         <label htmlFor={switchId} className="flex min-w-0 flex-col">
-          <span className="text-sm font-medium">{t("newPage.branch")}</span>
-          <span id={noteId} className="text-[11px] leading-tight text-muted-foreground">
+          <span className="text-[15px] font-semibold">{t("newPage.branch")}</span>
+          <span id={noteId} className="mt-0.5 text-[13px] leading-snug text-muted-foreground">
             {t("newPage.branch.note")}
           </span>
         </label>
@@ -901,7 +904,7 @@ function BranchBlock(p: BranchBlockProps) {
                 autoCapitalize="none"
                 autoCorrect="off"
                 spellCheck={false}
-                className="h-11 rounded-md border border-border bg-background px-3 font-mono text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                className="h-12 rounded-lg border border-input bg-card px-3 font-mono text-base focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
               />
             </label>
             <Collapse open={p.startChoices !== null}>
@@ -951,7 +954,7 @@ function BranchBlock(p: BranchBlockProps) {
                       autoCapitalize="none"
                       autoCorrect="off"
                       spellCheck={false}
-                      className="h-11 rounded-md border border-border bg-background px-3 font-mono text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                      className="h-12 rounded-lg border border-input bg-card px-3 font-mono text-base focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                     />
                   </label>
                   <FolderSections folders={p.folders} onUse={p.onParent} onStar={p.onStar} />

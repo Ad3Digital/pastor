@@ -20,6 +20,13 @@ button paint, surface colours, radii and the default UI face. The page still mee
 terminal at the same colour in each theme. Raised surfaces use graphite in dark mode
 and white in light mode. Blue indicates the selected control and the main action.
 
+The user's own chat turns align to the trailing edge in the primary tint. The reply
+field uses the content face by default. Shells, direct typing and explicit font
+choices retain the terminal face. Phone drafts and chat start at 16px. The prompt
+preview leaves conversations shorter than 24rem unobstructed. Below 34rem of
+available height, New puts the summary beside Start to keep space for the form.
+Both decisions use the remaining space after the keyboard and header.
+
 ## 1. Check `ui/` before you build anything. This is the first rule.
 
 **Before writing a visual component, open [`web/src/components/ui/`](./web/src/components/ui/)

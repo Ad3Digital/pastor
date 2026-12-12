@@ -238,7 +238,7 @@ const DEFAULTS: DisplayPrefs = {
   expandClippedReply: true,
   keepChat: KEEP_CHAT_DEFAULT,
 };
-const PHONE_DEFAULTS: DisplayPrefs = { ...DEFAULTS, fontSize: 12, chatFontSize: 16 };
+const PHONE_DEFAULTS: DisplayPrefs = { ...DEFAULTS, fontSize: 12, chatFontSize: 16, draftFontSize: 16 };
 
 function readFontFamily(value: string | undefined): FontFamily {
   return value !== undefined && isFontFamily(value) ? value : DEFAULTS.fontFamily;
@@ -351,7 +351,7 @@ function loadPrefs(): DisplayPrefs {
       // Same independent-default rule as every field around it: a payload written before the draft
       // had its own size reads 14, which is the change this shipped. Nobody's mirror size moves.
       draftFontSize:
-        draftFontSize === undefined ? DEFAULTS.draftFontSize : clampDraftFont(draftFontSize),
+        draftFontSize === undefined ? defaults.draftFontSize : clampDraftFont(draftFontSize),
       chatFontSize: chatFontSize === undefined ? defaults.chatFontSize : clampChatFont(chatFontSize),
       // Same independent-default rule as the fields above it, so a payload written before the
       // family existed reads "system" — an existing install sees no change at all.
