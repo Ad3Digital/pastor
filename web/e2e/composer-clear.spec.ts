@@ -107,7 +107,9 @@ test("the belt's X clears the draft in one tap, Undo puts it back, and the pane 
   await expect(field).toBeFocused();
   await expect(undo).toBeVisible();
   await expect(clear).toHaveCount(0);
-  expect(await place(undo)).toEqual(x);
+  // A touch can still be painting the pinned button at its 92% pressed
+  // scale on the first frame. Compare the resting boxes after release.
+  await expect.poll(() => place(undo), { timeout: 1_000 }).toEqual(x);
   expect(await stored()).toEqual([]);
   await nothingMoved();
 
@@ -117,7 +119,7 @@ test("the belt's X clears the draft in one tap, Undo puts it back, and the pane 
   await expect(field).toBeFocused();
   await expect(clear).toBeVisible();
   await expect(undo).toHaveCount(0);
-  expect(await place(clear)).toEqual(x);
+  await expect.poll(() => place(clear), { timeout: 1_000 }).toEqual(x);
   await expect.poll(stored).toHaveLength(1);
   await nothingMoved();
 

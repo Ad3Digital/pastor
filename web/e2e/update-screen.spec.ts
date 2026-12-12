@@ -16,6 +16,7 @@ import {
   holdSwapServer,
   readBuildStamp,
   readEntryScript,
+  readShellScript,
   releaseSwapServer,
   serveBuild,
   setThrottle,
@@ -428,7 +429,9 @@ test("update mode locks the app for a run this device started, reloads once at s
   // new bundle, at a real rate, and update mode asks for it by itself.
   step("done");
   stampedBuildId = readBuildStamp("b").id;
-  setThrottle({ match: readEntryScript("b"), bytesPerSecond: 8 * 1024 });
+  // The entry module fits in a single 819-byte write. Hold the full shell
+  // until this phone has actually shown the download progress.
+  setThrottle({ match: readShellScript("b"), bytesPerSecond: 8 * 1024 });
   serveBuild("b");
 
   // THE PREMISE, ASSERTED RATHER THAN ASSUMED: a worker really is on its way in.
@@ -727,7 +730,7 @@ async function walkEveryState(page: Page, withWorker: boolean, text: string | nu
 
   // The bridge now serves a new bundle, slowly, and this phone asks for it on its own.
   stampedBuildId = readBuildStamp("b").id;
-  setThrottle({ match: readEntryScript("b"), bytesPerSecond: 8 * 1024 });
+  setThrottle({ match: readShellScript("b"), bytesPerSecond: 8 * 1024 });
   serveBuild("b");
   const counted = /\d+ of \d+ files/;
   const downloading = await expect
