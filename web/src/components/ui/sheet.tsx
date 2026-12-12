@@ -33,7 +33,7 @@ export function useDialogFocus(open: boolean, panelRef: React.RefObject<HTMLElem
 }
 
 // HOW MANY BOTTOM SHEETS ARE OPEN, for the one thing that has to know: the dashboard's floating New
-// button hides itself while any sheet is up (DESIGN.md §1, ui/fab.tsx). A module-level count behind
+// button hides itself while any sheet is up (DESIGN.md §1, ui/new-button.tsx). A module-level count behind
 // `useSyncExternalStore`, because the button and the sheets share no ancestor that could pass the
 // fact down, and a sheet may be mounted from any component. Counts `open` only: a peeking panel
 // (`pull > 0`) is a finger still dragging, not an open sheet.

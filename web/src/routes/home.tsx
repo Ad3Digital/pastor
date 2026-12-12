@@ -1,5 +1,5 @@
-import { ListTree, Network, Rows3 } from "lucide-react";
-import { useEffect, useMemo, useState, type RefObject } from "react";
+import { FolderKanban, Inbox, ListTree, Network } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import { useRevalidator } from "react-router";
 
 import { RouteHeader, SettingsGear } from "@/components/app-header";
@@ -17,7 +17,7 @@ import { CrewFooterLink } from "@/components/crew-footer-link";
 import { useCrew } from "@/components/crew-provider";
 import { CrewTab } from "@/components/crew-tab";
 import { UpdateBanner } from "@/components/update-banner";
-import { Fab } from "@/components/ui/fab";
+import { NewButton } from "@/components/ui/new-button";
 import { useAnySheetOpen } from "@/components/ui/sheet";
 import { TabBar } from "@/components/ui/tab-bar";
 import { WorkspaceChangesList, type WorkspaceChangesRow } from "@/components/workspace-changes-list";
@@ -129,7 +129,8 @@ export function HomeRoute() {
   const { multi } = useCrew();
   const view: DashView = prefs.dashView === "crew" && !multi ? "dashboard" : prefs.dashView;
   // The needs-you switch filters the Dashboard list only: Crew and Changes draw their own bodies.
-  const needsYouOnly = view === "dashboard" && prefs.needsYouOnly;
+  const listView = view === "inbox" || view === "dashboard";
+  const needsYouOnly = listView && prefs.needsYouOnly;
   // The Dashboard tab's corner mark (ADR 0066, carried by the Focus tab until ADR 0085 moved it): a red count of the panes
   // blocked on you, or, when none is blocked, a quiet dot for finished panes you have not opened. A
   // count means something waits on you; the dot only says there is something new. The list itself
@@ -186,23 +187,15 @@ export function HomeRoute() {
   const { refused: notPaired } = usePairing();
   const readOnly = isReadOnly(data.device) || notPaired;
 
-  // THE FLOATING NEW BUTTON (DESIGN.md §1, M48 spec 01), on the Dashboard tab only: Crew and Files
-  // are other lists, and a create entry over them would read as theirs. Drawn when this machine can
-  // open a space at all, which every start on the New page does, or has rows to run. A device that
-  // may not write gets none of it. A saved copy keeps the button drawn and refuses on the tap
-  // (`workspace-new-tab.tsx` does the same): a control that comes and goes moves what is around it.
+  // A saved copy keeps the control in the same place and explains why a tap
+  // cannot start a job. A consistent slot keeps tabs in place on every view.
   const { launchers } = useLaunchers(data.scope);
   const canCreateSpace = useMuxCapability("createSpace").capable;
-  const fabOffered = view === "dashboard" && !readOnly && (canCreateSpace || launchers.length > 0);
+  const canStart = !readOnly && (canCreateSpace || launchers.length > 0);
   const openNew = () => {
     if (data.stale === true) return setStatus(t("space.readOnly.savedCopy"), "error");
-    // THE ONE NEW PAGE (M48 spec 01): the floating button, the Spaces header's folder button and the
-    // empty dashboard's first-agent card all go to it, on the machine this view shows.
     nav.down(newPath({ machine: data.scope.host, session: data.scope.session }));
   };
-  // Hidden while a sheet is up (it would sit dimmed under the backdrop, a second create entry next
-  // to the one being used) and while the keyboard is (the dashboard's filter field raises it, and
-  // the button would ride up over the list). Neither moves anything: the layer is fixed.
   const sheetOpen = useAnySheetOpen();
   const keyboardOpen = useKeyboardOpen();
   const herd = useMemo(() => [...data.agents, ...data.shellPanes], [data.agents, data.shellPanes]);
@@ -216,10 +209,7 @@ export function HomeRoute() {
   // the scroller below is a fresh DOM node with scrollTop 0 each time — the document itself never
   // scrolls, so nothing else restores this. Keyed on the scope (host + session), so two herdr
   // sessions — or two crew members — keep independent positions. See lib/scroll-memory.ts.
-  const scrollRef = useScrollMemory<HTMLDivElement>(`home:${scopeKey(data.scope)}`);
-  // "+ New" shrinks to the round "+" once the list has scrolled, and grows back at the top (card 3.2).
-  const scrolled = useScrolledPast(scrollRef, 24);
-
+  const scrollRef = useScrollMemory<HTMLDivElement>(`home:${view}:${scopeKey(data.scope)}`);
   return (
     <div className="mx-auto flex min-h-0 w-full max-w-screen-sm flex-1 flex-col">
       {/* The dashboard header: wordmark + the session switcher (dashboard-only), then the shared pill
@@ -265,6 +255,8 @@ export function HomeRoute() {
             </div>
           ) : (
             <AgentList
+              inbox={view === "inbox"}
+              onShowSpaces={() => setDashView("dashboard")}
               agents={data.agents}
               shellPanes={data.shellPanes}
               bridge={data.bridge}
@@ -285,7 +277,7 @@ export function HomeRoute() {
                 creating: creatingTab,
                 onNewTab: (workspaceId, at) => void newTab(workspaceId, at),
               }}
-              isolated={prefs.isolatedSpace}
+              isolated={view === "inbox" ? null : prefs.isolatedSpace}
               hidden={prefs.hiddenSpaces}
               onIsolate={setIsolatedSpace}
               onToggleHidden={toggleHiddenSpace}
@@ -294,11 +286,11 @@ export function HomeRoute() {
               onShowMachine={(host) => setMachineHidden(host, false, data.servers)}
               pins={pins}
               // The same per-device preference the pane switcher and Settings write (ADR 0071).
-              order={prefs.paneOrder}
+              order={view === "inbox" ? "place" : prefs.paneOrder}
               onOrderChange={setPaneOrder}
               onHold={setHeld}
               // The empty dashboard's large "Start your first agent" card opens the same sheet.
-              onFirstStart={fabOffered ? openNew : undefined}
+              onFirstStart={canStart ? openNew : undefined}
               reveal={reveal}
               needsYouOnly={needsYouOnly}
               onNeedsYouOnlyChange={setNeedsYouOnly}
@@ -343,54 +335,50 @@ export function HomeRoute() {
             with a stale-cache nudge). The crew line self-hides on a solo install. */}
         <CrewFooterLink scope={data.scope} className="px-4 pt-3" />
         <UpdateBanner className="px-4 pt-3" />
-        {/* The footer below owns the safe area now, so the stamp only keeps its own air. */}
-        {/* With the New button drawn, the stamp's air grows so the last row scrolls clear of it:
-            16px gap + 56px button + 8px, from the footer's top edge. Set by capability, not by the
-            button's transient hides, so a sheet or the keyboard never moves the list. */}
-        <BuildStamp className={fabOffered ? "px-4 pt-3 pb-20" : "px-4 pt-3 pb-2"} />
+        <BuildStamp updatesOnly className="px-4 pt-3 pb-2" />
       </div>
 
-      {/* The dashboard's footer (ADR 0066, ADR 0085): lists, each named for what it holds. Crew
-          first while a crew is configured, then Dashboard, the default, in the middle under the
-          thumb, then Files. It sits OUTSIDE the scroller, so the content scrolls above it and a
-          switch moves neither it nor the strip and summary line at the top of the list. At every width: the dashboard has no sidebar on a wide screen (it is one
-          centred column), so nothing else offers these views. */}
-      <TabBar<DashView>
-        label={t("home.tabs.aria")}
-        active={view}
-        onSelect={setDashView}
-        items={[
-          // Crew leads, drawn only while a crew is configured (ADR 0085). Network is the Crew icon
-          // the Settings card, the switcher sheet and the footer line wear.
-          ...(multi ? [{ value: "crew" as const, label: t("crew.title"), icon: <Network className="size-5" /> }] : []),
-          // The Dashboard tab carries the corner mark the Focus tab wore (ADR 0066 point 7), always:
-          // it is information about the herd, not a nag, so it shows with the switch on or off.
-          {
-            value: "dashboard",
-            label: t("home.tabs.dashboard"),
-            icon: <Rows3 className="size-5" />,
-            badge: blockedCount,
-            dot: readyUnseen,
-            badgeLabel: blockedCount > 0 ? tn("home.tabs.blocked", blockedCount) : t("home.tabs.unseen"),
-          },
-          // The Files tab (2026-10-06, ADR 0085): the stored value stays `changes`. ListTree is the
-          // one Files icon: the pane belt's pill and the Files screen's Tree toggle wear it.
-          { value: "changes", label: t("files.title"), icon: <ListTree className="size-5" /> },
-        ]}
-      />
-
-      {/* Status overlay, anchored to the bottom of the viewport (no input here) — same slim line,
-          floating so it never shifts the list. Stays outside the scroller so it never scrolls away.
-
-          `dock="bottom"` because this screen has no composer for a toast to collide with; the pane
-          screen docks its own to the top for the opposite reason. The positioning — the portal, the
-          z-rung, the safe-area inset — belongs to ToastViewport and is stated there once, which is
-          what stopped it being three hand-rolled copies of the same four utilities. DESIGN.md §1. */}
-      {/* Lifted by the footer's 56px row and its 1px rule, so a toast floats above the tabs. */}
-      {/* With the New button drawn, the lift also clears it: the footer's 56px and 1px rule, the
-          button's 16px gap and 48px face (the `bottom-` of the Fab below), so a toast floats above
-          the button's top edge, never over it. Capability, not the button's transient hides. */}
-      <ToastViewport className={fabOffered ? "bottom-[calc(3.5rem+1px+1rem+3rem)]" : "bottom-[calc(3.5rem+1px)]"}>
+      {/* The inbox owns the attention count across tabs. The project view keeps the
+          original filters and the per-workspace creation controls. */}
+      <div data-slot="home-dock" className="flex shrink-0 items-center border-t border-rule bg-chrome pb-[env(safe-area-inset-bottom)]">
+        <TabBar<DashView>
+          className="min-w-0 flex-1 border-t-0 pb-0"
+          label={t("home.tabs.aria")}
+          active={view}
+          onSelect={setDashView}
+          items={[
+            // Crew leads, drawn only while a crew is configured (ADR 0085). Network is the Crew icon
+            // the Settings card, the switcher sheet and the footer line wear.
+            ...(multi ? [{ value: "crew" as const, label: t("crew.title"), icon: <Network className="size-5" /> }] : []),
+            // The Dashboard tab carries the corner mark the Focus tab wore (ADR 0066 point 7), always:
+            // it is information about the herd, not a nag, so it shows with the switch on or off.
+            {
+              value: "inbox",
+              label: t("home.inbox.title"),
+              icon: <Inbox className="size-5" />,
+              badge: blockedCount,
+              dot: readyUnseen,
+              badgeLabel: blockedCount > 0 ? tn("home.tabs.blocked", blockedCount) : t("home.tabs.unseen"),
+            },
+            // The Files tab (2026-10-06, ADR 0085): the stored value stays `changes`. ListTree is the
+            // one Files icon: the pane belt's pill and the Files screen's Tree toggle wear it.
+            { value: "dashboard", label: t("home.tabs.dashboard"), icon: <FolderKanban className="size-5" /> },
+            { value: "changes", label: t("files.title"), icon: <ListTree className="size-5" /> },
+          ]}
+        />
+        {canStart && (
+          <div className="mr-2 ml-1 w-[clamp(4.75rem,23vw,6rem)] shrink-0">
+            {!sheetOpen && !keyboardOpen && (
+              <NewButton
+                label={t("home.new.label")}
+                busy={creatingSpace || launching.size > 0}
+                onClick={openNew}
+              />
+            )}
+          </div>
+        )}
+      </div>
+      <ToastViewport className="bottom-[calc(3.5rem+1px)]">
         <StatusArea />
       </ToastViewport>
 
@@ -411,34 +399,6 @@ export function HomeRoute() {
         herd={herd}
         onPinChange={(pane) => setReveal({ rowKey: paneRowKey(pane) })}
       />
-
-      {fabOffered && !sheetOpen && !keyboardOpen && (
-        <Fab
-          label={t("home.new.label")}
-          // The footer's 56px row and 1px rule and the safe area under it, then 16px of air.
-          bottom="bottom-[calc(3.5rem_+_1px_+_env(safe-area-inset-bottom)_+_1rem)]"
-          busy={creatingSpace || launching.size > 0}
-          collapsed={scrolled}
-          onClick={openNew}
-        />
-      )}
     </div>
   );
-}
-
-/**
- * Whether the element's scroll position is past `threshold` px. One passive listener, and a state
- * change only when the answer flips, so a scroll repaints the button twice per trip, not per frame.
- */
-function useScrolledPast(ref: RefObject<HTMLElement | null>, threshold: number): boolean {
-  const [past, setPast] = useState(false);
-  useEffect(() => {
-    const el = ref.current;
-    if (el === null) return;
-    const read = () => setPast(el.scrollTop > threshold);
-    read();
-    el.addEventListener("scroll", read, { passive: true });
-    return () => el.removeEventListener("scroll", read);
-  }, [ref, threshold]);
-  return past;
 }

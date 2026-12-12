@@ -387,16 +387,6 @@ describe("the header — the stacked identity", () => {
     expect(container.querySelector('img[src*="logo"]')).toBeNull();
   });
 
-  // THE SHAPE. The two runs used to share one line, so the brand's ~55px came out of the
-  // multiplexer name's budget and the name was what got the ellipsis — the operator's screenshot
-  // had it down to a single letter. Stacked, they no longer compete — and the brand sits in a
-  // ZERO-HEIGHT box (`flex h-0 items-end`) that overflows upward, so the block's height is the mux
-  // line's alone while its width is the longer of the two. That is what parks "on <mux>" on the
-  // row's one centred line, shared with the chips and the gear, with the eyebrow riding above it
-  // (see the identity comment in app-header.tsx for the arithmetic). Pinned as classes because that
-  // is where the fact lives: `shrink-0 whitespace-nowrap` on the block means it never gives way and
-  // never wraps (the right cluster gives way instead, see the 390px case below), so neither line
-  // carries a `truncate` any more.
   it("stacks the brand over the multiplexer instead of racing it for one line's width", async () => {
     server.use(
       http.get("/api/config", () =>
@@ -417,9 +407,9 @@ describe("the header — the stacked identity", () => {
     expect(block?.className).toMatch(/(^|\s)whitespace-nowrap(\s|$)/);
     expect(block?.className).not.toMatch(/(^|\s)min-w-0(\s|$)/);
     const [brand, muxLine] = Array.from(block?.children ?? []);
-    expect(brand?.textContent).toBe("Pastor"); // the brand is the TOP line…
-    expect(brand?.className).toMatch(/(^|\s)h-0(\s|$)/); // …adding no height…
-    expect(brand?.className).toContain("items-end"); // …and drawn above the block's top edge
+    expect(brand?.firstElementChild?.textContent).toBe("Pastor");
+    expect(brand?.lastElementChild?.textContent).toBe("Next");
+    expect(brand?.className).toContain("items-center");
     expect(muxLine?.textContent).toBe("on reference");
     expect(brand?.className).not.toContain("truncate");
     expect(muxLine?.className).not.toContain("truncate");
@@ -479,7 +469,7 @@ describe("the header — the stacked identity", () => {
       const block = container.querySelector<HTMLElement>('[data-slot="header-identity"]');
       expect(block).toBeVisible();
       const [brand, muxLine] = Array.from(block?.children ?? []);
-      expect(brand?.textContent).toBe("Pastor");
+      expect(brand?.firstElementChild?.textContent).toBe("Pastor");
       expect(muxLine?.textContent).toBe("on herdr");
       expect(block?.className).toMatch(/(^|\s)shrink-0(\s|$)/);
       expect(block?.className).toMatch(/(^|\s)whitespace-nowrap(\s|$)/);
@@ -509,15 +499,7 @@ describe("the header — the stacked identity", () => {
     expect(header?.className).not.toMatch(/transition-\[padding-top\]/);
   });
 
-  // THE HEIGHT CONTRACT, which the stack had to fit inside rather than grow (DESIGN.md §2, §6).
-  // The row is `min-h-15` — 60px — with `py-1`, so its content box is 52px and its tallest child is
-  // the mark's 44px tap box. The block contributes only the mux line — `text-base`, 16px on a 24px
-  // line box — because the brand is out of flow; the brand is an arbitrary 11px at `leading-none`
-  // (the inherited 1.5 would draw 16.5px and put its top 5.5px higher, past the row's top padding).
-  // From the centred block's top at 18px, 11px of eyebrow reaches to 7px from the row's edge —
-  // inside the box. jsdom lays nothing out, so what is asserted is the sizes that arithmetic is
-  // made of: raise either tier or drop `leading-none` and this fails, which is the point — the
-  // numbers have to be re-measured before the row is allowed to change.
+  // 20px for the brand and 16px for the bridge fit within the 44px home target.
   it("spends the two lines inside the row's existing 60px floor", async () => {
     server.use(
       http.get("/api/config", () =>
@@ -534,9 +516,9 @@ describe("the header — the stacked identity", () => {
     await waitFor(() => expect(screen.getByText("on reference")).toBeInTheDocument());
     const block = container.querySelector<HTMLElement>('[data-slot="header-identity"]');
     const [brand, muxLine] = Array.from(block?.children ?? []);
-    expect(brand?.className).toContain("text-[11px]"); // 11px…
-    expect(brand?.className).toContain("leading-none"); // …on an 11px line box, not 16.5px
-    expect(muxLine?.className).toContain("text-base"); // 24px line box — the block's whole height
+    expect(brand?.className).toContain("text-[17px]");
+    expect(brand?.className).toContain("leading-5");
+    expect(muxLine?.className).toContain("text-xs");
     const row = container.querySelector('header [data-slot="header-row"]');
     expect(row?.className).toContain("min-h-15");
     expect(row?.className).not.toMatch(/(^|\s)h-\d/);
@@ -555,7 +537,7 @@ describe("the header — the stacked identity", () => {
     const block = container.querySelector<HTMLElement>('[data-slot="header-identity"]');
     const [, muxLine] = Array.from(block?.children ?? []);
     expect(muxLine?.textContent).toBe(""); // no "on unknown" placeholder
-    expect(muxLine?.className).toContain("min-h-6"); // 24px, held open anyway
+    expect(muxLine?.className).toContain("min-h-4");
   });
 
   it("keeps the mux line out of the pane header, where the breadcrumb owns the width", async () => {

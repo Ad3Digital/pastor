@@ -141,7 +141,7 @@ const DEFAULTS: DashPrefs = {
   filesShowIgnored: false,
   changesOnly: false,
   beltScale: 1.15,
-  dashView: "dashboard",
+  dashView: "inbox",
   needsYouOnly: false,
   showToolCalls: false,
   showCompactions: false,

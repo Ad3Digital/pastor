@@ -4,7 +4,7 @@ import { en } from "@/lib/i18n/messages/en";
 import type { ChangesResponse, SnapshotResponse } from "@/lib/types";
 import { fixtureChanges, fixtureSnapshot } from "@/test/handlers";
 
-import { installApiStub, installCrewWorld, installMachinesWorld } from "./fixtures/api";
+import { installApiStub, installCrewWorld, installMachinesWorld, seedDashboard } from "./fixtures/api";
 
 // THE DASHBOARD'S FOOTER ON A SMALL PHONE (ADR 0066, reshaped by ADR 0085). Two tabs at 375x812,
 // Dashboard and Changes, and a Crew tab between them while a crew is configured. The claims a real
@@ -19,11 +19,13 @@ test.beforeEach(async ({ page }, testInfo) => {
   test.skip(testInfo.project.name.startsWith("states"), "the playground has no dashboard route");
   test.skip(testInfo.project.name === "app-tablet", "a phone-width case; the tablet run would repeat it");
   await installApiStub(page);
+  await seedDashboard(page);
 });
 
 const footer = (page: Page) => page.getByRole("navigation", { name: en["home.tabs.aria"] });
 const tab = (page: Page, name: RegExp) => footer(page).getByRole("button", { name });
 const DASHBOARD = new RegExp(`^${en["home.tabs.dashboard"]}`, "u");
+const AGENTS = new RegExp(`^${en["home.inbox.title"]}`, "u");
 const CREW = new RegExp(`^${en["crew.title"]}$`, "u");
 /** The needs-you switch in the summary line's row (ADR 0085). */
 const needsYou = (page: Page) => page.getByRole("button", { name: en["home.needsYouOnly"] });
@@ -143,16 +145,16 @@ test("the needs-you switch shows only the panes that need you, and survives a re
   // Both workspaces with the switch off.
   await expect(page.getByRole("heading", { name: "webapp" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "pastor" })).toBeVisible();
-  // One blocked pane (webapp), so the Dashboard tab carries a red 1.
-  await expect(tab(page, DASHBOARD)).toContainText("1");
+  // One blocked pane (webapp), so the Agents tab carries a red 1.
+  await expect(tab(page, AGENTS)).toContainText("1");
 
   await needsYou(page).click();
   await expect(page.getByRole("heading", { name: "webapp" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "pastor" })).toHaveCount(0);
   // The select still offers every workspace: a filter removes rows, it never places.
   await expect(page.getByRole("combobox", { name: en["home.workspaceFilter.aria"] }).getByRole("option", { name: /^pastor/u })).toBeAttached();
-  // The mark stays on the Dashboard tab with the switch on.
-  await expect(tab(page, DASHBOARD)).toContainText("1");
+  // The mark stays on the Agents tab with the switch on.
+  await expect(tab(page, AGENTS)).toContainText("1");
 
   await page.reload();
   await expect(needsYou(page)).toHaveAttribute("aria-pressed", "true");
@@ -193,19 +195,20 @@ test("a stored Focus tab opens the Dashboard with the switch on, once", async ({
   await expect(needsYou(page)).toHaveAttribute("aria-pressed", "false");
 });
 
-test("a solo Pastor has no Crew tab; a crew has one, before Dashboard and Changes", async ({ page }) => {
+test("a solo Pastor has no Crew tab; a crew has one, before Agents, Dashboard and Changes", async ({ page }) => {
   await page.goto("/");
-  await expect(footer(page).getByRole("button")).toHaveCount(2);
+  await expect(footer(page).getByRole("button")).toHaveCount(3);
   await expect(tab(page, CREW)).toHaveCount(0);
   await page.unrouteAll({ behavior: "ignoreErrors" });
   await installApiStub(page);
   await installCrewWorld(page);
   await page.goto("/");
-  await expect(footer(page).getByRole("button")).toHaveCount(3);
+  await expect(footer(page).getByRole("button")).toHaveCount(4);
   // Crew, Dashboard, Changes: Dashboard is the default and sits in the middle.
   await expect(footer(page).getByRole("button").nth(0)).toHaveAccessibleName(CREW);
-  await expect(footer(page).getByRole("button").nth(1)).toHaveAccessibleName(DASHBOARD);
-  await expect(footer(page).getByRole("button").nth(2)).toHaveAccessibleName(CHANGES);
+  await expect(footer(page).getByRole("button").nth(1)).toHaveAccessibleName(AGENTS);
+  await expect(footer(page).getByRole("button").nth(2)).toHaveAccessibleName(DASHBOARD);
+  await expect(footer(page).getByRole("button").nth(3)).toHaveAccessibleName(CHANGES);
   await expect(tab(page, DASHBOARD)).toHaveAttribute("aria-current", "page");
   await tab(page, CREW).click();
   await expect(tab(page, CREW)).toHaveAttribute("aria-current", "page");
@@ -229,7 +232,7 @@ test("the needs-you switch with nothing urgent shows the all-clear line, not an 
 // The badge rule (ADR 0066, on the Dashboard tab since ADR 0085): a red count means panes blocked on you; a finished pane you have not
 // opened gets a quiet dot and no number; neither gets nothing. The mark is addressed by the tab's
 // accessible name and its text, never by a class.
-const named = (mark: string) => new RegExp(`^${en["home.tabs.dashboard"]}\\s*, ${mark}$`, "u");
+const named = (mark: string) => new RegExp(`^${en["home.inbox.title"]}\\s*, ${mark}$`, "u");
 
 async function withSnapshot(page: Page, edit: (snap: SnapshotResponse) => void) {
   const snap: SnapshotResponse = structuredClone(fixtureSnapshot);
@@ -239,14 +242,14 @@ async function withSnapshot(page: Page, edit: (snap: SnapshotResponse) => void) 
   );
 }
 
-test("The Dashboard badge: a red count only for blocked panes", async ({ page }) => {
+test("The Agents badge: a red count only for blocked panes", async ({ page }) => {
   // One blocked pane (webapp) and one finished pane nobody opened: the count is 1, not 2.
   await withSnapshot(page, (snap) => {
     const other = snap.agents.find((a) => a.status !== "blocked")!;
     Object.assign(other, { status: "done", lastActiveAt: 2, lastSeenAt: 1 });
   });
   await page.goto("/");
-  const dash = tab(page, DASHBOARD);
+  const dash = tab(page, AGENTS);
   // Chromium joins the word and the screen-reader span with a space: "Dashboard , 1 blocked".
   await expect(dash).toHaveAccessibleName(named("1 blocked"));
   const count = dash.getByText("1", { exact: true });
@@ -263,13 +266,13 @@ test("The Dashboard badge: a red count only for blocked panes", async ({ page })
   await expect(count).toHaveCSS("background-color", red);
 });
 
-test("The Dashboard badge: a quiet dot and no number when only finished panes wait unseen", async ({ page }) => {
+test("The Agents badge: a quiet dot and no number when only finished panes wait unseen", async ({ page }) => {
   await withSnapshot(page, (snap) => {
     for (const a of snap.agents) a.status = "working";
     Object.assign(snap.agents[0]!, { status: "done", lastActiveAt: 2, lastSeenAt: 1 });
   });
   await page.goto("/");
-  const dash = tab(page, DASHBOARD);
+  const dash = tab(page, AGENTS);
   await expect(dash).toHaveAccessibleName(named(en["home.tabs.unseen"]));
   await expect(dash).not.toContainText(/\d/u);
   // The dot is the unseen mark (ui/unseen-mark.tsx), drawn inside the icon's aria-hidden corner:
@@ -278,14 +281,14 @@ test("The Dashboard badge: a quiet dot and no number when only finished panes wa
   await expect(dot).toBeVisible();
 });
 
-test("The Dashboard badge: nothing when no pane is blocked or unseen", async ({ page }) => {
+test("The Agents badge: nothing when no pane is blocked or unseen", async ({ page }) => {
   await withSnapshot(page, (snap) => {
     for (const a of snap.agents) a.status = "working";
   });
   await page.goto("/");
-  const dash = tab(page, DASHBOARD);
-  await expect(dash).toHaveAccessibleName(en["home.tabs.dashboard"]);
-  await expect(dash).toHaveText(en["home.tabs.dashboard"]);
+  const dash = tab(page, AGENTS);
+  await expect(dash).toHaveAccessibleName(en["home.inbox.title"]);
+  await expect(dash).toHaveText(en["home.inbox.title"]);
   await expect(dash.getByRole("img", { name: en["home.row.unseen"], includeHidden: true })).toHaveCount(0);
 });
 

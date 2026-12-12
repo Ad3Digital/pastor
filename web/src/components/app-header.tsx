@@ -26,7 +26,6 @@ import { settingsPath } from "@/lib/nav";
 import { PastorHome } from "@/components/pastor-home";
 import { AlphaBar } from "@/components/alpha-bar";
 import { Collapse } from "@/components/ui/collapse";
-import { SectionLabel } from "@/components/ui/section-label";
 import type { BridgeStatus } from "@/lib/types";
 import type { Scope } from "@/lib/scope";
 
@@ -287,91 +286,18 @@ export function AppHeaderHost({ bridge, error, lastSeenAt, children }: AppHeader
                   online={online}
                   lastSeenAt={lastSeenAt}
                 />
-                {/* THE IDENTITY, STACKED: the brand over the multiplexer this pastor drives, both
-                    beside the mark. It was ONE 18px line — "Pastor on <mux>" — and on a phone that
-                    line ran out of room inside the multiplexer's NAME, the one word here the reader
-                    does not already know; the operator's screenshot had it down to a single letter.
-                    Stacking inverts what gives way. The two runs no longer compete for one line's
-                    width, so the brand costs the name nothing and the name gets the whole block.
-
-                    THE BLOCK NEVER GIVES WAY (2026-10-07). It is `shrink-0 whitespace-nowrap`, so
-                    it is always as wide as its longer line and neither line wraps or clips. It was
-                    `min-w-0` with `truncate` on both lines, and a phone with the right cluster full
-                    (two chips, the gear, and a saved-copy badge that has since left the bar)
-                    squeezed it to ~20px: the operator saw "C." over "o". What gives way now is the
-                    RIGHT cluster: `header-right` is `min-w-0`, and the host and session chips in it
-                    are `min-w-0` with a `truncate` name, so their names shorten first. The gear and
-                    the mark are `shrink-0` and keep their 44px.
-
-                    The brand wears the app's EXISTING 11px uppercase tracked tier — `SectionLabel`,
-                    DESIGN.md §1 — and not a new type style. It reads as the eyebrow over the line
-                    that carries the information, which is the right emphasis: which multiplexer is
-                    under this pastor is what a support question needs; that the app is called Pastor
-                    is not.
-
-                    THE MUX LINE IS THE ONLY LINE WITH HEIGHT; the brand rides above it in a
-                    zero-height box. This is what puts "on <mux>" on the same visual line as the row's other
-                    centred children (the host/session chips, the gear): the row centres every
-                    child, so whatever height this block CONTRIBUTES is what gets centred — and
-                    when it contributed both lines (40.5px), the mux line's centre landed 8px below
-                    everything else's, which read as the right cluster floating on its own line
-                    between the two left ones. The eyebrow is a `flex h-0 items-end` box: it adds
-                    no height, and its text sits on that box's bottom edge, which is the block's top
-                    edge, so it overflows UP exactly as `absolute bottom-full` used to. It stays in
-                    flow for its WIDTH: the block is as wide as the longer of the two lines even
-                    before a mux name has arrived, when the absolute eyebrow sat in a 0px box and
-                    spilled over the right cluster. The block contributes exactly the mux line's
-                    24px box, so that line's centre IS the row's
-                    centre, shared with every chip. The alignment holds by construction, not by a
-                    compensating offset that would drift the next time a size changes.
-
-                    THE ROW'S HEIGHT STILL DOES NOT MOVE (DESIGN.md §2, §6). The row is `min-h-15`
-                    (60px) with `py-1`, a 52px content box, and its tallest child is the mark's 44px
-                    tap box — this block now contributes 24px, less than before, so nothing grows.
-                    The eyebrow is 11px at `leading-none` (the arbitrary size would otherwise take
-                    the body's 1.5 and draw 16.5px): from the block's top at 18px it reaches up to
-                    7px from the row's top edge, inside the row's own box with the top padding to
-                    spare. The mux logo changes none of it: 1.15em on a -0.2em baseline shift stays inside the
-                    line box the type already asked for.
-
-                    IT IS MOUNTED ONCE AND HIDDEN off the wordmark routes, rather than rendered
-                    conditionally. It shows where the claim asks for it (dashboard + space, never the
-                    pane, where the breadcrumb owns the width), but the node stays: rendering it on
-                    the claim unmounted it on every dashboard → pane → dashboard move, and each
-                    remount built a fresh mux-logo `<img>`, which the bridge answers with a
-                    conditional request before the picture paints. On a phone over Tailscale that is
-                    a blank logo box for a round trip on every dashboard open, reproduced 2026-09-10.
-                    The switch is the HTML `hidden` ATTRIBUTE and not a `hidden` utility class:
-                    Tailwind's preflight gives `[hidden]` `display: none !important`, so the block
-                    takes no width and leaves the accessibility tree, and no later display utility
-                    can undo it. It also states the fact in the DOM, where a test and a screen
-                    reader read it without a stylesheet.
-
-                    It sits OUTSIDE the home button, as the mux line always has: that button's
-                    aria-label would otherwise replace both lines for a screen reader. The brand word moved out of the button with it, so the tap target
-                    is the mark's own 44px box and nothing else — the floor §6 asks for, and the same
-                    box the gear at the other end of the row has. */}
+                {/* Keep both lines mounted so receiving the mux name or revisiting
+                    the list never moves the header or refetches the same logo. */}
                 <div
                   data-slot="header-identity"
                   hidden={!claim.wordmark}
                   className="shrink-0 whitespace-nowrap"
                 >
-                  <SectionLabel className="flex h-0 items-end leading-none">
-                    Pastor
-                  </SectionLabel>
-                  {/* The line the freed width is FOR — "on <mux>", the sentence the brand line
-                      above starts. `min-h-6` RESERVES it whether or not a name has arrived:
-                      nothing renders until a bridge has actually named one (an old bridge, a
-                      cached page or a read still in flight all leave it empty, never an "on
-                      unknown" placeholder), and a box with no line box inside it is 0px tall — so
-                      without the reservation the brand line would jump 24px upward the moment
-                      /api/config landed. DESIGN.md §2: a state with nothing to say keeps its slot.
-
-                      The prefix stays a dictionary string and stays on this line. It is the word
-                      that makes two stacked runs one sentence rather than two loose labels, and it
-                      is the only translated word here — the brand and the multiplexer's own name
-                      are names, and names are not translated. */}
-                  <span className="block min-h-6 text-base">
+                  <span className="flex items-center gap-1.5 text-[17px] leading-5 font-bold tracking-tight">
+                    <span>Pastor</span>
+                    <span className="rounded-sm bg-primary/15 px-1.5 text-[11px] leading-4 font-semibold tracking-normal text-primary">Next</span>
+                  </span>
+                  <span className="block min-h-4 text-xs text-muted-foreground">
                     {mux !== "" && (
                       <>
                         {t("nav.mux.onPrefix")}{" "}
@@ -558,7 +484,7 @@ export function SettingsGear({ scope }: { scope?: Scope }) {
       // against a 12px gap, so a neighbour steals 12px of this one's hit area) and drags the last
       // one past the header's padding into document overflow. Costs horizontal room, which the
       // breadcrumb absorbs — it already truncates by design.
-      className="grid size-11 shrink-0 place-items-center text-muted-foreground transition-colors hover:text-foreground"
+      className="grid size-11 shrink-0 place-items-center rounded-full bg-muted text-primary transition-colors hover:text-foreground"
     >
       <Settings className="size-5" />
     </button>

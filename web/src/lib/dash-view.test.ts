@@ -157,7 +157,8 @@ describe("coerceDashView", () => {
     ["attention", "dashboard"],
     ["all", "dashboard"],
     [2, "dashboard"],
-    [undefined, "dashboard"],
+    [undefined, "inbox"],
+    ["inbox", "inbox"],
   ] as const)("reads %s as %s", (stored, view) => {
     expect(coerceDashView(stored)).toBe(view);
   });

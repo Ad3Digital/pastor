@@ -3,12 +3,12 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { en } from "@/lib/i18n/messages/en";
 import { fixtureServers } from "@/test/handlers";
 
-import { fill, installApiStub, installCrewWorld } from "./fixtures/api";
+import { fill, installApiStub, installCrewWorld, seedDashboard } from "./fixtures/api";
 
 // A CREW'S DASHBOARD CAN HIDE A MACHINE (issue #288, M40/01, Option A1). The Machines sheet carries
 // a Show switch per machine; a hidden machine's workspaces leave the list, and one "Show <machine>'s panes"
 // option in the workspace select brings it back. A filter, never an address: `?h=` and
-// history stay as they were, and the summary line and the Dashboard badge keep counting every machine.
+// history stay as they were, and the summary line and the Agents badge keep counting every machine.
 // Pins ignore the filter (ADR 0070). 390x844, the phone.
 //
 // The crew fixture (src/test/handlers.ts): the lead bluefin holds webapp (a blocked claude pane) and
@@ -23,6 +23,7 @@ test.beforeEach(async ({ page }, testInfo) => {
   test.skip(testInfo.project.name.startsWith("states"), "the playground has no dashboard route");
   test.skip(testInfo.project.name === "app-tablet", "a phone case; the tablet run would repeat it");
   await installApiStub(page);
+  await seedDashboard(page);
   await installCrewWorld(page);
 });
 
@@ -33,8 +34,8 @@ const headings = (page: Page) => page.getByRole("main").getByRole("heading").all
 const workspaceSelect = (page: Page) => page.getByRole("combobox", { name: en["home.workspaceFilter.aria"] });
 const standIn = (page: Page) => workspaceSelect(page).getByRole("option", { name: fill(en["home.machineHidden.show"], { name: PEER }) });
 const summary = (page: Page) => page.getByRole("main").getByRole("button", { name: /^\d+ needs you/u });
-const dashboardTab = (page: Page) =>
-  page.getByRole("navigation", { name: en["home.tabs.aria"] }).getByRole("button", { name: new RegExp(`^${en["home.tabs.dashboard"]}`, "u") });
+const inboxTab = (page: Page) =>
+  page.getByRole("navigation", { name: en["home.tabs.aria"] }).getByRole("button", { name: new RegExp(`^${en["home.inbox.title"]}`, "u") });
 const pinnedGroup = (page: Page) => page.getByRole("region", { name: en["home.pinned.title"] });
 
 /** Open the Machines sheet from the dashboard header. */
@@ -93,9 +94,9 @@ test("hiding a machine drops its rows and options, and its \"Show\" option bring
   await expect(workspaceSelect(page).getByRole("option", { name: /moonward/u })).toHaveCount(0);
   await expect(standIn(page)).toBeAttached();
   await expect(standIn(page)).toContainText(PEER);
-  // Nothing is silenced: the summary line and the Dashboard badge still count the hidden machine.
+  // Nothing is silenced: the summary line and the Agents badge still count the hidden machine.
   await expect(summary(page)).toHaveAccessibleName(/^2 needs you/u);
-  await expect(dashboardTab(page)).toContainText("2");
+  await expect(inboxTab(page)).toContainText("2");
   // No address changed and no history entry was added.
   await expect(page).toHaveURL(/\/$/u);
   expect(await page.evaluate(() => window.history.length)).toBe(historyBefore);

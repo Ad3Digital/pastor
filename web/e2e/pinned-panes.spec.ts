@@ -4,7 +4,7 @@ import { en } from "@/lib/i18n/messages/en";
 import type { ChangesResponse, SnapshotResponse } from "@/lib/types";
 import { fixtureChanges, fixtureSnapshot } from "@/test/handlers";
 
-import { installApiStub } from "./fixtures/api";
+import { installApiStub, seedDashboard } from "./fixtures/api";
 
 // A PANE CAN BE PINNED (ADR 0070, issue 286). A pinned pane leads the dashboard's Dashboard (with the needs-you switch on or off) and
 // Changes lists and the switcher, under the summary line, in place order, and is listed once. The
@@ -21,6 +21,7 @@ test.beforeEach(async ({ page }, testInfo) => {
   test.skip(testInfo.project.name.startsWith("states"), "the playground has no dashboard route");
   test.skip(testInfo.project.name === "app-tablet", "a phone case; the tablet run would repeat it");
   await installApiStub(page);
+  await seedDashboard(page);
 });
 
 const footer = (page: Page) => page.getByRole("navigation", { name: en["home.tabs.aria"] });

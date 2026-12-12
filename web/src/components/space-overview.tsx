@@ -1,9 +1,10 @@
 import { useState } from "react";
-import { FolderPlus, LayoutGrid, Loader2, Search } from "lucide-react";
+import { FolderPlus, LayoutGrid, Loader2 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { useMuxCapability } from "@/lib/mux-capability";
 import { SectionHeader } from "@/components/section-header";
+import { SearchField } from "@/components/ui/search-field";
 import { ListGroup } from "@/components/ui/list-group";
 import { StatusDot } from "@/components/status-badge";
 import { filterSpaces, nestWorktrees, spaceLastSeenMap, spaceTriageMap } from "@/lib/spaces";
@@ -145,20 +146,14 @@ export function SpaceOverview({
               a box in a box. Opaque background, not transparent, so the rows scroll UNDER it while
               it is stuck. */}
           {workspaces.length > 1 && (
-            <label className="sticky top-0 z-10 flex items-center gap-2 bg-background px-3.5 py-2">
-              <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-              <input
-                type="search"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder={t("space.overview.filter.placeholder")}
-                aria-label={t("space.overview.filter.aria")}
-                // min-h-9 so the control itself clears the 36px touch floor, not just its padded label.
-                // Focus is the app's outside channel (DESIGN.md §2): outline-2 offset-2 outline-ring,
-                // never `outline-none` alone — that cancels this ring with no replacement (trap #2).
-                className="min-h-9 min-w-0 flex-1 bg-transparent text-sm placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-              />
-            </label>
+            <SearchField
+              label={t("space.overview.filter.aria")}
+              placeholder={t("space.overview.filter.placeholder")}
+              clearLabel={t("changes.filter.clearText")}
+              value={query}
+              onChange={setQuery}
+              className="sticky top-0 z-10 rounded-none bg-card"
+            />
           )}
 
           {workspaces.length === 0 ? (

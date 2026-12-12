@@ -40,7 +40,7 @@ describe("coerceDashPrefs", () => {
       filesShowIgnored: false,
       changesOnly: false,
       beltScale: 1.15,
-      dashView: "dashboard",
+      dashView: "inbox",
       needsYouOnly: false,
       showToolCalls: false,
       showCompactions: false,
@@ -123,7 +123,8 @@ describe("coerceDashPrefs", () => {
     expect(coerceDashPrefs({ changesOnly: "yes" }).changesOnly).toBe(false);
   });
 
-  it("keeps the dashboard tab to the three views, Dashboard by default", () => {
+  it("keeps the stored tab and defaults to the inbox", () => {
+    expect(coerceDashPrefs({ dashView: "inbox" }).dashView).toBe("inbox");
     expect(coerceDashPrefs({ dashView: "dashboard" }).dashView).toBe("dashboard");
     expect(coerceDashPrefs({ dashView: "crew" }).dashView).toBe("crew");
     expect(coerceDashPrefs({ dashView: "changes" }).dashView).toBe("changes");
@@ -189,7 +190,7 @@ describe("coerceDashPrefs", () => {
       filesShowIgnored: false,
       changesOnly: false,
       beltScale: 1.15,
-      dashView: "dashboard",
+      dashView: "inbox",
       needsYouOnly: false,
       showToolCalls: false,
       showCompactions: false,
@@ -217,7 +218,7 @@ describe("useDashPrefs", () => {
       filesShowIgnored: false,
       changesOnly: false,
       beltScale: 1.15,
-      dashView: "dashboard",
+      dashView: "inbox",
       needsYouOnly: false,
       showToolCalls: false,
       showCompactions: false,

@@ -399,3 +399,10 @@ export async function seedChangesOnly(page: Page): Promise<void> {
     if (window.localStorage.getItem(key) === null) window.localStorage.setItem(key, JSON.stringify({ changesOnly: true }));
   }, "pastor:dash-prefs:v1");
 }
+
+/** Opt into the workspace controls without changing a real fresh install or a remembered tab. */
+export async function seedDashboard(page: Page): Promise<void> {
+  await page.addInitScript((key) => {
+    if (localStorage.getItem(key) === null) localStorage.setItem(key, JSON.stringify({ dashView: "dashboard" }));
+  }, "pastor:dash-prefs:v1");
+}

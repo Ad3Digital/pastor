@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { en } from "@/lib/i18n/messages/en";
 
-import { installApiStub } from "./fixtures/api";
+import { installApiStub, seedDashboard } from "./fixtures/api";
 
 // THE TOP OF THE DASHBOARD, measured in a real engine (2026-10-07, "One control bar"). Under the
 // header: ONE line of state words with the needs-you switch at its right end, then ONE row holding
@@ -20,6 +20,7 @@ test.beforeEach(async ({ page }, testInfo) => {
   test.skip(testInfo.project.name.startsWith("states"), "the playground has no dashboard route");
   test.skip(testInfo.project.name === "app-tablet", "a phone-width case; the tablet run would repeat it");
   await installApiStub(page);
+  await seedDashboard(page);
 });
 
 const workspace = (page: Page) => page.getByRole("combobox", { name: en["home.workspaceFilter.aria"] });

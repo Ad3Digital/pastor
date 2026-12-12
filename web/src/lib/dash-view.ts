@@ -1,4 +1,5 @@
-// The dashboard's three views, one per footer tab (ADR 0085): Dashboard (every pane, grouped by
+// Next opens on the inbox, grouped by status. The other tabs keep the remembered
+// Dashboard (every pane, grouped by
 // workspace), Crew (the machines, drawn only when a crew is configured) and Changes (each workspace's
 // uncommitted changes). Each tab names what its list holds. The old Focus tab (ADR 0066, 0068) is now
 // a switch in the summary line, `DashPrefs.needsYouOnly`, and filters the Dashboard list.
@@ -17,7 +18,7 @@ import type { WorkspaceGroup } from "./pane-groups";
 import { needsYou } from "./triage";
 import type { AgentView } from "./types";
 
-export const DASH_VIEWS = ["dashboard", "crew", "changes"] as const;
+export const DASH_VIEWS = ["inbox", "dashboard", "crew", "changes"] as const;
 export type DashView = (typeof DASH_VIEWS)[number];
 
 /**
@@ -44,6 +45,7 @@ export function wasFocusView(raw: JsonValue | undefined): boolean {
  * configured: the route shows the Dashboard then and never overwrites the stored value.
  */
 export function coerceDashView(raw: JsonValue | undefined): DashView {
+  if (raw === undefined) return "inbox";
   return DASH_VIEWS.find((v) => v === raw) ?? "dashboard";
 }
 

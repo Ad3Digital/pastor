@@ -1,4 +1,4 @@
-import { TerminalSquare } from "lucide-react";
+import { ChevronRight, TerminalSquare } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { UnseenMark } from "@/components/ui/unseen-mark";
@@ -8,6 +8,8 @@ import { AgentIcon } from "@/components/agent-icon";
 import { PaneMeta } from "@/components/pane-meta";
 import { PaneHint } from "@/components/pane-hint";
 import { BranchLabel } from "@/components/ui/branch-label";
+import { timeAgoShort } from "@/lib/format";
+import { activityAt } from "@/lib/pane-order";
 import { paneGitHead } from "@/lib/git-head";
 import { paneCwdLine, paneName, panePlaceParts, soleTabName } from "@/lib/pane-name";
 import { statusLabel, statusLabelPast } from "@/lib/types";
@@ -59,7 +61,7 @@ interface AgentCardProps {
    * the card for the sections that mean "a human is required here" makes the shape itself carry the
    * signal — see a card, something wants you; all flat, nothing does.
    */
-  density?: "card" | "row";
+  density?: "card" | "row" | "inbox";
   /**
    * A finished pane the operator hasn't opened yet — see `isUnseen()` (lib/triage.ts). Only the
    * "Ready · unseen" section passes it; every other row leaves it at the default. Draws a small
@@ -107,13 +109,6 @@ interface RowLines {
 // as context — you read what the work is, then where it lives. Every other surface answers the same
 // two questions the same way round.
 //
-// The tile shrank with the same argument. At `size-9` it was a 36px column on every row of a list
-// where every row is the same agent, so it carried no information and pushed both lines 44px right.
-// At `size-4` it rides inline on line 1 as a mark beside the title, and the row's text starts
-// where the row starts. That is the SAME size and the same shell tile the pane header wears
-// (`agent-chat.tsx`), which is the other place the agent's mark stands beside a name — one size for
-// one role, so the two surfaces cannot drift apart.
-//
 // The two parts of line 2 render as separate spans on purpose: at 390px a joined string truncates
 // from the right, which would eat the tab and leave every row of a project reading the same nine
 // characters of its space. The space gives up width first and the tab takes what is left.
@@ -135,6 +130,107 @@ export function AgentCard({
   // Inert when `onHold` is undefined: every handler returns at once, the native context menu stays,
   // and no click is swallowed, so a row with no hold behaves exactly as it did.
   const hold = useLongPress(onHold);
+  const flat = density === "row";
+  return (
+    <button
+      id={id}
+      type="button"
+      onClick={(e) => onClick(e.currentTarget)}
+      {...hold}
+      // Both halves of a press: the pane's read starts on the finger landing, and the hold's timer
+      // arms on the same event.
+      onPointerDown={(e) => {
+        onPress?.();
+        hold.onPointerDown(e);
+      }}
+      data-glide-origin={glideKey === undefined ? undefined : "pane"}
+      data-glide-key={glideKey}
+      className={cn(
+        "w-full text-left transition-transform active:scale-[0.99]",
+        // A held row must not start iOS's selection loupe or touch callout: both end in a
+        // `pointercancel` that kills the hold timer (hooks/use-long-press.ts).
+        onHold && "select-none [-webkit-touch-callout:none]",
+        // No radius on a flat row, in ANY state. These sit in a `divide-y` list, and a rounded fill
+        // under a full-width straight hairline reads as a rendering fault — the corners pull away
+        // from a line that doesn't follow them. Corners belong to where the row sits, never to what
+        // it is doing, so a blocked flat row stays square too and takes a left rail instead.
+        (flat || density === "inbox") && "transition-colors hover:bg-muted/50 active:bg-muted",
+      )}
+    >
+      {density === "inbox" ? (
+        <InboxRow agent={agent} stale={stale} unseen={unseen} />
+      ) : (
+        <PaneRow
+          agent={agent}
+          flat={flat}
+          scope={scope}
+          statusStyle={statusStyle}
+          tint={tint}
+          stale={stale}
+          unseen={unseen}
+        />
+      )}
+    </button>
+  );
+}
+
+interface RowProps {
+  agent: AgentView;
+  unseen: boolean;
+  stale: boolean;
+}
+
+function InboxRow({ agent, unseen, stale }: RowProps) {
+  const name = paneName(agent);
+  const { space, tab } = panePlaceParts(agent);
+  const time = activityAt(agent);
+  const isShell = agent.kind === "shell";
+  return (
+    <div className={cn("flex min-h-16 items-center gap-3 px-3 py-2.5", stale && "opacity-50")}>
+      {isShell ? (
+        <span data-glide="tile" className="grid size-9 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground">
+          <TerminalSquare className="size-5" aria-hidden />
+        </span>
+      ) : (
+        <AgentIcon agent={agent.agent} className="size-9 text-sm" glide="tile" />
+      )}
+      <div className="min-w-0 flex-1">
+        <div data-slot="agent-row-title" className="flex items-center gap-2">
+          <span data-glide="name" className="truncate text-[16px]/5 font-semibold tracking-tight first-letter:uppercase">{name}</span>
+          <UnseenMark on={unseen} />
+        </div>
+        <div data-slot="agent-row-detail" className="mt-0.5 flex min-w-0 items-baseline gap-1.5 text-[13px]/4 text-muted-foreground">
+          <span className="truncate">{space}</span>
+          {tab && tab.text !== name && (
+            <>
+              <span aria-hidden>·</span>
+              <span className="max-w-[55%] truncate">{tab.text}</span>
+            </>
+          )}
+          <PaneMeta host={agent.host} session={agent.session} cache={agent.cache} className="max-w-[52%] overflow-hidden" />
+        </div>
+      </div>
+      <div className="flex shrink-0 items-center gap-2 text-xs tabular-nums text-muted-foreground">
+        {!isShell && (
+          <>
+            <StatusDot status={agent.status} surface="bg-card" glide="dot" />
+            <span className="sr-only">{stale ? statusLabelPast(agent.status) : statusLabel(agent.status)}</span>
+          </>
+        )}
+        {time > 0 ? timeAgoShort(time) : <ChevronRight className="size-4" aria-hidden />}
+      </div>
+    </div>
+  );
+}
+
+interface PaneRowProps extends RowProps {
+  flat: boolean;
+  tint: boolean;
+  scope: AgentCardProps["scope"];
+  statusStyle: AgentCardProps["statusStyle"];
+}
+
+function PaneRow({ agent, unseen, stale, flat, tint, scope, statusStyle }: PaneRowProps) {
   const isShell = agent.kind === "shell";
   const blocked = agent.status === "blocked";
   const inTab = scope === "tab";
@@ -158,7 +254,6 @@ export function AgentCard({
   // slot of its own and can't set this row's stated height. The hint is still on the pane screen,
   // which is where a sentence belongs.
   const inPlace = scope === "place";
-  const flat = density === "row";
   // ONE NAME, ONE PLACE (lib/pane-name.ts). Line 1 is what the pane is CALLED, on every row of
   // every list; line 2 is WHERE it sits. In a tab-scoped list the place is already established by
   // the space heading and the per-tab section above, so line 2 is the path instead — the one fact
@@ -214,199 +309,173 @@ export function AgentCard({
   const Shell = flat ? "div" : Card;
 
   return (
-    <button
-      id={id}
-      type="button"
-      onClick={(e) => onClick(e.currentTarget)}
-      {...hold}
-      // Both halves of a press: the pane's read starts on the finger landing, and the hold's timer
-      // arms on the same event.
-      onPointerDown={(e) => {
-        onPress?.();
-        hold.onPointerDown(e);
-      }}
-      data-glide-origin={glideKey === undefined ? undefined : "pane"}
-      data-glide-key={glideKey}
+    <Shell
       className={cn(
-        "w-full text-left transition-transform active:scale-[0.99]",
-        // A held row must not start iOS's selection loupe or touch callout: both end in a
-        // `pointercancel` that kills the hold timer (hooks/use-long-press.ts).
-        onHold && "select-none [-webkit-touch-callout:none]",
-        // No radius on a flat row, in ANY state. These sit in a `divide-y` list, and a rounded fill
-        // under a full-width straight hairline reads as a rendering fault — the corners pull away
-        // from a line that doesn't follow them. Corners belong to where the row sits, never to what
-        // it is doing, so a blocked flat row stays square too and takes a left rail instead.
-        flat && "transition-colors hover:bg-muted/50",
+        // 14px, the same as the card's own padding. A flat row now sits inside a 1px-bordered
+        // ListGroup, so its content lands on the same x as a card row's content BY CONSTRUCTION
+        // (14 + 1 on both sides) — the hand-computed 15px this replaced was faking exactly that
+        // alignment against a group that had no border to supply the 1px.
+        flat
+          ? "flex flex-row items-center gap-3 px-3.5 py-2.5"
+          : "flex-row items-center gap-3 rounded-xl px-3.5 py-3 shadow-sm",
+        // Every flat row states its own pitch — `py-0` because the height IS the statement, and
+        // the flat row's own `py-2.5` around two lines would make it 56px and the number would
+        // stop being a number. Was `inPlace`-only; keyed on `flat` now (2026-09-14) so an urgent
+        // row (`scope="herd"`, `density="row"`) gets the same 44px as a workspace-grouped one —
+        // the two are meant to read as the SAME kind of row (agent-list.tsx's urgent section).
+        flat && "h-11 py-0",
+        // The blocked TINT survives both treatments — it's the one cue that reads at a glance.
+        // A card sits in a gap list and already carries a border in every state, so it only
+        // recolours. A flat row sits in a divide-y list, where a four-sided edge would double the
+        // hairline — it used to take a 2px left rail instead, which read as the thick-left-border
+        // accent the design rules ban (removed 2026-09-14): status on a flat row is carried by the
+        // dot (`cornerDot`) and this tint alone, nothing on the edge.
+        blocked && (flat ? "bg-status-blocked/5" : "border-status-blocked/40 bg-status-blocked/5"),
+        tint && flat && blocked && "bg-status-blocked/10",
+        // The saved copy: dimmed as one piece, so no part of the row reads as live. Opacity only,
+        // so nothing moves when the live answer brings it back (DESIGN.md §2).
+        "transition-opacity",
+        stale && "opacity-50",
       )}
     >
-      <Shell
-        className={cn(
-          // 14px, the same as the card's own padding. A flat row now sits inside a 1px-bordered
-          // ListGroup, so its content lands on the same x as a card row's content BY CONSTRUCTION
-          // (14 + 1 on both sides) — the hand-computed 15px this replaced was faking exactly that
-          // alignment against a group that had no border to supply the 1px.
-          flat
-            ? "flex flex-row items-center gap-3 px-3.5 py-2.5"
-            : "flex-row items-center gap-3 rounded-xl px-3.5 py-3 shadow-sm",
-          // Every flat row states its own pitch — `py-0` because the height IS the statement, and
-          // the flat row's own `py-2.5` around two lines would make it 56px and the number would
-          // stop being a number. Was `inPlace`-only; keyed on `flat` now (2026-09-14) so an urgent
-          // row (`scope="herd"`, `density="row"`) gets the same 44px as a workspace-grouped one —
-          // the two are meant to read as the SAME kind of row (agent-list.tsx's urgent section).
-          flat && "h-11 py-0",
-          // The blocked TINT survives both treatments — it's the one cue that reads at a glance.
-          // A card sits in a gap list and already carries a border in every state, so it only
-          // recolours. A flat row sits in a divide-y list, where a four-sided edge would double the
-          // hairline — it used to take a 2px left rail instead, which read as the thick-left-border
-          // accent the design rules ban (removed 2026-09-14): status on a flat row is carried by the
-          // dot (`cornerDot`) and this tint alone, nothing on the edge.
-          blocked && (flat ? "bg-status-blocked/5" : "border-status-blocked/40 bg-status-blocked/5"),
-          tint && flat && blocked && "bg-status-blocked/10",
-          // The saved copy: dimmed as one piece, so no part of the row reads as live. Opacity only,
-          // so nothing moves when the live answer brings it back (DESIGN.md §2).
-          "transition-opacity",
-          stale && "opacity-50",
-        )}
-      >
-        <div className="min-w-0 flex-1">
-          {/* LINE 1 IS THE NAME, AND THE ADDRESS ENDS IT. The dot and the tile stay centred on the
-              row's own line box — neither has a baseline worth chasing — but the name and the
-              trailing meta share one, via `self-baseline` on each rather than `items-baseline` on
-              the row: CSS computes that baseline group only over the children that ask for it and
-              leaves the icons centred (`pane-meta.tsx`'s header explains the technique it borrows).
-              The meta is `flex-none` by way of `PaneMeta`'s own `shrink-0`, so it never yields
-              width before the name does, and it draws its own 12px box whether or not either chip
-              inside it has anything to say — an empty reading leaves its space rather than pulling
-              the row narrower (DESIGN.md §2). This closes the corner column's old fault: two fixed
-              slots stacked beside a one- or two-line row read as three rows on a phone (Altan's
-              phone feedback), and folding the address onto the name line answers it without losing
-              the "a slot with nothing to say still holds its place" guarantee the column had. */}
-          <div data-slot="agent-row-title" className="flex min-w-0 items-center gap-2">
-            {cornerDot && (
-              <StatusDot
-                status={agent.status}
-                // A hollow resting ring must be filled with the colour it actually sits on — a card
-                // is `--card`, a flat row is the page.
-                surface={flat ? "bg-background" : "bg-card"}
-                glide="dot"
-                // The shape is drawn in a 12px box; the row keeps the 10px slot the dot had.
-                className="-mx-px"
-              />
-            )}
-            {/* An avatar is a FRAME around someone else's artwork, not a shape that means
-                something, so this tile, the shell tile beside it and the same tile in
-                `agent-chat.tsx` are all framed at the house radius — a circle would crop the
-                artwork. Full-round stays RESERVED for things that are a circle in meaning: the
-                status dot above, the switch thumb, round icon buttons. */}
-            {/* The dot, the tile and the name are the three parts that fly into the pane header
-                when the row opens it (`data-glide`, lib/glide.ts); they mean nothing otherwise. */}
-            {isShell ? (
-              <div data-glide="tile" className="flex size-4 shrink-0 items-center justify-center rounded-sm border bg-muted">
-                <TerminalSquare className="size-2.5 text-muted-foreground" />
-              </div>
-            ) : (
-              <AgentIcon agent={agent.agent} className="size-4" glide="tile" />
-            )}
-            {/* No longer `flex-1`: that let the name claim the whole line, which pushed the unseen
-                dot all the way to the far end, beside the meta, instead of beside the NAME. It now
-                sizes to its own text and only `min-w-0` lets it truncate below that — the dot still
-                sits right after whatever survives the truncation. `PaneMeta`'s own `ml-auto` is what
-                claims the row's spare width now, so it still lands at the end. */}
-            <span data-glide="name" className="min-w-0 truncate self-baseline font-medium">
-              {primary}
-            </span>
-            {/* A finished pane you haven't opened yet: the square (ui/unseen-mark.tsx). Right after
-                the name, never before it, and its slot is reserved on a flat row so the name
-                truncates at one width whether the mark is drawn or not. */}
-            <UnseenMark on={unseen} reserve={flat} className="ml-2" />
-            <PaneMeta
-              host={agent.host}
-              cache={agent.cache}
-              session={agent.session}
-              className="ml-auto self-baseline"
+      <div className="min-w-0 flex-1">
+        {/* LINE 1 IS THE NAME, AND THE ADDRESS ENDS IT. The dot and the tile stay centred on the
+            row's own line box — neither has a baseline worth chasing — but the name and the
+            trailing meta share one, via `self-baseline` on each rather than `items-baseline` on
+            the row: CSS computes that baseline group only over the children that ask for it and
+            leaves the icons centred (`pane-meta.tsx`'s header explains the technique it borrows).
+            The meta is `flex-none` by way of `PaneMeta`'s own `shrink-0`, so it never yields
+            width before the name does, and it draws its own 12px box whether or not either chip
+            inside it has anything to say — an empty reading leaves its space rather than pulling
+            the row narrower (DESIGN.md §2). This closes the corner column's old fault: two fixed
+            slots stacked beside a one- or two-line row read as three rows on a phone (Altan's
+            phone feedback), and folding the address onto the name line answers it without losing
+            the "a slot with nothing to say still holds its place" guarantee the column had. */}
+        <div data-slot="agent-row-title" className="flex min-w-0 items-center gap-2">
+          {cornerDot && (
+            <StatusDot
+              status={agent.status}
+              // A hollow resting ring must be filled with the colour it actually sits on — a card
+              // is `--card`, a flat row is the page.
+              surface={flat ? "bg-background" : "bg-card"}
+              glide="dot"
+              // The shape is drawn in a 12px box; the row keeps the 10px slot the dot had.
+              className="-mx-px"
             />
-          </div>
-
-          {/* Only rendered when there's something to say — a pane with neither a tab nor a name of
-              its own is a one-line row. A workspace-grouped row is the exception: its slot is
-              always there, holding the tab's name or its position — UNLESS neither is available,
-              which skips the slot outright and centres the name in the 44px row instead. */}
-          {!skipBlankSlot && (inPlace || hasRest || head !== null) && (
-            <div
-              data-slot="agent-row-detail"
-              className={cn(
-                "flex min-w-0 items-baseline gap-1 text-xs text-muted-foreground",
-                // 16px whatever is in it, which is the slot half of the stated height above —
-                // keyed on `flat` for the same reason the height above is.
-                flat && "h-4 items-center",
-              )}
-            >
-              {head !== null && (
-                <>
-                  <BranchLabel head={head} className={cn("shrink", hasRest && "max-w-[78%]")} />
-                  {hasRest && (
-                    // Two facts side by side rather than one containing the other, so a middot, not
-                    // the place's own crumb.
-                    <span className="shrink-0 text-muted-foreground/60" aria-hidden>
-                      ·
-                    </span>
-                  )}
-                </>
-              )}
-              {inPlace && lines.tailPositional && detailTail !== null ? (
-                // The unnamed tab's position, a shade lighter than an ordinary tab name so it never
-                // reads as one.
-                <span className="min-w-0 flex-1 truncate text-muted-foreground/70">
-                  {detailTail}
-                </span>
-              ) : (
-                <>
-                  {/* Both runs of the address are plainly muted — line 2 is one fact in two parts,
-                      and weighting either half turns it back into a competition with line 1. The
-                      space gives up width first; the tab takes the rest. A positional tail (`tab
-                      2`) takes the same shade-lighter ink here as it does alone above. */}
-                  {detailLead !== null && (
-                    <span className="min-w-0 shrink truncate">{detailLead}</span>
-                  )}
-                  {detailLead !== null && detailTail !== null && (
-                    // The place's own separator, the same glyph the joined form uses (PLACE_SEP): a
-                    // crumb, because a space CONTAINS a tab. A middot would read as two peers.
-                    <span className="shrink-0 text-muted-foreground/60" aria-hidden>
-                      ›
-                    </span>
-                  )}
-                  {detailTail !== null && (
-                    <span
-                      className={cn(
-                        "min-w-0 flex-1 truncate",
-                        lines.tailMono && "font-mono",
-                        lines.tailPositional && "text-muted-foreground/70",
-                      )}
-                    >
-                      {detailTail}
-                    </span>
-                  )}
-                </>
-              )}
-            </div>
           )}
-
-          {/* The bridge's own sentence about this pane, when it sent one — text, never a branch
-              (components/pane-hint.tsx). It changes nothing about the row: a hinted pane is still a
-              shell, still sorts where an unknown status sorts, and still opens the same view.
-              Withheld on any flat row, whose height is stated; see `flat` above. */}
-          {!flat && <PaneHint hint={agent.hint} />}
+          {/* An avatar is a FRAME around someone else's artwork, not a shape that means
+              something, so this tile, the shell tile beside it and the same tile in
+              `agent-chat.tsx` are all framed at the house radius — a circle would crop the
+              artwork. Full-round stays RESERVED for things that are a circle in meaning: the
+              status dot above, the switch thumb, round icon buttons. */}
+          {/* The dot, the tile and the name are the three parts that fly into the pane header
+              when the row opens it (`data-glide`, lib/glide.ts); they mean nothing otherwise. */}
+          {isShell ? (
+            <div data-glide="tile" className="flex size-4 shrink-0 items-center justify-center rounded-sm border bg-muted">
+              <TerminalSquare className="size-2.5 text-muted-foreground" />
+            </div>
+          ) : (
+            <AgentIcon agent={agent.agent} className="size-4" glide="tile" />
+          )}
+          {/* No longer `flex-1`: that let the name claim the whole line, which pushed the unseen
+              dot all the way to the far end, beside the meta, instead of beside the NAME. It now
+              sizes to its own text and only `min-w-0` lets it truncate below that — the dot still
+              sits right after whatever survives the truncation. `PaneMeta`'s own `ml-auto` is what
+              claims the row's spare width now, so it still lands at the end. */}
+          <span data-glide="name" className="min-w-0 truncate self-baseline font-medium">
+            {primary}
+          </span>
+          {/* A finished pane you haven't opened yet: the square (ui/unseen-mark.tsx). Right after
+              the name, never before it, and its slot is reserved on a flat row so the name
+              truncates at one width whether the mark is drawn or not. */}
+          <UnseenMark on={unseen} reserve={flat} className="ml-2" />
+          <PaneMeta
+            host={agent.host}
+            cache={agent.cache}
+            session={agent.session}
+            className="ml-auto self-baseline"
+          />
         </div>
 
-        {isShell ? (
-          <ShellBadge />
-        ) : cornerDot ? (
-          /* The mark lives on line 1 and is aria-hidden; give SR users the word. */
-          <span className="sr-only">{stale ? statusLabelPast(agent.status) : statusLabel(agent.status)}</span>
-        ) : (
-          <StatusBadge status={agent.status} past={stale} />
+        {/* Only rendered when there's something to say — a pane with neither a tab nor a name of
+            its own is a one-line row. A workspace-grouped row is the exception: its slot is
+            always there, holding the tab's name or its position — UNLESS neither is available,
+            which skips the slot outright and centres the name in the 44px row instead. */}
+        {!skipBlankSlot && (inPlace || hasRest || head !== null) && (
+          <div
+            data-slot="agent-row-detail"
+            className={cn(
+              "flex min-w-0 items-baseline gap-1 text-xs text-muted-foreground",
+              // 16px whatever is in it, which is the slot half of the stated height above —
+              // keyed on `flat` for the same reason the height above is.
+              flat && "h-4 items-center",
+            )}
+          >
+            {head !== null && (
+              <>
+                <BranchLabel head={head} className={cn("shrink", hasRest && "max-w-[78%]")} />
+                {hasRest && (
+                  // Two facts side by side rather than one containing the other, so a middot, not
+                  // the place's own crumb.
+                  <span className="shrink-0 text-muted-foreground/60" aria-hidden>
+                    ·
+                  </span>
+                )}
+              </>
+            )}
+            {inPlace && lines.tailPositional && detailTail !== null ? (
+              // The unnamed tab's position, a shade lighter than an ordinary tab name so it never
+              // reads as one.
+              <span className="min-w-0 flex-1 truncate text-muted-foreground/70">
+                {detailTail}
+              </span>
+            ) : (
+              <>
+                {/* Both runs of the address are plainly muted — line 2 is one fact in two parts,
+                    and weighting either half turns it back into a competition with line 1. The
+                    space gives up width first; the tab takes the rest. A positional tail (`tab
+                    2`) takes the same shade-lighter ink here as it does alone above. */}
+                {detailLead !== null && (
+                  <span className="min-w-0 shrink truncate">{detailLead}</span>
+                )}
+                {detailLead !== null && detailTail !== null && (
+                  // The place's own separator, the same glyph the joined form uses (PLACE_SEP): a
+                  // crumb, because a space CONTAINS a tab. A middot would read as two peers.
+                  <span className="shrink-0 text-muted-foreground/60" aria-hidden>
+                    ›
+                  </span>
+                )}
+                {detailTail !== null && (
+                  <span
+                    className={cn(
+                      "min-w-0 flex-1 truncate",
+                      lines.tailMono && "font-mono",
+                      lines.tailPositional && "text-muted-foreground/70",
+                    )}
+                  >
+                    {detailTail}
+                  </span>
+                )}
+              </>
+            )}
+          </div>
         )}
-      </Shell>
-    </button>
+
+        {/* The bridge's own sentence about this pane, when it sent one — text, never a branch
+            (components/pane-hint.tsx). It changes nothing about the row: a hinted pane is still a
+            shell, still sorts where an unknown status sorts, and still opens the same view.
+            Withheld on any flat row, whose height is stated; see `flat` above. */}
+        {!flat && <PaneHint hint={agent.hint} />}
+      </div>
+
+      {isShell ? (
+        <ShellBadge />
+      ) : cornerDot ? (
+        /* The mark lives on line 1 and is aria-hidden; give SR users the word. */
+        <span className="sr-only">{stale ? statusLabelPast(agent.status) : statusLabel(agent.status)}</span>
+      ) : (
+        <StatusBadge status={agent.status} past={stale} />
+      )}
+    </Shell>
   );
 }

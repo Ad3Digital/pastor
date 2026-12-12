@@ -44,7 +44,13 @@ function ViewportStamp() {
   return <div className="font-mono text-[10px] text-muted-foreground/70">{label}</div>;
 }
 
-export function BuildStamp({ className, version = BUILD.version }: { className?: string; version?: string }) {
+interface BuildStampProps {
+  className?: string;
+  version?: string;
+  updatesOnly?: boolean;
+}
+
+export function BuildStamp({ className, version = BUILD.version, updatesOnly = false }: BuildStampProps) {
   useLocale();
   const serverBuild = useServerBuild();
   const [updating, setUpdating] = useState(false);
@@ -71,6 +77,7 @@ export function BuildStamp({ className, version = BUILD.version }: { className?:
   }, []);
 
   const stale = isStaleBuild(BUILD.id, serverBuild);
+  if (updatesOnly && !stale) return null;
 
   function update() {
     // Hand off to the SW update flow: force a check, then let the new worker activate and reload us
@@ -89,15 +96,15 @@ export function BuildStamp({ className, version = BUILD.version }: { className?:
       {/* Monospaced because the label carries the git hash — the operator reads it character by
           character against a `git log`, which is the one thing a proportional face makes harder.
           The bare semver in alpha-bar.tsx is chrome and wears the UI face; this is not. */}
-      <span className="font-mono">{buildLabel()}</span>
+      {!updatesOnly && <span className="font-mono">{buildLabel()}</span>}
       {stale && (
         <>
-          {" · "}
+          {!updatesOnly && " · "}
           <button
             type="button"
             onClick={update}
             disabled={updating}
-            className="font-medium text-status-working underline underline-offset-2 disabled:no-underline disabled:opacity-70"
+            className="min-h-11 text-sm font-medium text-primary underline underline-offset-2 disabled:no-underline disabled:opacity-70"
           >
             {updating ? (
               <span className="inline-flex items-center gap-1 align-middle">
@@ -110,7 +117,7 @@ export function BuildStamp({ className, version = BUILD.version }: { className?:
           </button>
         </>
       )}
-      {isDevVersion(version) && <ViewportStamp />}
+      {!updatesOnly && isDevVersion(version) && <ViewportStamp />}
     </div>
   );
 }

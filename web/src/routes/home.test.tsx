@@ -52,6 +52,12 @@ const homeData = (snap: Partial<SnapshotResponse>, scope: HomeData["scope"] = {}
   authError: false,
 });
 
+function renderDashboard(data: HomeData, initialPath?: string) {
+  const key = "pastor:dash-prefs:v1";
+  if (localStorage.getItem(key) === null) localStorage.setItem(key, JSON.stringify({ dashView: "dashboard" }));
+  return renderHome(data, initialPath);
+}
+
 function renderHome(data: HomeData, initialPath?: string) {
   const router = createMemoryRouter(
     [
@@ -114,14 +120,14 @@ const packed = () =>
 
 describe("the dashboard on ONE machine is untouched", () => {
   it("renders no host switcher and no host chip anywhere", async () => {
-    renderHome(solo());
+    renderDashboard(solo());
     await settled();
     expect(screen.queryByRole("button", { name: /switch host/i })).not.toBeInTheDocument();
     expect(screen.queryAllByLabelText(/host:/i)).toHaveLength(0);
   });
 
   it("opens a pane at today's bare URL — no `?h=` is ever produced", async () => {
-    const router = renderHome(solo());
+    const router = renderDashboard(solo());
     await settled();
     // The row's own text is just its name and its tab now — "webapp" only names the workspace
     // heading (and its Spaces chip), so the row is found through its group instead.
@@ -133,7 +139,7 @@ describe("the dashboard on ONE machine is untouched", () => {
 
 describe("the dashboard across machines", () => {
   it("grows a host switcher beside the session switcher, and keeps ONE herd list", async () => {
-    renderHome(packed());
+    renderDashboard(packed());
     expect(await screen.findByRole("button", { name: /switch host/i })).toBeInTheDocument();
     // Sessions are per-host: the switcher offers this host's, not a flat merge of both "default"s.
     // Three buttons now, not two — "All sessions" leads the list. It is not a session and does not
@@ -148,7 +154,7 @@ describe("the dashboard across machines", () => {
   });
 
   it("labels each row with its machine — a label, never a split", async () => {
-    renderHome(packed());
+    renderDashboard(packed());
     await settled();
     expect(screen.getAllByLabelText("Host: bluefin").length).toBeGreaterThan(0);
     expect(screen.getAllByLabelText("Host: workshop").length).toBeGreaterThan(0);
@@ -160,7 +166,7 @@ describe("the dashboard across machines", () => {
   it("opens a PEER's row addressed to the peer, not to the machine the URL points at", async () => {
     // The unforgivable failure this milestone exists to prevent: `w1:p1` exists on both machines, and
     // the merged list shows both. Tapping the peer's must not open the lead's identically-named pane.
-    const router = renderHome(packed());
+    const router = renderDashboard(packed());
     await settled();
     const [peerRow] = rowsOf(groupSection("moonward"));
     await userEvent.click(peerRow!);
@@ -168,7 +174,7 @@ describe("the dashboard across machines", () => {
   });
 
   it("opens the LEAD's row with no host param — absent still means the lead", async () => {
-    const router = renderHome(packed());
+    const router = renderDashboard(packed());
     await settled();
     const [leadRow] = rowsOf(groupSection("webapp"));
     await userEvent.click(leadRow!);
@@ -187,7 +193,7 @@ describe("the space navigator on a crew, addressed at a peer (#209)", () => {
   it("gives the peer's own space its recency and blocked dot on ?h=<peer>", async () => {
     const peerWorkspace = fixtureCrewWorkspaces.find((w) => w.host === "workshop")!;
     const peerTabs = fixtureCrewTabs.filter((t) => t.host === "workshop");
-    renderHome(
+    renderDashboard(
       homeData(
         {
           agents: fixtureCrewAgents,
@@ -235,7 +241,7 @@ const packedWithQuietPeer = () =>
 
 describe("a machine going quiet does not hide what is on it", () => {
   it("keeps the unreachable host's blocked pane in its workspace group, labelled — never dropped or demoted", async () => {
-    renderHome(packedWithQuietPeer());
+    renderDashboard(packedWithQuietPeer());
     await settled();
     // The peer's blocked row is present in its own workspace group, still carries its host label,
     // and the group heading still lights up for it — never silently demoted.
@@ -248,7 +254,7 @@ describe("a machine going quiet does not hide what is on it", () => {
   });
 
   it("raises no app-wide connection chrome — the lead answered, so the phone is not offline", async () => {
-    renderHome(packedWithQuietPeer());
+    renderDashboard(packedWithQuietPeer());
     await settled();
     // Tier 1's copy, none of which belongs to a peer outage.
     expect(screen.queryByText(/not connected/i)).not.toBeInTheDocument();
@@ -264,26 +270,26 @@ describe("a machine going quiet does not hide what is on it", () => {
 
 describe("the crew line in the dashboard footer", () => {
   it("is absent on a solo install — the footer keeps its shipped shape", async () => {
-    renderHome(solo());
+    renderDashboard(solo());
     await settled();
     expect(screen.queryByLabelText(/open the crew overview/i)).not.toBeInTheDocument();
   });
 
   it("names the roster from the snapshot alone — no second fetch to caption a footer", async () => {
-    renderHome(packed());
+    renderDashboard(packed());
     const link = await screen.findByLabelText(/open the crew overview/i);
     expect(link).toHaveTextContent(/3 machines/i);
     expect(link).toHaveTextContent(/2 reachable/i);
   });
 
   it("navigates to the census, carrying the scope's host so back lands where you were", async () => {
-    const router = renderHome(homeData({ agents: fixtureCrewAgents, servers: fixtureServers }, { host: "workshop" }));
+    const router = renderDashboard(homeData({ agents: fixtureCrewAgents, servers: fixtureServers }, { host: "workshop" }));
     await userEvent.click(await screen.findByLabelText(/open the crew overview/i));
     await waitFor(() => expect(url(router)).toBe("/crew?h=workshop"));
   });
 
   it("omits `?h=` when the scope is the lead — a bare path, exactly like every other helper", async () => {
-    const router = renderHome(packed());
+    const router = renderDashboard(packed());
     await userEvent.click(await screen.findByLabelText(/open the crew overview/i));
     await waitFor(() => expect(url(router)).toBe("/crew"));
   });
@@ -320,13 +326,13 @@ describe("the dashboard across sessions", () => {
   it("renders BOTH colliding rows, not one recycled row", async () => {
     // A React key of `paneId` alone silently collapses these two — or worse, recycles one element
     // for the other between polls, so the card you are looking at acquires the other row's onClick.
-    renderHome(widened(), "/?all=1");
+    renderDashboard(widened(), "/?all=1");
     await settled();
     expect(rows().length).toBe(2);
   });
 
   it("marks the row that is NOT in the primary session, and only that one", async () => {
-    renderHome(widened(), "/?all=1");
+    renderDashboard(widened(), "/?all=1");
     await settled();
     expect(screen.getByLabelText("In session: work")).toBeInTheDocument();
     // The primary needs no mark: an absent `?s=` already means it.
@@ -336,14 +342,14 @@ describe("the dashboard across sessions", () => {
   it("opens each row in its OWN session", async () => {
     // THE GUARD, end to end. Both rows say `w1:p1`; the one from `work` must carry `?s=work`, and
     // the primary one must carry no session param at all — today's bare url.
-    const router = renderHome(widened(), "/?all=1");
+    const router = renderDashboard(widened(), "/?all=1");
     await settled();
     await userEvent.click(rows()[1]!);
     expect(url(router)).toBe("/pane/w1%3Ap1?s=work");
   });
 
   it("opens the primary row at today's bare url", async () => {
-    const router = renderHome(widened(), "/?all=1");
+    const router = renderDashboard(widened(), "/?all=1");
     await settled();
     await userEvent.click(rows()[0]!);
     expect(url(router)).toBe("/pane/w1%3Ap1");
@@ -354,7 +360,7 @@ describe("the dashboard across sessions", () => {
     // keys by `(host, workspaceId)` with no session in it — so an unfiltered widened body would
     // paint the `work` session's panes onto the ambient space of the same number and count them
     // twice. One row per workspace, never one per (workspace × session).
-    renderHome(widened(), "/?all=1");
+    renderDashboard(widened(), "/?all=1");
     await settled();
     expect(screen.getAllByLabelText(/1 pane/i).length).toBe(1);
   });
@@ -368,8 +374,34 @@ describe("the dashboard's footer (ADR 0066, ADR 0085)", () => {
   const needsSwitch = () => screen.getByRole("button", NEEDS);
   const stored = () => JSON.parse(localStorage.getItem("pastor:dash-prefs:v1")!);
 
-  it("opens on Dashboard, with every workspace listed and the switch off", async () => {
+  it("opens Agents on a new phone and remembers a switch to the project list", async () => {
     renderHome(solo());
+    await screen.findByRole("searchbox", { name: "Find an agent or project" });
+    expect(tab(/^Agents/)).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Agents");
+    expect(screen.queryByRole("combobox", { name: "Workspace" })).toBeNull();
+    await userEvent.click(tab(/^Dashboard/));
+    await settled();
+    expect(stored().dashView).toBe("dashboard");
+    await userEvent.click(tab(/^Agents/));
+    expect(stored().dashView).toBe("inbox");
+    expect(screen.getByRole("searchbox")).toBeInTheDocument();
+  });
+
+  it("shares the attention filter and keeps the tabs separate", async () => {
+    renderHome(solo());
+    await screen.findByRole("searchbox");
+    await userEvent.click(needsSwitch());
+    expect(screen.queryByRole("button", { name: /codex logo/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /claude logo/ })).toBeVisible();
+    await userEvent.click(tab(/^Dashboard/));
+    await settled();
+    expect(needsSwitch()).toHaveAttribute("aria-pressed", "true");
+    expect(stored().needsYouOnly).toBe(true);
+  });
+
+  it("returns to Dashboard, with every workspace listed and the switch off", async () => {
+    renderDashboard(solo());
     await settled();
     expect(tab(/^Dashboard/)).toHaveAttribute("aria-current", "page");
     expect(needsSwitch()).toHaveAttribute("aria-pressed", "false");
@@ -377,21 +409,23 @@ describe("the dashboard's footer (ADR 0066, ADR 0085)", () => {
     expect(screen.getByRole("heading", { name: "pastor" })).toBeInTheDocument();
   });
 
-  it("a solo Pastor has two tabs, Dashboard and Files, and no Crew", async () => {
-    renderHome(solo());
+  it("a solo Pastor has Agents, Dashboard and Files", async () => {
+    renderDashboard(solo());
     await settled();
-    expect(tabNames()).toHaveLength(2);
+    expect(tabNames()).toHaveLength(3);
+    expect(tab(/^Agents/)).toBeInTheDocument();
     expect(tab(/^Dashboard/)).toBeInTheDocument();
     expect(tab(/^Files$/)).toBeInTheDocument();
     expect(within(footer()).queryByRole("button", { name: /^Crew/ })).not.toBeInTheDocument();
   });
 
-  it("a crew has three: Crew, Dashboard, Files, in that order, and Dashboard stays the default", async () => {
-    renderHome(packed());
+  it("a crew adds its tab before Agents and remembers Dashboard", async () => {
+    renderDashboard(packed());
     await settled();
     // The word is the tab's one truncated line; the mark and its screen-reader text sit beside it.
     expect(within(footer()).getAllByRole("button").map((b) => b.querySelector("span.truncate")?.textContent)).toEqual([
       "Crew",
+      "Agents",
       "Dashboard",
       "Files",
     ]);
@@ -399,7 +433,7 @@ describe("the dashboard's footer (ADR 0066, ADR 0085)", () => {
   });
 
   it("the Crew tab mounts its body only while it is selected", async () => {
-    renderHome(packed());
+    renderDashboard(packed());
     await settled();
     expect(screen.queryByTestId("crew-tab")).not.toBeInTheDocument();
     await userEvent.click(tab(/^Crew$/));
@@ -413,7 +447,7 @@ describe("the dashboard's footer (ADR 0066, ADR 0085)", () => {
   it("the Crew tab draws none of the pane chrome: no space strip, no summary line, no Pinned group", async () => {
     const data = packed();
     setPinned(data.agents[0]!, true, data.agents);
-    renderHome(data);
+    renderDashboard(data);
     await settled();
     // The Dashboard has all three, so the absence below is the tab's doing and not the fixture's.
     expect(screen.getByRole("combobox", { name: "Workspace" })).toBeInTheDocument();
@@ -438,13 +472,13 @@ describe("the dashboard's footer (ADR 0066, ADR 0085)", () => {
 
   it("the Crew tab still draws its body when the crew has no pane anywhere", async () => {
     localStorage.setItem("pastor:dash-prefs:v1", JSON.stringify({ dashView: "crew" }));
-    renderHome(homeData({ servers: fixtureServers, sessions: [] }));
+    renderDashboard(homeData({ servers: fixtureServers, sessions: [] }));
     expect(await screen.findByTestId("crew-tab")).toBeInTheDocument();
   });
 
   it("a stored crew tab with no crew shows the Dashboard and leaves the stored value alone", async () => {
     localStorage.setItem("pastor:dash-prefs:v1", JSON.stringify({ dashView: "crew" }));
-    renderHome(solo());
+    renderDashboard(solo());
     await settled();
     expect(tab(/^Dashboard/)).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("heading", { name: "webapp" })).toBeInTheDocument();
@@ -455,7 +489,7 @@ describe("the dashboard's footer (ADR 0066, ADR 0085)", () => {
     // "focus" is the tab's name since ADR 0068; "needs" and "attention" are the names before it.
     for (const old of ["focus", "needs", "attention"]) {
       localStorage.setItem("pastor:dash-prefs:v1", JSON.stringify({ dashView: old }));
-      renderHome(solo());
+      renderDashboard(solo());
       await settled();
       expect(tab(/^Dashboard/)).toHaveAttribute("aria-current", "page");
       expect(needsSwitch()).toHaveAttribute("aria-pressed", "true");
@@ -467,17 +501,18 @@ describe("the dashboard's footer (ADR 0066, ADR 0085)", () => {
 
   it("opens on the Dashboard when a device's stored tab was the old Panes", async () => {
     localStorage.setItem("pastor:dash-prefs:v1", JSON.stringify({ dashView: "panes" }));
-    renderHome(solo());
+    renderDashboard(solo());
     await settled();
     expect(tab(/^Dashboard/)).toHaveAttribute("aria-current", "page");
     expect(needsSwitch()).toHaveAttribute("aria-pressed", "false");
   });
 
-  it("marks the Dashboard tab with the count of blocked panes, and only that tab", async () => {
-    renderHome(solo());
+  it("marks the Agents tab with the count of blocked panes, and only that tab", async () => {
+    renderDashboard(solo());
     await settled();
-    expect(tab(/^Dashboard/)).toHaveAccessibleName("Dashboard, 1 blocked");
-    expect(tab(/^Dashboard/).querySelector('[data-slot="tab-badge"]')).toHaveTextContent("1");
+    expect(tab(/^Agents/)).toHaveAccessibleName("Agents, 1 blocked");
+    expect(tab(/^Agents/).querySelector('[data-slot="tab-badge"]')).toHaveTextContent("1");
+    expect(tab(/^Dashboard/)).toHaveAccessibleName("Dashboard");
     expect(tab(/^Files$/)).toHaveTextContent(/^Files$/);
   });
 
@@ -489,38 +524,38 @@ describe("the dashboard's footer (ADR 0066, ADR 0085)", () => {
   const quiet = fixtureAgents.map((a) => ({ ...a, status: "working" as const }));
 
   it("counts only the blocked panes when finished-unseen ones are there too", async () => {
-    renderHome(withAgents([fixtureAgents[0]!, unseen]));
+    renderDashboard(withAgents([fixtureAgents[0]!, unseen]));
     await settled();
-    expect(tab(/^Dashboard/)).toHaveAccessibleName("Dashboard, 1 blocked");
-    expect(tab(/^Dashboard/).querySelector('[data-slot="tab-dot"]')).toBeNull();
+    expect(tab(/^Agents/)).toHaveAccessibleName("Agents, 1 blocked");
+    expect(tab(/^Agents/).querySelector('[data-slot="tab-dot"]')).toBeNull();
   });
 
   it("shows the quiet dot and no number when only finished-unseen panes wait", async () => {
-    renderHome(withAgents([quiet[0]!, unseen]));
+    renderDashboard(withAgents([quiet[0]!, unseen]));
     await settled();
-    expect(tab(/^Dashboard/)).toHaveAccessibleName("Dashboard, finished panes unseen");
-    expect(tab(/^Dashboard/).querySelector('[data-slot="tab-dot"]')).not.toBeNull();
-    expect(tab(/^Dashboard/).querySelector('[data-slot="tab-badge"]')).toBeNull();
+    expect(tab(/^Agents/)).toHaveAccessibleName("Agents, finished panes unseen");
+    expect(tab(/^Agents/).querySelector('[data-slot="tab-dot"]')).not.toBeNull();
+    expect(tab(/^Agents/).querySelector('[data-slot="tab-badge"]')).toBeNull();
   });
 
   it("marks nothing when no pane is blocked or unseen", async () => {
-    renderHome(withAgents(quiet));
+    renderDashboard(withAgents(quiet));
     await settled();
-    expect(tab(/^Dashboard/)).toHaveAccessibleName("Dashboard");
-    expect(tab(/^Dashboard/).querySelector('[data-slot="tab-dot"], [data-slot="tab-badge"]')).toBeNull();
+    expect(tab(/^Agents/)).toHaveAccessibleName("Agents");
+    expect(tab(/^Agents/).querySelector('[data-slot="tab-dot"], [data-slot="tab-badge"]')).toBeNull();
   });
 
-  it("keeps the mark on the Dashboard tab with the switch on, and on Files", async () => {
-    renderHome(solo());
+  it("keeps the mark on the Agents tab with the switch on, and on Files", async () => {
+    renderDashboard(solo());
     await settled();
     await userEvent.click(needsSwitch());
-    expect(tab(/^Dashboard/)).toHaveAccessibleName("Dashboard, 1 blocked");
+    expect(tab(/^Agents/)).toHaveAccessibleName("Agents, 1 blocked");
     await userEvent.click(tab(/^Files$/));
-    expect(tab(/^Dashboard/)).toHaveAccessibleName("Dashboard, 1 blocked");
+    expect(tab(/^Agents/)).toHaveAccessibleName("Agents, 1 blocked");
   });
 
   it("the switch drops the quiet workspace, keeps the heading's full counts, and is remembered", async () => {
-    renderHome(solo());
+    renderDashboard(solo());
     await settled();
     await userEvent.click(needsSwitch());
     expect(needsSwitch()).toHaveAttribute("aria-pressed", "true");
@@ -532,7 +567,7 @@ describe("the dashboard's footer (ADR 0066, ADR 0085)", () => {
     expect(stored().needsYouOnly).toBe(true);
     // A new mount reads it back.
     cleanup();
-    renderHome(solo());
+    renderDashboard(solo());
     await settled();
     expect(needsSwitch()).toHaveAttribute("aria-pressed", "true");
     expect(screen.queryByRole("heading", { name: "pastor" })).not.toBeInTheDocument();
@@ -544,7 +579,7 @@ describe("the dashboard's footer (ADR 0066, ADR 0085)", () => {
 
   it("the switch with nothing urgent shows the all-clear line and no list", async () => {
     const calm = fixtureAgents.map((a) => Object.assign(structuredClone(a), { status: "working" as const }));
-    renderHome(homeData({ agents: calm, shellPanes: fixtureShellPanes, sessions: fixtureSessions }));
+    renderDashboard(homeData({ agents: calm, shellPanes: fixtureShellPanes, sessions: fixtureSessions }));
     await settled();
     await userEvent.click(needsSwitch());
     expect(screen.getByText("Nothing needs you")).toBeInTheDocument();
@@ -553,7 +588,7 @@ describe("the dashboard's footer (ADR 0066, ADR 0085)", () => {
   });
 
   it("the order select stays in the control row in both states", async () => {
-    renderHome(solo());
+    renderDashboard(solo());
     await settled();
     expect(screen.getByRole("combobox", { name: "Pane order" })).toBeInTheDocument();
     await userEvent.click(needsSwitch());
@@ -561,7 +596,7 @@ describe("the dashboard's footer (ADR 0066, ADR 0085)", () => {
   });
 
   it("the workspace select shows one workspace alone, and the choice is remembered", async () => {
-    renderHome(solo());
+    renderDashboard(solo());
     const select = await settled();
     expect(select).toHaveValue("all");
     expect(within(select).getAllByRole("option").map((o) => o.textContent)).toEqual([
@@ -575,7 +610,7 @@ describe("the dashboard's footer (ADR 0066, ADR 0085)", () => {
     expect(stored().isolatedSpace).toEqual(expect.stringContaining("pastor"));
     // A new mount reads it back, and "All workspaces" clears it.
     cleanup();
-    renderHome(solo());
+    renderDashboard(solo());
     const again = await settled();
     expect(within(again).getByRole("option", { name: /^pastor/ })).toHaveProperty("selected", true);
     expect(screen.queryByRole("heading", { name: "webapp" })).not.toBeInTheDocument();
@@ -585,7 +620,7 @@ describe("the dashboard's footer (ADR 0066, ADR 0085)", () => {
   });
 
   it("the order select changes the list to one ranked list, and the choice is remembered", async () => {
-    renderHome(solo());
+    renderDashboard(solo());
     await settled();
     const order = screen.getByRole("combobox", { name: "Pane order" });
     expect(within(order).getAllByRole("option").map((o) => o.textContent)).toEqual(["Place", "Activity", "Cache"]);
@@ -594,13 +629,13 @@ describe("the dashboard's footer (ADR 0066, ADR 0085)", () => {
     expect(screen.getByRole("heading", { name: /^Newest first/ })).toBeInTheDocument();
     expect(stored().paneOrder).toBe("activity");
     cleanup();
-    renderHome(solo());
+    renderDashboard(solo());
     await settled();
     expect(screen.getByRole("combobox", { name: "Pane order" })).toHaveValue("activity");
   });
 
   it("the summary words and the switch share one row, above the two selects", async () => {
-    renderHome(solo());
+    renderDashboard(solo());
     const workspace = await settled();
     const summary = screen.getByRole("button", { name: /need you/i });
     const order = screen.getByRole("combobox", { name: "Pane order" });
@@ -613,7 +648,7 @@ describe("the dashboard's footer (ADR 0066, ADR 0085)", () => {
   });
 
   it("the launch strip, the Spaces navigator and the pin hint show only while the switch is off", async () => {
-    renderHome(solo());
+    renderDashboard(solo());
     await settled();
     expect(screen.getByRole("heading", { name: /^Spaces/ })).toBeInTheDocument();
     expect(screen.getByText(/pin it here/)).toBeInTheDocument();
@@ -625,7 +660,7 @@ describe("the dashboard's footer (ADR 0066, ADR 0085)", () => {
   });
 
   it("Files draws no switch, and keeps an invisible slot so the summary line does not jump", async () => {
-    renderHome(packed());
+    renderDashboard(packed());
     await settled();
     await userEvent.click(tab(/^Files$/));
     expect(screen.queryByRole("button", NEEDS)).not.toBeInTheDocument();
@@ -633,7 +668,7 @@ describe("the dashboard's footer (ADR 0066, ADR 0085)", () => {
   });
 
   it("Crew draws no switch and no slot at all: it lists machines, so the summary line is not there to jump", async () => {
-    renderHome(packed());
+    renderDashboard(packed());
     await settled();
     await userEvent.click(tab(/^Crew$/));
     expect(screen.queryByRole("button", NEEDS)).not.toBeInTheDocument();
@@ -644,7 +679,7 @@ describe("the dashboard's footer (ADR 0066, ADR 0085)", () => {
     server.use(
       http.get(/\/api\/workspace\/w2\/changes/, () => HttpResponse.json({ workspaceId: "w2", available: false, reason: "no-folder" })),
     );
-    const router = renderHome(solo());
+    const router = renderDashboard(solo());
     await settled();
     await userEvent.click(tab(/^Files$/));
     const list = await screen.findByRole("list", { name: "Changes by workspace" });
@@ -665,7 +700,7 @@ describe("the dashboard on a saved copy", () => {
   const REFUSAL = "Saved copy. Reconnect to make changes.";
 
   it("a row's hold opens the sheet with a note in place of Rename, Focus and Close", async () => {
-    renderHome(saved());
+    renderDashboard(saved());
     await settled();
     const [row] = rowsOf(groupSection("webapp"));
     fireEvent.contextMenu(row!);
@@ -675,7 +710,7 @@ describe("the dashboard on a saved copy", () => {
   });
 
   it("the same hold on a live herd still offers Rename and Close", async () => {
-    renderHome(solo());
+    renderDashboard(solo());
     await settled();
     const [row] = rowsOf(groupSection("webapp"));
     fireEvent.contextMenu(row!);
@@ -691,7 +726,7 @@ describe("the dashboard on a saved copy", () => {
         return HttpResponse.json({ ok: false, error: "no" });
       }),
     );
-    renderHome(saved());
+    renderDashboard(saved());
     await settled();
     await userEvent.click(screen.getByRole("button", { name: "New tab in webapp" }));
     expect(await screen.findByText(REFUSAL)).toBeInTheDocument();

@@ -20,6 +20,7 @@ import { useFrozenRanks } from "@/hooks/use-frozen-ranks";
 import { showsPinHint, usePinHintRetired } from "@/lib/pin-hint";
 import type { Scope } from "@/lib/scope";
 import { tabCreateKey } from "@/hooks/use-spaces";
+import { AgentInbox } from "./agent-inbox";
 import { AgentCard } from "./agent-card";
 import { PinHint } from "./pin-hint";
 import { WorkspaceNewTab } from "./workspace-new-tab";
@@ -28,6 +29,8 @@ import { cn } from "@/lib/utils";
 import { useLocale } from "@/hooks/use-locale";
 
 interface AgentListProps {
+  inbox?: boolean;
+  onShowSpaces?: () => void;
   agents: AgentView[];
   /**
    * Bare shell panes. They join their own workspace's group, after that tab's agents — a shell is a
@@ -246,6 +249,8 @@ function revealElement(el: HTMLElement): void {
 // Pinned group under the summary line, and leaves its workspace group, so it is still listed once.
 // It moves when the operator pins or unpins it, and never because of a state.
 export function AgentList({
+  inbox = false,
+  onShowSpaces,
   agents,
   shellPanes = NO_PANES,
   bridge,
@@ -378,8 +383,6 @@ export function AgentList({
   // pane by where it sits, and the urgent sections that used to pull a pane to the top broke exactly
   // that. Urgency is a MARK now, never a position: a full-row wash, a lit heading, a lit chip, and
   // the one summary line. Push and the badge carry the alarm; this screen answers "where".
-  const all = triage(agents);
-  const attention = all.filter((s) => ATTENTION.has(s.key) && s.agents.length > 0);
   const groups = groupPanesByWorkspace(agents, shellPanes, { order: "fixed", tabs, servers });
   if (groups.length === 0) return null;
   // A stale key (a workspace since closed) filters nothing: an isolation nobody can see is dropped.
@@ -394,11 +397,6 @@ export function AgentList({
   const shown = isolatedGroup
     ? [isolatedGroup]
     : groups.filter((g) => !hiddenSet.has(workspacePrefKey(g)) && !machineHidden.has(groupHost(g)));
-  const strip = stripEntries(groups, machineHidden, isolatedGroup?.key);
-  const allClear = attention.length === 0;
-  // THE PINNED GROUP (ADR 0070). Drawn from EVERY workspace, before isolate and hide apply, and never
-  // through the needs-you switch: a pin means "always show me this one", and the summary line above
-  // still says what needs you. Place order, so no state moves a pinned row.
   const isPinned = pinMatcher(pins);
   const ranked = order !== "place";
   // A pinned pane ranks inside Pinned and leads the list (ADR 0071 point 7). Place order passes an
@@ -406,16 +404,57 @@ export function AgentList({
   const pinned = inRankOrder(pinnedRows(groups, isPinned), ranks);
   // The first urgent pane in DISPLAY order: in Pinned when a pinned pane needs you, else in the first
   // workspace holding an urgent pane, which then is not pinned and so is still in its group.
-  const pinnedUrgent = pinned.some((p) => ATTENTION.has(bucketOf(p)));
-  const firstUrgent = groups.find((g) => urgentCount(g) > 0);
-  // What the body draws. Needs you narrows the rows, a pinned pane leaves its group, and a group left
-  // empty is dropped; the group itself rides along whole, so its heading keeps counting every pane
-  // (lib/dash-view.ts).
   const drawn = shownGroups(shown, needsYouOnly, isPinned);
   // THE RANKED LIST (ADR 0071, rule 2 of "The dashboard takes the setting"): Activity and Cache fold
   // the workspace groups into one list. The filters above (needs you, isolate, hide, hidden machines,
   // pins) have already run, so they decide WHICH rows and never their order; shells are in these
   // groups already and are ranked with everything else, as in the switcher.
+  const row = (a: AgentView, scope: "place" | "herd" = "place") => (
+    <AgentCard
+      key={paneRowKey(a)}
+      id={rowDomId(paneRowKey(a))}
+      agent={a}
+      onClick={(el) => onOpen(a, el)}
+      glideKey={glideKeyOf?.(a)}
+      onPress={onPress && (() => onPress(a))}
+      onHold={onHold && (() => onHold(a))}
+      scope={scope}
+      statusStyle="dot"
+      density={inbox ? "inbox" : "row"}
+      unseen={bucketOf(a) === "ready"}
+      tint
+      stale={stale}
+    />
+  );
+
+  if (inbox) {
+    return (
+      <AgentInbox
+        headingId={SUMMARY_ID}
+        pinned={pinned}
+        panes={drawn.flatMap((group) => group.rows)}
+        needsYouOnly={needsYouOnly}
+        onNeedsYouOnlyChange={onNeedsYouOnlyChange}
+        onOpen={onOpen}
+        renderRow={(pane) => row(pane, "herd")}
+        hidden={shown.length < groups.length}
+        onShowSpaces={onShowSpaces}
+      />
+    );
+  }
+
+  const all = triage(agents);
+  const attention = all.filter((s) => ATTENTION.has(s.key) && s.agents.length > 0);
+  const strip = stripEntries(groups, machineHidden, isolatedGroup?.key);
+  const allClear = attention.length === 0;
+  // THE PINNED GROUP (ADR 0070). Drawn from EVERY workspace, before isolate and hide apply, and never
+  // through the needs-you switch: a pin means "always show me this one", and the summary line above
+  // still says what needs you. Place order, so no state moves a pinned row.
+  const pinnedUrgent = pinned.some((p) => ATTENTION.has(bucketOf(p)));
+  const firstUrgent = groups.find((g) => urgentCount(g) > 0);
+  // What the body draws. Needs you narrows the rows, a pinned pane leaves its group, and a group left
+  // empty is dropped; the group itself rides along whole, so its heading keeps counting every pane
+  // (lib/dash-view.ts).
   const rankedRows = ranked && !renderBody ? inRankOrder(drawn.flatMap((d) => d.rows), ranks) : NO_PANES;
   const firstUrgentRow = rankedRows.find((p) => ATTENTION.has(bucketOf(p)));
   const jumpTo = (g: WorkspaceGroup) => {
@@ -484,24 +523,6 @@ export function AgentList({
   // A pinned row is the same 44px row at `scope="herd"`: it sits outside its workspace heading, so
   // line 2 names the place (`space › tab`). Same tap, same scope (`onOpen` resolves it from the pane),
   // same hold.
-  const row = (a: AgentView, scope: "place" | "herd" = "place") => (
-    <AgentCard
-      key={paneRowKey(a)}
-      id={rowDomId(paneRowKey(a))}
-      agent={a}
-      onClick={(el) => onOpen(a, el)}
-      glideKey={glideKeyOf?.(a)}
-      onPress={onPress && (() => onPress(a))}
-      onHold={onHold && (() => onHold(a))}
-      scope={scope}
-      statusStyle="dot"
-      density="row"
-      unseen={bucketOf(a) === "ready"}
-      tint
-      stale={stale}
-    />
-  );
-
   const summary = (
     <StatusSummaryLine
       id={SUMMARY_ID}
