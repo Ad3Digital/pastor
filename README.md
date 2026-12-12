@@ -34,6 +34,13 @@ a toda hora, com estes acréscimos:
 - **Em português do Brasil.** O app segue o idioma do celular, e o instalador e os comandos do
   dia a dia (`start`, `status`, `pair`, `update`) falam português no terminal.
 
+## Compilar a prévia
+
+`VITE_PASTOR_BUNDLED_LOCALE=pt bun run build` inclui o português na abertura. Os outros
+idiomas são baixados quando usados. Sem essa variável, o idioma incluído é o inglês.
+A seleção feita no celular tem prioridade. Use `VITE_PASTOR_NEXT_COMMAND=1` somente se
+o PC tiver o atalho `pastor-next` apontado para a instância da prévia.
+
 ## Instalar no Windows
 
 Você precisa do Windows 11, do [Herdr](https://herdr.dev) e do [Tailscale](https://tailscale.com),

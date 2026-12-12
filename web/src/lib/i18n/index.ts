@@ -1,6 +1,7 @@
 import { hasDocument } from "../env";
-import { DEFAULT_LOCALE, isLocale, type Locale } from "./locale";
-import { en, type Dictionary, type MessageKey } from "./messages/en";
+import { alternate, bundled, DEFAULT_LOCALE } from "@/lib/i18n/bundled";
+import { isLocale, type Locale } from "./locale";
+import type { Dictionary, MessageKey } from "./messages/en";
 import { interpolate, type TemplateVars } from "./template";
 import { reloadOnChunkError } from "../chunk-reload";
 
@@ -14,17 +15,16 @@ import { reloadOnChunkError } from "../chunk-reload";
 //
 // Two things are different from the theme, and both come from the bundles being LAZY:
 //
-//   1. English is the only dictionary in the main chunk. Every other locale arrives through a
-//      dynamic import, so `t()` has to answer correctly during the gap — it serves English, and the
-//      screen re-renders into the translation when the bundle lands. A missing translation is never
-//      a blank label.
+//   1. The shell contains one dictionary. During another locale's dynamic import
+//      the bundled dictionary fills the gap, keeping every label readable.
 //   2. The snapshot therefore carries a `revision` counter as well as the locale name. The arrival
 //      of a dictionary changes no locale name, but every rendered string just changed, so it must
-//      still notify. Without the counter the app would sit in English until something else
+//      still notify. Without the counter the app would show the fallback until something else
 //      re-rendered it.
 
 export type { Locale } from "./locale";
-export { LOCALES, DEFAULT_LOCALE, isLocale, type LocaleOption } from "./locale";
+export { DEFAULT_LOCALE };
+export { LOCALES, isLocale, type LocaleOption } from "./locale";
 export type { MessageKey, Messages, Dictionary } from "./messages/en";
 
 export type { TemplateVars } from "./template";
@@ -41,10 +41,9 @@ export type PluralKey = PluralBaseOf<MessageKey>;
 
 const STORAGE_KEY = "pastor:locale:v1";
 
-/** Every non-English bundle, behind a dynamic import so it is a separate chunk. Adding a locale is
- *  a row here plus a row in `LOCALES` — the exhaustive `Record` makes forgetting this one an
- *  error. */
+// Resolve the bundled dictionary at build time. Only the other languages need chunks.
 const LOADERS = {
+  ...alternate,
   de: async () => (await import("./messages/de")).de,
   es: async () => (await import("./messages/es")).es,
   ko: async () => (await import("./messages/ko")).ko,
@@ -54,7 +53,6 @@ const LOADERS = {
   ru: async () => (await import("./messages/ru")).ru,
   it: async () => (await import("./messages/it")).it,
   fr: async () => (await import("./messages/fr")).fr,
-  pt: async () => (await import("./messages/pt")).pt,
   tr: async () => (await import("./messages/tr")).tr,
 } satisfies Record<Exclude<Locale, typeof DEFAULT_LOCALE>, () => Promise<Dictionary>>;
 
@@ -124,8 +122,6 @@ function notify(locale: Locale): void {
   for (const listener of listeners) listener();
 }
 
-/** Kick (or join) the load of a locale's bundle. English is already here; a failed import leaves
- *  English serving, which is exactly the degraded state the fallback exists for. */
 async function fetchDictionary(locale: Exclude<Locale, typeof DEFAULT_LOCALE>): Promise<void> {
   try {
     const dictionary = await reloadOnChunkError(LOADERS[locale]);
@@ -134,7 +130,7 @@ async function fetchDictionary(locale: Exclude<Locale, typeof DEFAULT_LOCALE>): 
     // the app in German because the German chunk finally arrived.
     if (state.locale === locale) notify(locale);
   } catch {
-    // Swallowed on purpose: `t()` keeps answering in English and the UI stays usable offline.
+    // Swallowed on purpose: `t()` uses the bundled dictionary and the UI stays usable offline.
   }
 }
 
@@ -150,9 +146,9 @@ function ensureDictionary(locale: Locale): Promise<void> {
   return load;
 }
 
-/** The dictionary `t()` is actually reading: the active locale's if it has landed, else English. */
-function activeDictionary(): Dictionary | typeof en {
-  return loaded.get(state.locale) ?? en;
+/** The dictionary `t()` is actually reading: the requested language if loaded, else the bundled one. */
+function activeDictionary(): Dictionary {
+  return loaded.get(state.locale) ?? bundled;
 }
 
 /** The locale whose grammar matches the strings being served — see `activeDictionary`. Plural
@@ -227,7 +223,7 @@ export function whenLocaleReady(locale: Locale = state.locale): Promise<void> {
   return ensureDictionary(locale);
 }
 
-// Boot: honour the persisted choice. A non-English pin starts its fetch here, at module load,
+// Boot: honour the persisted choice. Another language starts its fetch here, at module load,
 // rather than waiting for the first component to ask.
 applyDocumentLang(state.locale);
 void ensureDictionary(state.locale);

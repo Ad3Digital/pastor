@@ -72,7 +72,7 @@ addPlugins([
 precacheAndRoute(PRECACHE_MANIFEST);
 
 // Language choices are independent of the offline app shell. Keep every route,
-// but only download a dictionary when this device uses it. The built-in English
+// but only download a dictionary when this device uses it. The built-in language
 // fallback also covers switching to a new language while offline.
 const LANGUAGE_CACHE = `pastor-languages:${MOUNT}`;
 const languagePaths = new Set(languages.values());

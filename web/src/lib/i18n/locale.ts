@@ -6,9 +6,6 @@
 
 export type Locale = "en" | "de" | "es" | "ko" | "ja" | "zh" | "zh-TW" | "ru" | "it" | "fr" | "pt" | "tr";
 
-/** What Pastor falls back to: the source-of-truth dictionary, always present in the main chunk. */
-export const DEFAULT_LOCALE = "en" satisfies Locale;
-
 export interface LocaleOption {
   readonly code: Locale;
   /** The language's name IN that language — a selector row is read by someone who cannot yet read

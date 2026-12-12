@@ -372,7 +372,12 @@ export default defineConfig({
     mountReadyShellPlugin,
   ],
   resolve: {
-    alias: { "@": resolve(import.meta.dirname, "src") },
+    alias: {
+      // An explicit alias keeps a second, statically imported dictionary out of the shell.
+      "@/lib/i18n/bundled": resolve(import.meta.dirname,
+        process.env.VITE_PASTOR_BUNDLED_LOCALE === "pt" ? "src/lib/i18n/bundled-pt.ts" : "src/lib/i18n/bundled.ts"),
+      "@": resolve(import.meta.dirname, "src"),
+    },
   },
   // THE SPEECH WORKER IS A CLASSIC SCRIPT UNDER `stt/` (ADR 0096 Decision 8). Classic, an IIFE,
   // because it loads the vendored glue with `importScripts`. Under `stt/`, because the bridge gives
