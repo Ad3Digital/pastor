@@ -103,7 +103,7 @@ export function subscribeBody(
 }
 
 export function pushSupported(): boolean {
-  return "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  return Boolean(navigator.serviceWorker && window.PushManager && window.Notification);
 }
 
 function urlB64ToUint8Array(base64: string): Uint8Array<ArrayBuffer> {
@@ -132,6 +132,14 @@ export function keysMatch(existing: ArrayBuffer | null | undefined, serverKey: U
 export async function enablePush(): Promise<EnableResult> {
   if (!pushSupported()) return { ok: false, reason: "unsupported" };
   if (!window.isSecureContext) return { ok: false, reason: "insecure" };
+  // WebKit requires a direct tap. Registering a worker or fetching config first can
+  // lose the gesture. The switch has already checked availability before this tap.
+  if (Notification.permission === "denied") return { ok: false, reason: "denied" };
+  if (Notification.permission !== "granted") {
+    const perm = await pushOperation(Notification.requestPermission());
+    if (perm === "denied") return { ok: false, reason: "denied" };
+    if (perm !== "granted") return { ok: false };
+  }
 
   // Under the mount, with the mount as scope (ADR 0052): the registration scope is what the manifest
   // scope and every notification target are resolved against, so a worker registered at the origin
@@ -140,12 +148,6 @@ export async function enablePush(): Promise<EnableResult> {
   const reg = await pushOperation(navigator.serviceWorker.ready);
   const cfg = await fetchConfig();
   if (!cfg.push || !cfg.vapidPublicKey) return { ok: false, reason: "server-off" };
-  if (Notification.permission === "denied") return { ok: false, reason: "denied" };
-  if (Notification.permission !== "granted") {
-    const perm = await pushOperation(Notification.requestPermission());
-    if (perm !== "granted") return { ok: false, reason: "denied" };
-  }
-
   const serverKey = urlB64ToUint8Array(cfg.vapidPublicKey);
   let sub = await pushOperation(reg.pushManager.getSubscription());
   // A stale subscription bound to a rotated (or otherwise different) VAPID key would keep receiving
@@ -167,6 +169,25 @@ export async function enablePush(): Promise<EnableResult> {
   rememberEndpoint(body.endpoint);
   setUserDisabled(false);
   return { ok: true };
+}
+
+/** Exercise the installed worker and OS notification surface on this device only. */
+export async function previewPush(): Promise<void> {
+  if (!pushSupported() || Notification.permission !== "granted" || isPushDisabledByUser()) {
+    throw new Error(t("settings.push.reason.denied"));
+  }
+  const reg = await pushOperation(navigator.serviceWorker.getRegistration());
+  const sub = reg && await pushOperation(reg.pushManager.getSubscription());
+  if (!reg || !sub || sub.endpoint !== rememberedEndpoint()) {
+    throw new Error(t("settings.push.reason.default"));
+  }
+  await pushOperation(reg.showNotification("Pastor Next", {
+    body: t("settings.push.testBody"),
+    tag: "pastor-next-test",
+    icon: mounted("/notification-icon-192x192.png"),
+    badge: mounted("/badge-96x96.png"),
+    data: { target: "alerts" },
+  }));
 }
 
 // Unsubscribe this device and remember the choice. This is the case the server-side prune DOES
@@ -196,7 +217,7 @@ export async function getPushState(): Promise<PushState> {
   try {
     const reg = await pushOperation(navigator.serviceWorker.getRegistration());
     const sub = reg ? await pushOperation(reg.pushManager.getSubscription()) : null;
-    subscribed = sub !== null && sub.endpoint === rememberedEndpoint();
+    subscribed = Notification.permission === "granted" && sub !== null && sub.endpoint === rememberedEndpoint();
   } catch {
     /* ignore — treat as not subscribed */
   }

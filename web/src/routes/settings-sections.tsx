@@ -19,7 +19,7 @@ import { LanguageControl } from "@/components/language-control";
 import { NotifyPrefsControl } from "@/components/notify-prefs-control";
 import { PaneOrderControl } from "@/components/pane-order-control";
 import { PairedDevices } from "@/components/paired-devices";
-import { PushControl, usePushAvailability } from "@/components/push-control";
+import { PushControl } from "@/components/push-control";
 import { SnoozeControl } from "@/components/snooze-control";
 import { ThemeControl } from "@/components/theme-control";
 import { CompactionsControl } from "@/components/compactions-control";
@@ -157,21 +157,12 @@ export function SettingsVoiceModelRoute() {
 
 export function SettingsAlertsRoute() {
   const root = useOptionalRootData();
-  const availability = usePushAvailability();
   return (
     <SettingsPage title="settings.section.alerts.title">
-      <PushControl />
-      {/* Mounted while push state is still UNKNOWN, and only removed once we positively learn the
-          bridge has no VAPID keys. Gating on truthiness instead inserted ~400px into the middle of
-          the page one frame late, shoving everything below it down. These two are bridge-wide
-          settings — which transitions notify, and quiet hours — so they are meaningful whatever
-          this particular device's push status turns out to be. */}
-      {availability !== "server-off" && (
-        <>
-          <NotifyPrefsControl />
-          <SnoozeControl snoozedUntil={root?.snoozedUntil ?? null} />
-        </>
-      )}
+      <PushControl>
+        <NotifyPrefsControl />
+        <SnoozeControl snoozedUntil={root?.snoozedUntil ?? null} />
+      </PushControl>
     </SettingsPage>
   );
 }

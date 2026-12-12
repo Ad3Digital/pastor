@@ -419,7 +419,7 @@ optional dependency during the build:
 ```bash
 pastor push-keys     # 1. generate + write the VAPID keys
 pastor restart       # 2. Pastor reads them at start
-#                      3. on your phone: Settings → Alerts
+#                      3. tap the bell on the phone and allow notifications
 ```
 
 The `push-keys` command generates the keypair and writes `PASTOR_VAPID_PUBLIC` and
@@ -450,13 +450,20 @@ and preserves the current keys.
 > `bash scripts/pastor-ctl.sh push-keys` directly instead. The wrapper script passes the command
 > directly to the binary.
 
-Test the delivery path across all subscribed devices:
+The bell also opens **Settings → Alerts**. On iPhone and iPad with iOS 16.4 or later, use
+**Share → Add to Home Screen** and open the new icon before pairing. If the current browser
+does not offer that action, use Safari. Permission requires a tap in the installed web app.
+[WebKit explains how Home Screen notifications work](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/).
+
+**Test on this device** displays a local notification. This checks the worker and local
+permissions. For delivery over the network, put the phone in the background and have an agent
+wait for input beyond the debounce interval. The following CLI test reaches **every** subscriber.
 
 ```bash
 pastor push-test                     # or: push-test "Title" "Body"
 ```
 
-Delivery takes one to two seconds. If the command reports push is disabled, restart the service so
+Delivery depends on the push service, connectivity and system settings. If the command reports push is disabled, restart the service so
 it loads the generated keys. If it reports no subscribed devices, complete step 3 in the phone
 browser.
 
@@ -466,8 +473,10 @@ certificates) or an external reverse proxy terminating TLS
 HTTP setups (`PASTOR_SERVE_MODE=http`) lack a secure context, and the browser disables the
 subscription controls in Settings.
 
-Pastor sends notifications when an agent enters the **blocked** or **done** state, placing the agent
-message in the body. Selecting the notification navigates directly to that agent in the web UI.
+Agent alerts name the workspace and deep-link to the relevant pane. WebKit requires each delivered
+push to produce a visible notification. Apple subscriptions therefore receive visible notifications
+even in the foreground and skip silent retractions. Other browsers can retract a resolved alert.
+In-app notices still work when a device cannot use Web Push.
 
 ### Which alerts Pastor sends
 

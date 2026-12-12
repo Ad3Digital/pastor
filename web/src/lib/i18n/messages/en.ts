@@ -71,7 +71,7 @@ export const en = {
   "settings.install.title": "Install the app",
   "settings.install.description": "Add Pastor to your home screen — full screen, its own icon.",
   "settings.install.button": "Install",
-  "settings.install.iosHint": "On an iPhone or iPad, install from the browser's share sheet: tap Share, then \"Add to Home Screen\".",
+  "settings.install.iosHint": "On iPhone or iPad with iOS 16.4 or later, tap Share → Add to Home Screen. If Brave or Chrome lacks this option, use Safari. Open the new icon and tap the bell after pairing.",
   "settings.harnessBar.title": "Harness shortcuts",
   "settings.harnessBar.description": "A row of the running agent's own commands above the keys.",
   "settings.beltSize.title": "Action belt size",
@@ -97,6 +97,9 @@ export const en = {
   // --- settings.push ---
   "settings.push.title": "Push notifications",
   "settings.push.description": "Get a notification when an agent needs you.",
+  "settings.push.test": "Test on this device",
+  "settings.push.testBody": "Pastor alerts will appear here.",
+  "settings.push.sent": "Local test sent only to this device.",
   "settings.push.reason.insecure": "Push needs an HTTPS connection.",
   "settings.push.reason.serverOff": "Push isn't configured on the bridge (no VAPID keys).",
   "settings.push.reason.denied":
@@ -111,7 +114,7 @@ export const en = {
     "The bridge has no VAPID keys configured, so push is disabled server-side.",
   "settings.push.availability.denied":
     "Notifications are blocked for this site. Re-enable them in your browser settings.",
-  "settings.push.availability.unsupported": "This browser doesn't support push notifications.",
+  "settings.push.availability.unsupported": "This browser doesn't support push notifications here. You still get in-app alerts while Pastor is open.",
 
   // --- settings.notify ---
   "settings.notify.title": "Notify when",

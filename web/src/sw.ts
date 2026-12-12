@@ -277,7 +277,7 @@ async function handlePush(event: PushEvent): Promise<void> {
   const decision = decidePush(payload, await anyVisibleClient(), templates);
   if (decision.kind === "suppress") return; // a visible Pastor tab already surfaces it in-app
   if (decision.kind === "clear") {
-    // Retraction: close the slot and show nothing. Chrome's silent-push budget tolerates this.
+    // Only services that support retractions receive these. Apple gets visible pushes only.
     const stale = await self.registration.getNotifications({ tag: decision.tag });
     for (const n of stale) n.close();
     return;

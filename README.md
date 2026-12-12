@@ -1,4 +1,10 @@
-# Pastor
+# Pastor Next
+
+Esta prévia fica na branch `feat/pastor-next`. A versão estável continua na `main`.
+Os instaladores de versões publicadas abaixo seguem o canal estável. Se você recebeu o link
+privado da prévia, abra esse endereço no celular. Em uma instalação lado a lado com o atalho
+`pastor-next`, use `pastor-next pair` para gerar o código no PC. Os aparelhos da versão
+estável precisam de um pareamento próprio na prévia.
 
 <p align="center">
   <img src="assets/social-card.png" alt="O cajado do Pastor ao lado do nome Pastor e da frase: seus agentes de IA, no seu celular." width="640">
@@ -130,7 +136,9 @@ No macOS não há binário pronto neste fork: instale como plugin do Herdr (acim
 
 ## Usar pelo celular
 
-- **Iniciar um agente.** No Painel, toque em **+ Novo → Agente**, escolha um programa instalado
+- **Encontrar um agente.** Em **Agentes**, pesquise pelo nome ou projeto. **Pendentes**
+  mostra o que precisa da sua atenção. Entre em **Espaços** para navegar por projeto.
+- **Iniciar um agente.** Em **Agentes**, toque em **+ Novo → Agente**, escolha um programa instalado
   no PC, confira a pasta e toque em **Iniciar**. Você também pode abrir outra aba no mesmo espaço.
 - **Ver as cores.** Use **Terminal** no topo da conversa para ver a tela original. Toque em
   **Chat** para voltar ao histórico. O Chat preserva as cores que o agente grava na saída dos
@@ -145,6 +153,28 @@ No macOS não há binário pronto neste fork: instale como plugin do Herdr (acim
 
 Ao escolher o ChatGPT, o Pastor envia a gravação à OpenAI usando o login do Codex no PC.
 O Whistle também permite transcrever no próprio celular. Veja [as opções de voz](docs/voice-and-push.md).
+
+## Receber avisos no celular
+
+1. Abra o link HTTPS do seu Pastor. No **iPhone ou iPad a partir do iOS 16.4**, toque em
+   **Compartilhar → Adicionar à Tela de Início**. Se faltar essa opção no Brave ou Chrome,
+   adicione pelo Safari. Abra o Pastor pelo ícone antes de parear.
+   [Guia do WebKit para apps da Tela de Início](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/).
+2. No **Android**, abra pelo Brave ou Chrome em uma aba normal. Confira as permissões de
+   notificação do navegador no Android e [as permissões do site no Chrome](https://support.google.com/chrome/answer/3220216?co=GENIE.Platform%3DAndroid&hl=pt-br).
+3. Após parear, toque no **sino → Avisos neste aparelho** e permita as notificações.
+   **Testar neste aparelho** mostra um aviso local. Para testar a entrega pela rede,
+   deixe o PC ligado e conectado, ponha o Pastor em segundo plano e espere um agente pedir
+   sua atenção. O navegador e o sistema controlam a entrega e o que aparece na tela bloqueada.
+4. **Precisa de você** e **Atualizações do app** começam ativos. Habilite **Resposta pronta**
+   se quiser um aviso ao fim da tarefa. Os tipos e o horário silencioso valem para todos os
+   aparelhos inscritos no mesmo computador. Cada pessoa ativa ou desativa o recebimento
+   no próprio aparelho. Sem suporte a Web Push, os avisos internos continuam com o Pastor aberto.
+
+Se a tela pedir para ativar o envio no computador, execute `pastor push-keys` uma vez e depois
+`pastor restart` no terminal. Siga os comandos mostrados no celular para uma prévia lado a lado.
+Em uma turma, cada aluno deve parear com o próprio computador. O código de pareamento dá acesso
+aos agentes daquele computador e os alertas podem mostrar nomes de projetos.
 
 ## Ligação ao vivo: fale com o Codex pelo celular
 

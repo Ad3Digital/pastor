@@ -77,6 +77,9 @@ export const de: Dictionary = {
   // --- settings.push ---
   "settings.push.title": "Push-Benachrichtigungen",
   "settings.push.description": "Benachrichtigung empfangen, wenn ein Agent Eingaben erfordert.",
+  "settings.push.test": "Auf diesem Gerät testen",
+  "settings.push.testBody": "Hier erscheinen deine Pastor-Benachrichtigungen.",
+  "settings.push.sent": "Lokaler Test nur an dieses Gerät gesendet.",
   "settings.push.reason.insecure": "Push erfordert eine HTTPS-Verbindung.",
   "settings.push.reason.serverOff": "Push ist auf der Bridge nicht konfiguriert (keine VAPID-Schlüssel).",
   "settings.push.reason.denied":

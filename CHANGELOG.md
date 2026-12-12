@@ -22,6 +22,7 @@ install. Check the result with `pastor version`. The phone app updates itself wi
 - **Start agents in the Herdr app from your phone.** New spaces and tabs run independent terminals and keep the desktop layout intact.
 - **Voice Memos become editable drafts.** Choose Transcribe audio from Attach, or dictate into an existing reply. File imports always wait for review.
 - **Pastor Next opens a searchable inbox on your phone.** Pinned agents, requests, unread replies, active work and shells share one list. The workspace filters have their own tab, and New stays in the footer clear of the last conversation.
+- **Turn on browser alerts from the bell and test them on this phone.** An iPhone home-screen guide, local test and translated in-app notices cover installed and ordinary tabs. Permission requests require a tap. Apple receives visible alerts only.
 
 ### Changed
 

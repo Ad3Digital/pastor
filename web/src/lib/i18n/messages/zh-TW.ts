@@ -76,6 +76,9 @@ export const zhTW: Dictionary = {
   // --- settings.push ---
   "settings.push.title": "推播通知",
   "settings.push.description": "在 Agent 需要介入時接收通知。",
+  "settings.push.test": "在此裝置上測試",
+  "settings.push.testBody": "Pastor 通知將顯示在這裡。",
+  "settings.push.sent": "測試通知僅傳送到此裝置。",
   "settings.push.reason.insecure": "推播功能需要 HTTPS 連線。",
   "settings.push.reason.serverOff": "Bridge 未設定推播服務（缺少 VAPID 金鑰）。",
   "settings.push.reason.denied": "通知權限已被拒絕，請在瀏覽器設定中啟用。",

@@ -101,11 +101,7 @@ export function RootLayout() {
   // The history the tab has walked, for the Files breadcrumb's pop (lib/nav-trail.ts).
   useNavTrail();
   useAgentTransitions(data.agents, paneId ?? null);
-  // THE PUSH RACE. `usePushSetup` can raise the browser's permission prompt on its own, behind the
-  // tour's backdrop, so it waits until the tour has decided it is not showing. "pending" is what
-  // makes this correct rather than racy: a child's effect runs before the parent's, but the state it
-  // sets is not visible to the parent's effect in the same commit, so a `paused` that started false
-  // would fire the prompt before `TourHost` had decided anything.
+  // Hold subscription renewal until the tour has finished its own push setup.
   const [tourDecision, setTourDecision] = useState<"pending" | "open" | "closed">("pending");
   usePushSetup(tourDecision !== "closed");
 
@@ -149,7 +145,7 @@ export function RootLayout() {
       {/* The first-launch tour, and the one component on this shelf that usually renders nothing. It
           is the GATE as well as the sheet: it reads the per-device store, opens once on the first
           real snapshot, marks itself seen before the first slide paints, and reports what it decided
-          so the push setup above can hold its prompt back. It sits beside the band rather than
+          so the push setup above can defer renewal. It sits beside the band rather than
           inside it because it is not a strip: it covers the screen, it does not share the top of
           it. */}
       <TourHost home={data} onDecision={setTourDecision} />

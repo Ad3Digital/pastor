@@ -77,6 +77,9 @@ export const ko: Dictionary = {
   // --- settings.push ---
   "settings.push.title": "푸시 알림",
   "settings.push.description": "에이전트가 입력을 대기할 때 알림을 수신합니다.",
+  "settings.push.test": "이 기기에서 테스트",
+  "settings.push.testBody": "Pastor 알림이 여기에 표시됩니다.",
+  "settings.push.sent": "이 기기에만 테스트 알림을 보냈습니다.",
   "settings.push.reason.insecure": "푸시 알림에는 HTTPS 연결이 필요합니다.",
   "settings.push.reason.serverOff": "브리지 서버에 VAPID 키가 설정되어 있지 않습니다.",
   "settings.push.reason.denied": "알림 권한이 차단되어 있습니다. 브라우저 설정에서 활성화하십시오.",

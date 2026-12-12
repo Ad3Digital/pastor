@@ -77,6 +77,9 @@ export const zh: Dictionary = {
   // --- settings.push ---
   "settings.push.title": "推送通知",
   "settings.push.description": "在 Agent 需要介入时接收通知。",
+  "settings.push.test": "在此设备上测试",
+  "settings.push.testBody": "Pastor 通知将显示在这里。",
+  "settings.push.sent": "测试通知仅发送到此设备。",
   "settings.push.reason.insecure": "推送功能需要 HTTPS 连接。",
   "settings.push.reason.serverOff": "网桥未配置推送服务（缺少 VAPID 密钥）。",
   "settings.push.reason.denied": "通知权限已被拒绝，请在浏览器设置中启用。",

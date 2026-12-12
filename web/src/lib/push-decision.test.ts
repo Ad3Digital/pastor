@@ -4,6 +4,13 @@ import { decidePush, hostSlot, localisedTitle, notificationPath, tagFor } from "
 import { scopeSearch } from "@/lib/scope";
 
 describe("decidePush", () => {
+  test("an Apple alert is visible even with the foreground app open", () => {
+    expect(decidePush({ title: "Ready", mustDisplay: true }, true)).toMatchObject({
+      kind: "show", title: "Ready",
+    });
+    expect(notificationPath({ target: "alerts" })).toBe("/settings/alerts");
+  });
+
   test("a clear retracts the slot regardless of client visibility", () => {
     const expected = { kind: "clear", tag: "pastor:herd" };
     expect(decidePush({ type: "clear", tag: "pastor:herd" }, false)).toEqual(expected);

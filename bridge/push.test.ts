@@ -50,6 +50,22 @@ async function fileEndpoints(dir: string): Promise<string[]> {
 const gone = (endpoint: string) => Object.assign(new Error(`${endpoint} gone`), { statusCode: 410 });
 
 describe("Push — broadcast delivery & pruning", () => {
+  test("Apple receives visible alerts only while other services retain their retractable slots", async () => {
+    const apple = "https://web.push.apple.com/device";
+    const chrome = "https://fcm.googleapis.com/device";
+    const deliveries: { endpoint: string; body: string }[] = [];
+    const push = new Push(await tempCfg(), async ({ endpoint }, body) => {
+      deliveries.push({ endpoint, body });
+    });
+    enable(push, [sub(apple), sub(chrome)]);
+    await push.send({ title: "Ready", tag: "test" });
+    await push.send({ type: "clear", tag: "test" });
+    expect(deliveries.map(({ endpoint }) => endpoint)).toEqual([apple, chrome, chrome]);
+    expect(JSON.parse(deliveries[0]!.body)).toMatchObject({ mustDisplay: true, tag: "test" });
+    expect(JSON.parse(deliveries[1]!.body)).not.toHaveProperty("mustDisplay");
+    expect(JSON.parse(deliveries[2]!.body)).toMatchObject({ type: "clear", tag: "test" });
+  });
+
   test("a 410 response prunes the subscription and persists the pruned set", async () => {
     const cfg = await tempCfg();
     const sender: PushSender = (s) =>
@@ -231,6 +247,8 @@ describe("Push — eviction of persistently-failing subscriptions", () => {
     const failed = lines.find((l) => l.includes("send failed"));
     expect(failed).toContain("status=400");
     expect(failed).toContain("BadDeviceToken");
+    expect(failed).toContain(APPLE);
+    expect(failed).not.toContain(endpoint);
   });
 
   test("a 410 prune says so out loud", async () => {

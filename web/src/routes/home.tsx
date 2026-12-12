@@ -1,4 +1,4 @@
-import { FolderKanban, Inbox, ListTree, Network } from "lucide-react";
+import { Bell, FolderKanban, Inbox, ListTree, Network } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useRevalidator } from "react-router";
 
@@ -40,7 +40,7 @@ import type { DashView } from "@/lib/dash-view";
 import { t, tn } from "@/lib/i18n";
 import { prefetchFolders } from "@/lib/folders";
 import { glideForward } from "@/lib/glide";
-import { newPath, pairedDevicesPath, spaceChangesPath, spacePath } from "@/lib/nav";
+import { newPath, pairedDevicesPath, settingsSectionPath, spaceChangesPath, spacePath } from "@/lib/nav";
 import type { WorkspaceGroup } from "@/lib/pane-groups";
 import { scopeKey, type Scope } from "@/lib/scope";
 import { countBlocked, hasReady } from "@/lib/triage";
@@ -226,7 +226,21 @@ export function HomeRoute() {
             <SessionSwitcher sessions={sessionsHere} scope={data.scope} viewAll={data.viewAll} />
           </>
         }
-        rightTrail={<SettingsGear scope={data.scope} />}
+        rightTrail={
+          <>
+            {!notPaired && (
+              <button
+                type="button"
+                aria-label={t("settings.section.alerts.title")}
+                onClick={() => nav.down(settingsSectionPath("alerts", data.scope))}
+                className="grid size-11 shrink-0 place-items-center rounded-full text-foreground hover:bg-muted active:bg-muted"
+              >
+                <Bell className="size-5" aria-hidden />
+              </button>
+            )}
+            <SettingsGear scope={data.scope} />
+          </>
+        }
       />
 
       {/* Content region below the header: a viewport-clipped internal scroller. `relative` is

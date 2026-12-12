@@ -76,6 +76,9 @@ export const es: Dictionary = {
   // --- settings.push ---
   "settings.push.title": "Notificaciones push",
   "settings.push.description": "Recibe alertas cuando un agente requiera interacción.",
+  "settings.push.test": "Probar en este dispositivo",
+  "settings.push.testBody": "Aquí aparecerán los avisos de Pastor.",
+  "settings.push.sent": "Prueba local enviada solo a este dispositivo.",
   "settings.push.reason.insecure": "Push requiere una conexión HTTPS.",
   "settings.push.reason.serverOff": "Push no está configurado en el bridge (faltan claves VAPID).",
   "settings.push.reason.denied":

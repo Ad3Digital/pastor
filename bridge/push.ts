@@ -180,6 +180,13 @@ function pushServiceOrigin(endpoint: string): string {
   }
 }
 
+// WebKit can revoke permission after invisible pushes. Apple endpoints receive
+// visible alerts even in the foreground, and never receive a silent retraction.
+function requiresVisiblePush(endpoint: string): boolean {
+  const origin = pushServiceOrigin(endpoint);
+  return origin === "https://push.apple.com" || origin.endsWith(".push.apple.com");
+}
+
 /** What actually went wrong, for the log. `web-push` throws a WebPushError whose `message` is the
  *  constant "Received unexpected response code" — useless on its own — while the status and the
  *  service's own reason (Apple's `{"reason":"BadDeviceToken"}`, FCM's text) sit unread on the error.
@@ -343,7 +350,7 @@ export class Push {
     // holds is naming itself, not a predecessor.
     if (meta.replaces !== undefined && meta.replaces !== sub.endpoint) {
       if (this.subs.delete(meta.replaces)) {
-        console.log(`[push] replaced superseded subscription: ${meta.replaces}`);
+        console.log(`[push] replaced superseded subscription: ${pushServiceOrigin(meta.replaces)}`);
       }
       this.failures.delete(meta.replaces);
     }
@@ -408,7 +415,7 @@ export class Push {
     const base =
       msg.type === "update" ? UPDATE_SEND_OPTIONS : msg.type === "machine" ? MACHINE_SEND_OPTIONS : SEND_OPTIONS;
     const options = topic !== undefined && topicIsSendable(topic) ? { ...base, topic } : base;
-    await this.broadcast(JSON.stringify({ ...msg, data }), options);
+    await this.broadcast({ ...msg, data }, options);
   }
 
   /** Convenience for a one-off render (used by the manual push-test script). */
@@ -416,17 +423,25 @@ export class Push {
     await this.send({ title, body, paneId: data.paneId });
   }
 
-  private async broadcast(payload: string, options: SendOptions): Promise<void> {
-    if (!this.enabled) return;
+  private async broadcast(message: PushMessage & { data: PushPayloadData }, options: SendOptions): Promise<void> {
+    if (!this.enabled || !this.subs.size) return;
+    const payload = JSON.stringify(message);
+    const recipients = [...this.subs.values()].filter(
+      (sub) => message.type !== "clear" || !requiresVisiblePush(sub.endpoint),
+    );
+    let visiblePayload: string | undefined;
     const dead: string[] = [];
     // One entry per subscription attempted this round, so the eviction pass below can ask which
     // push services proved themselves healthy before it holds a failure against any one device.
     const results = await Promise.all(
-      [...this.subs.values()].map(async (sub) => {
+      recipients.map(async (sub) => {
         try {
           // `{ endpoint, keys }` and nothing else: the stored row also carries operator metadata,
           // and web-push serialises what it is handed.
-          await this.sender({ endpoint: sub.endpoint, keys: sub.keys }, payload, options);
+          const body = requiresVisiblePush(sub.endpoint)
+            ? (visiblePayload ??= JSON.stringify({ ...message, mustDisplay: true }))
+            : payload;
+          await this.sender({ endpoint: sub.endpoint, keys: sub.keys }, body, options);
           return { sub, err: null };
         } catch (err) {
           return { sub, err };
@@ -451,11 +466,11 @@ export class Push {
       // makes a whole push service reject perfectly live devices), so it must never prune on sight.
       const code = sendErrorStatus(err);
       if (code === 404 || code === 410) {
-        console.log(`[push] pruning gone subscription (${code}): ${sub.endpoint}`);
+        console.log(`[push] pruning gone subscription (${code}): ${pushServiceOrigin(sub.endpoint)}`);
         dead.push(sub.endpoint);
         continue;
       }
-      console.warn(`[push] send failed for ${sub.endpoint}: ${describeSendError(err)}`);
+      console.warn(`[push] send failed for ${pushServiceOrigin(sub.endpoint)}: ${describeSendError(err)}`);
 
       // Some failures are permanent without ever being 404/410 (Apple answers a dead token with
       // 400 BadDeviceToken), and retried forever they accumulate into the log spam of issue #68.
@@ -471,7 +486,7 @@ export class Push {
       this.failures.set(sub.endpoint, n);
       if (n < EVICT_AFTER) continue;
       console.warn(
-        `[push] evicting subscription after ${n} consecutive failures (last: ${describeSendError(err)}): ${sub.endpoint}`,
+        `[push] evicting subscription after ${n} consecutive failures (last: ${describeSendError(err)}): ${pushServiceOrigin(sub.endpoint)}`,
       );
       dead.push(sub.endpoint);
     }

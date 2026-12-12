@@ -34,6 +34,8 @@ export interface PushPayload {
   tag?: string;
   /** Re-alert when replacing the slot (a new agent arrived) vs. update it silently (a retraction). */
   renotify?: boolean;
+  /** WebKit requires a user-visible notification for every delivered push. */
+  mustDisplay?: boolean;
   /**
    * `session` is the registry name the pane lives in — carried so the click deep-links into it.
    * `host` is the crew member the pane lives ON, stamped by the bridge for a peer's pane only
@@ -130,8 +132,8 @@ export function localisedTitle(payload: PushPayload, templates: PushTitleTemplat
 
 /**
  * Decide what the SW should do with a push. `hasVisibleClient` = a Pastor tab is open and visible
- * (the in-app status already surfaces the alert, so the redundant system notification is suppressed
- * — but a clear still runs, since a retraction must close regardless). `templates` is the device's
+ * (the in-app status surfaces the alert). Apple still requires a visible alert. A clear
+ * from a provider that accepts silent retractions runs regardless of client visibility. `templates` is the device's
  * push title table (lib/push-title-store.ts); an empty one shows every title in the bridge's English.
  */
 export function decidePush(
@@ -152,7 +154,7 @@ export function decidePush(
   // A machine alert is the one push a visible tab does not stand in for. The in-app status line speaks
   // for panes: it says an agent needs you, and says nothing about a machine running hot. Suppressing
   // it because a Pastor tab happens to be open would swallow the only signal there is (1.17.0 review).
-  if (hasVisibleClient && payload.type !== "machine") return { kind: "suppress" };
+  if (hasVisibleClient && payload.type !== "machine" && !payload.mustDisplay) return { kind: "suppress" };
   return {
     kind: "show",
     title: localisedTitle(payload, templates) ?? payload.title ?? "Pastor",
@@ -188,6 +190,7 @@ export function decidePush(
  * wrong machine's pane id is exactly the failure the host dimension exists to prevent.
  */
 export function notificationPath(data: NotifData = {}): string {
+  if (data.target === "alerts") return "/settings/alerts";
   if (data.target === "settings") return "/settings/updates";
   // A machine alert (ADR 0084) opens that machine's page. `machine` is the crew member id the bridge
   // stamped, which is the row id `/api/machines` answers with. `host` is NOT read for this target: it

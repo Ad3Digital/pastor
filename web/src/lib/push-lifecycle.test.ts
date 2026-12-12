@@ -1,5 +1,5 @@
 import { fetchConfig, registerPushSubscription } from "@/lib/api";
-import { disablePush, enablePush, getPushState } from "./push";
+import { disablePush, enablePush, getPushState, previewPush } from "./push";
 
 vi.mock("@/lib/api", () => ({
   fetchConfig: vi.fn(),
@@ -28,11 +28,13 @@ const pushManager = {
     return subscription;
   }),
 };
-const registration = { pushManager };
+const registration = { pushManager, showNotification: vi.fn(async () => undefined) };
 let serviceWorkerDescriptor: PropertyDescriptor | undefined;
 
 beforeEach(() => {
   current = null;
+  registration.showNotification.mockClear();
+  localStorage.removeItem("pastor:push-endpoint");
   vi.mocked(fetchConfig).mockReset().mockResolvedValue({ push: true, vapidPublicKey });
   vi.mocked(registerPushSubscription).mockReset().mockResolvedValue(undefined);
   pushManager.getSubscription.mockReset().mockImplementation(async () => current);
@@ -70,6 +72,35 @@ afterEach(() => {
 });
 
 describe("push subscription lifecycle", () => {
+  it("requests permission in the tap itself, before worker or network waits", async () => {
+    const requestPermission = vi.fn().mockResolvedValue("granted");
+    vi.stubGlobal("Notification", { permission: "default", requestPermission });
+    const result = enablePush();
+    expect(requestPermission).toHaveBeenCalledTimes(1);
+    expect(navigator.serviceWorker.register).not.toHaveBeenCalled();
+    expect(fetchConfig).not.toHaveBeenCalled();
+    await expect(result).resolves.toEqual({ ok: true });
+  });
+
+  it("leaves the choice open when a permission sheet is dismissed", async () => {
+    vi.stubGlobal("Notification", { permission: "default", requestPermission: async () => "default" });
+    await expect(enablePush()).resolves.toEqual({ ok: false });
+    expect(pushManager.subscribe).not.toHaveBeenCalled();
+    expect(await getPushState()).toMatchObject({ availability: "ready", subscribed: false });
+  });
+
+  it("tests locally only while subscribed and opens the alerts page on tap", async () => {
+    await expect(previewPush()).rejects.toThrow();
+    await enablePush();
+    await previewPush();
+    expect(registration.showNotification).toHaveBeenCalledWith("Pastor Next",
+      expect.objectContaining({ data: { target: "alerts" }, tag: "pastor-next-test" }));
+    expect(registerPushSubscription).toHaveBeenCalledTimes(1);
+    await disablePush();
+    await expect(previewPush()).rejects.toThrow();
+    expect(registration.showNotification).toHaveBeenCalledTimes(1);
+  });
+
   it("can enable, disable, and enable again after both registrations succeed", async () => {
     await expect(enablePush()).resolves.toEqual({ ok: true });
     expect((await getPushState()).subscribed).toBe(true);

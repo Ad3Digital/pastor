@@ -76,6 +76,9 @@ export const ja: Dictionary = {
   // --- settings.push ---
   "settings.push.title": "プッシュ通知",
   "settings.push.description": "エージェントがユーザー入力を要求した際に通知します。",
+  "settings.push.test": "この端末でテスト",
+  "settings.push.testBody": "Pastor の通知はここに表示されます。",
+  "settings.push.sent": "この端末だけにテスト通知を送りました。",
   "settings.push.reason.insecure": "プッシュ通知には HTTPS 接続が必要です。",
   "settings.push.reason.serverOff": "ブリッジ側に VAPID キーが設定されていません。",
   "settings.push.reason.denied": "通知がブロックされています。ブラウザの設定で許可してください。",
