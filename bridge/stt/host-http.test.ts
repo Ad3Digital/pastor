@@ -105,15 +105,17 @@ const provider = (id: string, available = true, reason?: string): SttProvider =>
 
 describe("GET /api/stt/host", () => {
   test("setup can find a moved Codex without changing the provider or overriding a working pin", () => {
+    // Windows resolves .EXE and .exe to the same file. The returned spelling follows PATHEXT.
+    const env = { PATH: stateDir, PATHEXT: ".exe" };
     const moved = join(stateDir, HOST.platform === "win32" ? "codex.exe" : "codex");
     const pinned = join(stateDir, HOST.platform === "win32" ? "old.exe" : "old");
     seed({ provider: "codex", codexBin: pinned, wireIdentity: "honest" });
     const before = sttJson();
     writeFileSync(moved, "", { mode: 0o755 });
-    expect(locateCodexBin(stateDir, { PATH: stateDir })).toBe(moved);
+    expect(locateCodexBin(stateDir, env)).toBe(moved);
     expect(sttJson()).toBe(before);
     writeFileSync(pinned, "", { mode: 0o755 });
-    expect(locateCodexBin(stateDir, { PATH: stateDir })).toBe(pinned);
+    expect(locateCodexBin(stateDir, env)).toBe(pinned);
   });
 
   test("nothing configured: none, and the three choices with their own reasons", async () => {
