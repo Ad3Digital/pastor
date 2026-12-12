@@ -100,7 +100,7 @@ export function RootLayout() {
   useBusyWhile(useNavigation().state !== "idle");
   // The history the tab has walked, for the Files breadcrumb's pop (lib/nav-trail.ts).
   useNavTrail();
-  useAgentTransitions(data.agents, paneId ?? null);
+  useAgentTransitions(data, paneId ?? null);
   // Hold subscription renewal until the tour has finished its own push setup.
   const [tourDecision, setTourDecision] = useState<"pending" | "open" | "closed">("pending");
   usePushSetup(tourDecision !== "closed");

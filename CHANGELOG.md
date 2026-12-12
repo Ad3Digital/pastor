@@ -43,6 +43,7 @@ install. Check the result with `pastor version`. The phone app updates itself wi
 - **A moving progress indicator no longer strips colour from the whole screen.** Full-screen apps keep the colours on rows whose text still matches.
 - **Voice input recovers from a slow sign-in or recorder failure.** Pastor rechecks voice availability, retries supported recording formats and holds off automatic reloads while a clip is active.
 - **Keep phone alerts and workspace navigation reachable on narrow screens.** Two session and machine pickers retain their touch targets, and the iPhone install guide still appears if a browser reports no touch points.
+- **In-app alerts recognise agents that return to idle after working.** Reading a chat leaves alerts on for conversations with the same pane number on other machines or in other sessions.
 
 ### Docs
 

@@ -1,7 +1,8 @@
 import { useEffect, useRef } from "react";
 
-import type { AgentStatus, AgentView } from "@/lib/types";
-import { paneRowKey } from "@/lib/hosts";
+import type { AgentStatus } from "@/lib/types";
+import type { HomeData } from "@/lib/loaders";
+import { findPane, paneRowKey, scopeHostKey } from "@/lib/hosts";
 import { t } from "@/lib/i18n";
 import { setStatus } from "@/lib/status";
 
@@ -17,24 +18,32 @@ import { setStatus } from "@/lib/status";
 //
 // The first snapshot never fires (prev is null), so opening the app doesn't spam the status line
 // for agents that were already blocked — matching the server's transition semantics.
-export function useAgentTransitions(agents: AgentView[], openPaneId: string | null) {
+export function useAgentTransitions(
+  { agents, scope, servers, sessions }: Pick<HomeData, "agents" | "scope" | "servers" | "sessions">,
+  openPaneId: string | null,
+) {
   const prev = useRef<Map<string, AgentStatus> | null>(null);
 
   useEffect(() => {
-    const now = new Map(agents.map((a) => [paneRowKey(a), a.status]));
-    const before = prev.current;
-    if (before) {
-      for (const a of agents) {
-        const was = before.get(paneRowKey(a));
-        if (!was || was === a.status) continue;
-        if (a.paneId === openPaneId) continue; // you're already looking at it
-        if (a.status === "blocked") {
-          setStatus(`${t("pushTitle.agent.blocked", { agent: a.agent })} · ${a.workspaceLabel}`, "warn");
-        } else if (a.status === "done") {
-          setStatus(`${t("pushTitle.agent.done", { agent: a.agent })} · ${a.workspaceLabel}`, "success");
-        }
+    const open = openPaneId === null ? undefined : findPane(agents, openPaneId, scope, servers, sessions);
+    const addressed = scopeHostKey(scope, servers);
+    const now = new Map<string, AgentStatus>();
+    for (const a of agents) {
+      // A narrow snapshot leaves the addressed session implicit. Switching
+      // sessions must never count as a change to the previous agent.
+      const host = a.host ?? addressed;
+      const session = a.session ?? (host === addressed ? scope.session : undefined);
+      const key = paneRowKey({ paneId: a.paneId, host, session });
+      const was = prev.current?.get(key);
+      now.set(key, a.status);
+      if (!was || was === a.status || a === open) continue;
+      if (a.status === "blocked") {
+        setStatus(`${t("pushTitle.agent.blocked", { agent: a.agent })} · ${a.workspaceLabel}`, "warn");
+      } else if (a.status === "done" || (was === "working" && a.status === "idle")) {
+        // Match the bridge's completion rule for adapters without a done state.
+        setStatus(`${t("pushTitle.agent.done", { agent: a.agent })} · ${a.workspaceLabel}`, "success");
       }
     }
     prev.current = now;
-  }, [agents, openPaneId]);
+  }, [agents, openPaneId, scope, servers, sessions]);
 }
