@@ -26,7 +26,7 @@ install. Check the result with `pastor version`. The phone app updates itself wi
 
 ### Changed
 
-- **Pastor has a redesigned shepherd’s crook.** The new silhouette and amber grip carry through the app and its icons.
+- **Pastor has a redesigned shepherd’s crook.** The new silhouette and grip carry through the app and its icons.
 - **Each device gets its own release notice.** Closing the band hides that version on this device. Tap the band to review the update, including a new major version.
 - **Chat and Terminal are one tap apart.** Phones start with larger text and keep existing size preferences. Command output keeps the colours recorded in the session.
 - **Pastor Next opens the agent list with less JavaScript.** Other screens load on demand. The installed app keeps its routes offline and saves each language as you use it.
@@ -35,6 +35,7 @@ install. Check the result with `pastor version`. The phone app updates itself wi
 - **The first phone connection has a direct path to pairing.** A separate Next installation can show its own pairing command through the build flag `VITE_PASTOR_NEXT_COMMAND=1`. The code and device name fields use 16px text.
 - **Smaller downloads on mobile connections.** The build precompresses the larger JavaScript and CSS assets with Brotli. The bridge negotiates per request and still serves gzip and plain files from older builds.
 - **Portuguese-first builds open directly in Portuguese on Brazilian phones.** The app honours the saved language and device preference. Only one dictionary ships in the initial script.
+- **The blue crook curls into the P of Pastor.** The header, splash screen and mobile icons share one drawing. Full-bleed home-screen tiles leave the crop to the device.
 
 ### Fixed
 

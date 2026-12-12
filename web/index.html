@@ -146,26 +146,8 @@
           "Space Grotesk", "Space Grotesk Fallback", ui-sans-serif, system-ui,
           -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
       }
-      /* THE MARK, AND IT IS THE SAME ANIMAL EVERY OTHER SCREEN SHOWS. This used to be the gallop
-         sprite, and it was the last place in the app still drawing it: <DogGallop/> was retired when
-         the new mark landed, routes/root.tsx's BootSplash moved to <PastorMark loading/>, and this
-         copy never followed. So every cold open showed a galloping dog for a beat and then swapped
-         it for a different animal.
-
-         It cannot be <PastorMark/> itself — that is React, and the whole point of this splash is
-         that it paints before any bundle. It is the brand's own header-weight mark, copied from
-         pastor-brand/assets/pastor-mark-header-{light,dark}.svg, which is the same drawing at the
-         same viewBox (152.5 84.0 881.9 881.9) that <PastorMark weight="header"/> renders. Re-copy
-         from pastor-brand rather than editing these files.
-
-         TWO FILES AND NOT ONE, because the ink is baked into each: a background-image cannot read
-         `currentColor` or `light-dark()`. The media query covers the unpinned case and the two
-         `:root` rules cover the pinned one, exactly as the `color-scheme` block above does.
-
-         IT DOES NOT TRY TO BE THE ORBIT. The live mark's animation is 33KB of generated keyframes
-         and belongs to the component; this is the mark at rest, breathing, and React's own splash
-         takes over with the real thing a moment later. Static to animated is a far smaller step
-         than dog to mark. */
+      /* The static splash and the React header share the same generated crook.
+         Each theme gets its own ink before the application loads. */
       .boot-splash__mark {
         width: 4rem;
         height: 4rem;

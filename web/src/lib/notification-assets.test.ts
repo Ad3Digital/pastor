@@ -23,6 +23,17 @@ function ihdr(name: string) {
 }
 
 describe("push notification assets", () => {
+  it("leaves full-bleed home-screen icons opaque so iOS and Android can apply their masks", () => {
+    for (const suffix of ["", "-dev"]) {
+      for (const size of [180, 192, 512]) {
+        const name = size === 180
+          ? `apple-touch-icon${suffix}.png`
+          : `web-app-manifest${suffix}-${size}x${size}.png`;
+        expect(ihdr(name)).toEqual({ width: size, height: size, colorType: 2 });
+      }
+    }
+  });
+
   it("ships a 96×96 badge with an alpha channel", () => {
     const { width, height, colorType } = ihdr("badge-96x96.png");
     expect([width, height]).toEqual([96, 96]);

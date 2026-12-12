@@ -1,17 +1,12 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { render, screen } from "@testing-library/react";
 
 import { pastorMark, markAccent, markIsLive, markPaper } from "@/test/pastor-mark";
 
 import { PastorMark } from "./pastor-mark";
 
-// The mark's own contract, as opposed to what any screen does with it. Everything pinned here is
-// load-bearing and none of it is obvious from the generated geometry.
-//
-// jsdom has no `Element.prototype.getAnimations` (checked directly — it is `undefined` under the
-// jsdom + Vitest setup this suite runs in), so none of these tests can ask "is the CSS animation
-// actually running". Instead they assert the two things that drive it: the `cm-live` class (what
-// turns the animation on in the stylesheet's `.cm-live .cm-near .cm-b0 { animation: … }` rules) and
-// the `opacity="0"` attribute the generator puts on whichever bead copy is hidden at rest.
+// Check the class and opacity that drive the animation. jsdom has no getAnimations().
 describe("PastorMark", () => {
   it("is still at rest — no cm-live class — and gains it while loading", () => {
     const { container, rerender } = render(<PastorMark />);
@@ -23,16 +18,25 @@ describe("PastorMark", () => {
     expect(container.querySelectorAll("svg")).toHaveLength(1);
   });
 
-  it("hides one side of a bead pair at rest via opacity=\"0\"", () => {
-    // Near and far are two copies of every bead (front-of-head vs behind-it); exactly one of each
-    // pair is drawn with opacity="0" so only one is visible at a time, at rest as much as blooming.
-    const { container } = render(<PastorMark />);
+  it("shows the two orbiting beads only while loading", () => {
+    const { container, rerender } = render(<PastorMark />);
+    expect(pastorMark(container)?.querySelector(".cm-b")).toHaveAttribute("opacity", "0");
+    rerender(<PastorMark loading />);
+    expect(pastorMark(container)?.querySelector(".cm-b")).toHaveAttribute("opacity", "1");
+    expect(pastorMark(container)?.querySelectorAll(".cm-b circle")).toHaveLength(2);
+  });
+
+  it("keeps the header and both static startup marks on the same paths and viewBox", () => {
+    const { container } = render(<PastorMark weight="header" />);
     const mark = pastorMark(container);
-    const hidden = mark?.querySelectorAll('[opacity="0"]');
-    expect(hidden).not.toBeNull();
-    expect(hidden?.length ?? 0).toBeGreaterThan(0);
-    for (const bead of hidden ?? []) {
-      expect(bead.getAttribute("opacity")).toBe("0");
+    if (!mark) throw new Error("Missing Pastor mark");
+    const paths = (svg: Element) => Array.from(svg.querySelectorAll("path"), (path) => path.getAttribute("d"));
+    expect(paths(mark)).toHaveLength(3);
+    for (const theme of ["light", "dark"]) {
+      const source = readFileSync(resolve(import.meta.dirname, "../../public/pastor-mark-header-" + theme + ".svg"), "utf8");
+      const splash = new DOMParser().parseFromString(source, "image/svg+xml").documentElement;
+      expect(splash.getAttribute("viewBox")).toBe(mark.getAttribute("viewBox"));
+      expect(paths(splash)).toEqual(paths(mark));
     }
   });
 

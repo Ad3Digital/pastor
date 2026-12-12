@@ -575,8 +575,10 @@ fails loudly.
 - **Light `--background` is `oklch(0.97)` on purpose.** It rasterises to rgb(245,245,245),
   which is exactly the inverted mirror's background, so the mirror shows no seam against the
   page. It is not "off-white for taste"; moving it re-opens that seam.
-- **`components/pastor-mark.tsx` is GENERATED** from the sibling `pastor-brand` repo. Never
-  hand-edit it. Change the brand repo and regenerate.
+- **The Pastor mark is generated.** Edit the crook and its colours in
+  `tools/pastor-brand/logo-ship.mjs`. Run `bun tools/pastor-brand/logo-ship.mjs` with
+  librsvg, ImageMagick 7 and Noto Sans to regenerate the React component, startup
+  marks, app icons and repository artwork together. Normal builds use the committed files.
 
 ---
 

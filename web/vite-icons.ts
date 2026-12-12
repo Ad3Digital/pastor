@@ -1,4 +1,4 @@
-// Pure helpers behind the per-channel icon story (CHANGELOG "A dev build wears an orange icon").
+// Per-channel icons for the release, dev and playground builds.
 // No `vite` import here on purpose: `vite.config.ts` imports this module to build the real
 // `VitePWA` options and the `transformIndexHtml` rewrite, and `src/vite-icons.test.ts` imports the
 // same functions to assert the release/dev/playground shapes without running a Vite build. Keeping
@@ -158,7 +158,7 @@ function playgroundFiles(): string[] {
 /**
  * The workbox `globIgnores` for this channel's precache: every icon file that belongs to a
  * DIFFERENT channel, plus everything playground. A release build's service worker has no
- * business precaching the dev tiles or the playground's red icon set, and vice versa — every
+ * business precaching the dev tiles or the playground icons, and vice versa — every
  * byte of that precache competes with the app's own polls on a slow link.
  */
 export function precacheIgnoresFor(channel: Channel): string[] {

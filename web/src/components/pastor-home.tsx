@@ -3,7 +3,7 @@ import { CloudOff, WifiOff } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { savedAtLabel } from "@/lib/format";
-import { PastorMark } from "@/components/pastor-mark";
+import { ORBIT_TURN_MS, PastorMark } from "@/components/pastor-mark";
 import { t } from "@/lib/i18n";
 import { useStatus } from "@/lib/status";
 import { useOperatorBusy } from "@/lib/busy";
@@ -51,12 +51,6 @@ interface PastorHomeProps {
 // the mark with one of them trapped in here. See app-header.tsx, which now owns both lines. What is
 // left is exactly the 44px tap box DESIGN.md §6 asks for, and every header renders THIS component —
 // the consistency is structural, not a convention two files have to keep agreeing on.
-// One full round of the orbit at the mark's LOADING rate, in milliseconds. <PastorMark/> owns that
-// rate (`TURN.live`, pastor-mark.tsx) and does not export it, so this number is a copy and has to
-// stay in step with it: shorter cuts the round off part way, longer starts a second one. The rate
-// is set in the pastor-brand repo (`SPRINT` in src/geometry.ts) — a change there has to be walked
-// over to here by hand, and this is the only thing on this side that knows the number.
-const ORBIT_TURN_MS = 1800;
 
 /**
  * The round's SHAPE, as a multiplier on the mark's own live rate: a raised cosine on a WARPED clock.
@@ -204,32 +198,8 @@ export function PastorHome({
 
   // ── THE THROW: the round's rate is ramped, not switched ──────────────────────
   //
-  // Everything above decides WHETHER the orbit turns. This decides HOW. `spinRate` is the curve and
-  // states why it is that curve; this is the machinery that applies it, and there are three reasons
-  // it is done HERE, in JavaScript, rather than as an easing in the stylesheet.
-  //
-  //  1. **The stylesheet is not ours to edit.** components/pastor-mark.tsx is GENERATED and
-  //     hash-sealed — a test recomputes the digest and fails on any hand-edit; changes belong in the
-  //     pastor-brand repo's scripts/logo-ship.ts. The `linear` on the bead animations is emitted
-  //     there.
-  //  2. **An `animation-timing-function` would tear the mark in two.** Each bead runs TWO animations
-  //     off one clock: `cm-tN` moves it, and `cm-nN`/`cm-fN` are `step-end` switches that swap it
-  //     between the near group (drawn over the head, with a knockout) and the far group. Easing the
-  //     first and not the second makes the bead cross in front of the head at the wrong angle. They
-  //     have to stay on ONE timeline, which is exactly what a playback rate is and a timing function
-  //     is not.
-  //  3. **It would fight the phase carry.** pastor-mark.tsx hand-corrects every animation's
-  //     `currentTime` across a rate change, because a running CSS animation keeps its elapsed time
-  //     and not its progress. That correction preserves the FRACTION, and under a non-linear timing
-  //     function the fraction and the rendered position stop being the same thing — so the round
-  //     would begin and end with the beads jumping up to ~35°, which is the exact glitch that code
-  //     exists to prevent. `updatePlaybackRate` has no such problem: it is specified to hold the
-  //     current time and change only the rate from here on, so progress and time stay identified and
-  //     the `step-end` switches keep landing where the beads actually are.
-  //
-  // It costs one `requestAnimationFrame` loop for 1.8 seconds per round and nothing at all between
-  // rounds. That is not the "never per frame" the mark's own phase-carry comment rules out — that
-  // rule is about the RESTING mark, where a per-frame cost would be permanent.
+  // Rate changes apply to the whole mark. The orbit and sway use the same clock.
+  // Only an active round needs a frame loop.
   //
   // ONLY THE ROUND IS RAMPED, never the bloom. `bloom` is a sustained connection state and must turn
   // steadily; a wheel-throw there would read as an event that keeps happening. So the ramp is

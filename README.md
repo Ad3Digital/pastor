@@ -1,10 +1,8 @@
 # Pastor Next
 
-Esta prévia fica na branch `feat/pastor-next`. A versão estável continua na `main`.
-Os instaladores de versões publicadas abaixo seguem o canal estável. Se você recebeu o link
-privado da prévia, abra esse endereço no celular. Em uma instalação lado a lado com o atalho
-`pastor-next`, use `pastor-next pair` para gerar o código no PC. Os aparelhos da versão
-estável precisam de um pareamento próprio na prévia.
+O Pastor Next já está na `main`. Os instaladores abaixo seguem a versão publicada mais recente.
+Se você usa duas instalações no mesmo PC, cada endereço tem seu próprio pareamento. Use o comando
+que aparece no celular, `pastor pair` no principal ou `pastor-next pair` na prévia separada.
 
 <p align="center">
   <img src="assets/social-card.png" alt="O cajado do Pastor ao lado do nome Pastor e da frase: seus agentes de IA, no seu celular." width="640">
