@@ -421,7 +421,7 @@ describe("the header — the stacked identity", () => {
   // gives the shrink to the RIGHT cluster. jsdom lays nothing out, so a 390px viewport cannot be
   // measured here; what is pinned is the full right cluster at that width and the classes that
   // decide who shrinks: the block is `shrink-0 whitespace-nowrap`, the cluster is `min-w-0`, each
-  // chip is `min-w-0` with a `truncate` name, and the gear holds its 44px with `shrink-0`.
+  // chip keeps a 44px tap target with a `truncate` name, and the gear holds its 44px with `shrink-0`.
   it("keeps the wordmark whole at 390px with the right cluster full, and shortens the chips instead", async () => {
     const width = window.innerWidth;
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
@@ -478,7 +478,7 @@ describe("the header — the stacked identity", () => {
       // What gives way is the right cluster, and inside it the chip NAMES.
       expect(right?.className).toMatch(/(^|\s)min-w-0(\s|$)/);
       for (const chip of [host, session]) {
-        expect(chip.className).toMatch(/(^|\s)min-w-0(\s|$)/);
+        expect(chip).toHaveClass("min-w-11", "h-11");
         expect(chip.className).not.toMatch(/(^|\s)shrink-0(\s|$)/);
         const name = chip.querySelector("span");
         expect(name?.className).toMatch(/(^|\s)min-w-0(\s|$)/);

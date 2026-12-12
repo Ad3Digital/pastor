@@ -110,6 +110,7 @@ test("C: the dashboard's Changes tab, a workspace's Changes, then the header bac
 
 test("D: dashboard, space, pane, header up is the space, then back is the dashboard", async ({ page }) => {
   await page.goto("/");
+  await page.getByRole("navigation").getByRole("button", { name: en["home.tabs.dashboard"] }).click();
   await page.getByRole("main").getByRole("button", { name: /^working pastor 2 panes/u }).click();
   await landed(page, "/space/w2");
 

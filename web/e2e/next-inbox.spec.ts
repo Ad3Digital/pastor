@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { pt } from "@/lib/i18n/messages/pt";
-import { fixtureSnapshot } from "@/test/handlers";
+import { fixtureCrewSnapshot, fixtureSnapshot } from "@/test/handlers";
 import { installApiStub, pinLocale } from "./fixtures/api";
 
 test.use({ serviceWorkers: "block" });
@@ -54,6 +54,30 @@ test("a unique accent-free search opens the correct pane with Enter", async ({ p
   await search.press("Enter");
   await expect(page).toHaveURL(/\/pane\/w2%3Ap1/u);
   await expect(page.getByPlaceholder(pt["composer.placeholder.reply"])).toBeVisible();
+});
+
+test("the bell remains reachable beside both pickers on a narrow crew phone", async ({ page }) => {
+  await page.route(/\/api\/snapshot/, (route) => route.fulfill({ json: fixtureCrewSnapshot }));
+  await page.reload();
+  const header = page.locator('[data-slot="header-right"]');
+  await expect(header.locator('[data-slot="scope-switcher"]')).toHaveCount(2);
+  for (const width of [320, 375, 390, 430]) {
+    await page.setViewportSize({ width, height: 720 });
+    const targets = header.getByRole("button");
+    await expect(targets).toHaveCount(4);
+    if (width >= 390) await expect(page.locator('[data-slot="header-identity"]')).toBeVisible();
+    const bounds = await targets.evaluateAll((nodes) => nodes.map((node) => {
+      const rect = node.getBoundingClientRect();
+      return { width: rect.width, height: rect.height, right: rect.right };
+    }));
+    for (const rect of bounds) {
+      expect(rect.width).toBeGreaterThanOrEqual(44);
+      expect(rect.height).toBeGreaterThanOrEqual(44);
+      expect(rect.right).toBeLessThanOrEqual(width);
+    }
+  }
+  await header.getByRole("button", { name: pt["settings.section.alerts.title"] }).click();
+  await expect(page).toHaveURL(/\/settings\/alerts/u);
 });
 
 test("attention filter, long press and workspace view all remain available", async ({ page }) => {

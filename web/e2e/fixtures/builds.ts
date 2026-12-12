@@ -305,6 +305,15 @@ export function readEntryScript(name: BuildName): string {
   return src;
 }
 
+/** The bootstrap module is tiny. Throttle the full, build-specific shell so
+ * the update is still installing when the stuck guard fires. */
+export function readShellScript(name: BuildName): string {
+  const html = readFileSync(join(BUILDS_DIR, name, "index.html"), "utf8");
+  const path = /href="(\/assets\/shell-[\w-]+\.js)"/u.exec(html)?.[1];
+  if (!path) throw new Error("Missing app shell in build " + name);
+  return path;
+}
+
 /** Serve this build from now on. One write; the server reads the pointer per request. */
 export function serveBuild(name: BuildName): void {
   requireSwapServer("serveBuild");

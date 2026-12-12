@@ -338,6 +338,7 @@ test("the phone's own back starts no transition", async ({ page }) => {
 test("a space row glides into the pane, and the back arrow glides it back into the space's row", async ({ page }) => {
   await instrument(page);
   await page.goto("/");
+  await page.getByRole("navigation").getByRole("button", { name: en["home.tabs.dashboard"] }).click();
   await page.getByRole("main").getByRole("button", { name: /^working pastor 2 panes/u }).click();
   await landed(page, "/space/w2");
   const supported = await supports(page);

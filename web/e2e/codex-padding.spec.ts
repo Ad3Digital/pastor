@@ -15,7 +15,10 @@ for (const theme of ['dark', 'light']) {
     // device that kept the default (lib/chat-gate.ts), so the device is pinned to the terminal.
     await page.addInitScript(() => localStorage.setItem('pastor:dash-prefs:v1', JSON.stringify({ paneView: 'terminal' })));
     let harness = 'codex';
-    const body = Array.from({ length: 60 }, (_, i) => `Earlier output ${i}`).join('\n') + '\n';
+    // Make the terminal scroll even on a tall tablet. Otherwise the gap also
+    // measures the unrelated session hint above the transcript, which wraps
+    // differently across harnesses and system fonts.
+    const body = Array.from({ length: 120 }, (_, i) => `Earlier output ${i}`).join('\n') + '\n';
     const rule = '─'.repeat(40);
     const claudeScreen = body + ['• Verification complete. Keep this transcript.', '', rule, '❯ ', rule, '  Claude comparison status'].join('\n');
     await page.route('**/api/snapshot', (route) => route.fulfill({ json: {
@@ -58,6 +61,7 @@ for (const theme of ['dark', 'light']) {
         previous = gap;
         return stable;
       }).toBe(true);
+      expect(gap).toBeLessThan(32);
       gaps.push(gap);
     }
     expect(Math.abs(gaps[0]! - gaps[1]!)).toBeLessThanOrEqual(1);

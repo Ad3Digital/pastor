@@ -2,6 +2,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { en } from "@/lib/i18n/messages/en";
 import { InstallControl } from "./install-control";
 import { __resetInstall, installsViaShareSheet } from "@/lib/install";
 
@@ -51,7 +52,7 @@ describe("InstallControl", () => {
 
   it("renders the share-sheet hint on iOS — prose, no button, since no offer can ever arrive there", () => {
     render(<InstallControl shareSheet />);
-    expect(screen.getByText(/tap Share, then/)).toBeInTheDocument();
+    expect(screen.getByText(en["settings.install.iosHint"])).toBeInTheDocument();
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 
@@ -59,7 +60,7 @@ describe("InstallControl", () => {
     render(<InstallControl shareSheet />);
     window.dispatchEvent(offerEvent());
     await screen.findByRole("button", { name: "Install" });
-    expect(screen.queryByText(/tap Share, then/)).not.toBeInTheDocument();
+    expect(screen.queryByText(en["settings.install.iosHint"])).not.toBeInTheDocument();
   });
 });
 

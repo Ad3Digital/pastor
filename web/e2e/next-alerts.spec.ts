@@ -1,7 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { pt } from "@/lib/i18n/messages/pt";
-import { installApiStub, pinLocale } from "./fixtures/api";
+import { fixtureSnapshot } from "@/test/handlers";
+import { fill, installApiStub, pinLocale } from "./fixtures/api";
 
 test.beforeEach(async ({ page }) => {
   await installApiStub(page);
@@ -15,7 +16,7 @@ async function simulateDevice(page: Page, device: "installed" | "tab" | "blocked
     const apple = mode === "installed" || mode === "tab";
     Object.defineProperties(navigator, {
       platform: { value: apple ? "iPhone" : "Linux armv8l" },
-      maxTouchPoints: { value: 5 },
+      maxTouchPoints: { value: mode === "tab" ? 0 : 5 },
       userAgent: { value: apple ? "Mobile iPhone Safari" : "Android Chrome" },
       standalone: { value: mode === "installed" },
     });
@@ -77,6 +78,24 @@ async function simulateDevice(page: Page, device: "installed" | "tab" | "blocked
 
 test.describe("device alerts", () => {
   test.use({ serviceWorkers: "block" });
+
+  test("an unsupported browser still shows a translated alert when the agent finishes", async ({ page }) => {
+    await simulateDevice(page, "unsupported");
+    let finished = false;
+    await page.route(/\/api\/snapshot/, (route) => route.fulfill({ json: {
+      ...fixtureSnapshot,
+      agents: fixtureSnapshot.agents.map((agent) =>
+        finished && agent.agent === "codex" ? Object.assign({}, agent, { status: "done" }) : agent),
+    } }));
+    await page.goto("/");
+    await expect(page.getByRole("searchbox", { name: pt["home.inbox.find"] })).toBeVisible();
+    const message = fill(pt["pushTitle.agent.done"], { agent: "codex" }) + " · pastor";
+    await expect(page.getByText(message, { exact: true })).toHaveCount(0);
+    finished = true;
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(page.getByText(message, { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => sessionStorage.getItem("events"))).toBeNull();
+  });
 
   test("one tap opts in, the test stays on this phone, and switching off works", async ({ page }) => {
     await simulateDevice(page, "installed");

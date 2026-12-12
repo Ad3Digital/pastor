@@ -15,6 +15,7 @@ import {
   holdSwapServer,
   readBuildStamp,
   readEntryScript,
+  readShellScript,
   releaseSwapServer,
   serveBuild,
   setDelay,
@@ -128,6 +129,7 @@ test.beforeAll(() => {
   const [a, b] = [readBuildStamp("a"), readBuildStamp("b")];
   expect(a.id, "build A and build B must not share a build id").not.toBe(b.id);
   expect(readEntryScript("a"), "two bundles, two entry chunks").not.toBe(readEntryScript("b"));
+  expect(readShellScript("a"), "two bundles, two app shells").not.toBe(readShellScript("b"));
 });
 
 test.beforeEach(async ({ page }, testInfo) => {
@@ -395,9 +397,8 @@ function crossTheGiveBackBoundary(): Promise<void> {
 const SLOW_LINK_BPS = 8 * 1024;
 
 function throttleTheInstall(bytesPerSecond = SLOW_LINK_BPS): void {
-  // Build B's ENTRY CHUNK, one file, for the reason case six gives: a match on `/assets/` slows ten
-  // of them and a browser runs six requests to a host at once.
-  setThrottle({ match: readEntryScript("b"), bytesPerSecond });
+  // One large, changed file. The entry module only imports the shell now.
+  setThrottle({ match: readShellScript("b"), bytesPerSecond });
 }
 
 /** Is a worker on its way in right now — installing, or installed and waiting? */

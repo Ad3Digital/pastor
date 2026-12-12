@@ -103,8 +103,12 @@ export function installsViaShareSheet(touch: boolean, apple: boolean, standalone
  */
 export function probeShareSheetInstall(): boolean {
   if (typeof navigator === "undefined" || typeof window === "undefined") return false;
-  const touch = navigator.maxTouchPoints > 0;
-  const apple = /iPhone|iPad|iPod|Mac/.test(`${navigator.platform} ${navigator.userAgent}`);
+  // Some privacy settings mask the touch count. An explicit iOS identity
+  // suffices, while iPadOS in desktop mode still needs the Mac + touch check.
+  const identity = `${navigator.platform} ${navigator.userAgent}`;
+  const handheld = /iPhone|iPad|iPod/.test(identity);
+  const touch = handheld || navigator.maxTouchPoints > 0;
+  const apple = handheld || /Mac/.test(identity);
   // Standalone is either half: the display-mode media query (the PWA spec's answer) or WebKit's
   // nonstandard `navigator.standalone` (the older answer iOS itself gives). Either one true means
   // the app is already installed and running as itself, and the hint would be noise.
