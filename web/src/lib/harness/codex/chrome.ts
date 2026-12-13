@@ -1,4 +1,4 @@
-// Codex's chrome is boxless: a `› ` prompt row (wrapping onto two-space-indented continuation
+// Codex's chrome has an optional pair of rules around a `› ` prompt (with two-space continuation
 // rows) with the dot-separated status row beneath, sitting at the buffer tail. The dialogs
 // (trust / approval / ask) REPLACE that pair entirely — their own footer becomes the tail — so
 // locating the composer is also the composer-vs-modal discriminator. Pure; no pane access.
@@ -89,12 +89,28 @@ function isEmptyPlaceholder(line: StyledLine): boolean {
 export function locateComposer(lines: StyledLine[]): ComposerBox | null {
   const clean = lines.map(withoutSparkles);
   const texts = clean.map((l) => rstrip(lineText(l)));
-  const statusRow = locateStatusRow(texts, clean);
-  if (statusRow < 0) return null;
+  let statusRow = locateStatusRow(texts, clean);
+  if (statusRow < 0) {
+    // Some terminals return plain text. Only accept the newer model/path footer without
+    // Context when it is attached to a complete, matching pair of composer borders.
+    const last = lastNonBlankIndex(texts);
+    const framedStatus = /^ {2}[a-z0-9][^\p{Cc}]{0,140} · (?:[~/\\]|[A-Z]:[\\/])\S*.{0,360}$/iu;
+    if (last >= 1 && framedStatus.test(texts[last]!)) statusRow = last;
+    else if (last >= 2 && isHintRow(texts[last]!, clean[last]) && framedStatus.test(texts[last - 1]!)) statusRow = last - 1;
+    if (statusRow < 0 || !/^─{8,}$/u.test(texts[statusRow - 1] ?? "")) return null;
+  }
 
-  for (let i = statusRow - 1; i >= 0 && statusRow - 1 - i <= MAX_DRAFT_ROWS; i--) {
+  // Codex 0.177 draws a matching pair of horizontal rules around the input. Keep both
+  // mandatory if the bottom one is present. A transcript echo also starts with ›.
+  const rule = texts[statusRow - 1];
+  const framed = rule !== undefined && /^─{8,}$/u.test(rule);
+  const end = framed ? statusRow - 2 : statusRow - 1;
+  for (let i = end; i >= 0 && end - i <= MAX_DRAFT_ROWS; i--) {
     const t = texts[i]!;
-    if (promptText(t) !== null) return { top: bandTop(lines, texts, i), promptRow: i, statusRow };
+    if (promptText(t) !== null || (framed && t === "›")) {
+      if (framed && texts[i - 1] !== rule) return null;
+      return { top: framed ? i - 1 : bandTop(lines, texts, i), promptRow: i, statusRow };
+    }
     // Transcript at column 0, or a second status row: the walk has left this frame.
     if (/^\S/.test(t) || isStatusRow(t, clean[i])) return null;
   }
@@ -165,7 +181,11 @@ export function extractInputDraft(lines: StyledLine[]): string | null {
     if (CONTINUATION.test(texts[i]!)) parts.push(texts[i]!.trim());
   }
   const draft = parts.filter((p) => p !== "").join(" ");
-  if (draft === "" || (draft === PLACEHOLDER && isEmptyPlaceholder(clean[box.promptRow]!))) {
+  // In a plain-text frame the empty placeholder loses its dim paint. The separate
+  // shortcut hint is only present while the field is empty. Neither signal alone suffices.
+  const emptyHint = box.top === box.promptRow - 1 && /^─{8,}$/u.test(texts[box.top]!) &&
+    /^ {2,}(?:← for agents · )?\? for shortcuts(?:\s|$)/u.test(texts[box.statusRow + 1] ?? "");
+  if (draft === "" || (draft === PLACEHOLDER && (isEmptyPlaceholder(clean[box.promptRow]!) || emptyHint))) {
     return null;
   }
   return draft;

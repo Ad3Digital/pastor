@@ -21,6 +21,7 @@
 
 import { readdir } from "node:fs/promises";
 
+import { journalReading } from "../agent-usage.ts";
 import type { CacheProbe } from "../cache/engine.ts";
 import type { JsonObject, JsonValue } from "../json.ts";
 import { dirname, join } from "node:path";
@@ -835,6 +836,7 @@ async function piCacheProbe(source: PiTranscriptSource, ref: AgentSessionRef): P
     if (pair !== undefined) probe.model = pair;
     return probe;
   });
+  if (found) found.reading = journalReading("pi", tail.lines);
   return found ?? null;
 }
 

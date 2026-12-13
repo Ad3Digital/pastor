@@ -317,6 +317,8 @@ const PANE_WIRE_KEYS = {
   // pane in this baseline names a session a probe could read, so no golden byte moved — which is the
   // claim the feature makes, not an aside. The bridge never guesses a number before it measures one.
   cache: true,
+  // Display metadata only, absent when there is no measurement.
+  usage: true,
   // Not a crew dimension: the model the pane's agent is on, from the same probe as `cache` and absent
   // here for the same reason, so no golden byte moved.
   model: true,
@@ -475,6 +477,7 @@ describe("solo zero-tax — wire shapes carry no crew dimension", () => {
       "terminalTitle",
       "terminalTitleStale",
       "turnId",
+      "usage",
       "workspaceId",
       "workspaceLabel",
       "workspaceNumber",

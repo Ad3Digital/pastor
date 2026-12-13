@@ -17,7 +17,7 @@
 // submit. If it never appears, NO key is sent and the caller keeps the draft. This is the same
 // choreography submitPreviewNote already uses for the note field, applied to the main input.
 
-import { fetchPane, sendReply } from "./api";
+import { apiErrorStatus, fetchPane, sendReply } from "./api";
 import { describeApiError, describeThrownError } from "./api-error-message";
 import { parseAnsi } from "./ansi";
 import { splitLines, type StyledLine } from "./blocks";
@@ -27,12 +27,17 @@ import { adapterFor, type HarnessAdapter } from "./harness";
 import { POLL_ATTEMPTS, POLL_DELAY_MS, defaultSleep, type Sleep } from "./harness/guard";
 import { isLive } from "./liveness";
 import { textSubmittedOf } from "./mux-capability";
+import { inputFrame } from "./harness/claude/chrome";
+import { dropClosingRule } from "./harness/claude/closing-rule";
+import { confirmReceipt, readJournalReceipt, sameDraft, screenReceipt, type ReceiptCheck } from "./reply-receipt";
 import { detectNoEchoPrompt } from "./no-echo";
 import type { Scope } from "./scope";
 
 export type ReplyOutcome =
   /** Text was verified in the input box and the submit key went through. */
   | { status: "sent" }
+  | { status: "queued" }
+  | { status: "unconfirmed"; error: string; draft: boolean }
   /**
    * The PRE-FLIGHT refused: a live read could not see an input box on screen, so NO REPLY TEXT was
    * typed and no submit key was sent. Distinct from `stalled`, which is reported only after the text
@@ -192,6 +197,8 @@ export function draftCarriesSend(sent: string, draft: string | null): boolean {
 }
 
 export interface GuardedReplyArgs {
+  /** Present for agent messages in the phone composer. Shell input has no agent receipt. */
+  receipt?: ReceiptCheck;
   paneId: string;
   text: string;
   /** The pane's agent — picks the adapter whose `extractInputDraft` can read the input box. */
@@ -291,6 +298,60 @@ export async function sendGuardedReply(args: GuardedReplyArgs): Promise<ReplyOut
   if (!isLive(args.paneId, args.scope)) {
     return { status: "refused", reason: "offline", error: t("composer.send.reconnect") };
   }
+  const check = args.receipt;
+  if (!check) return writeGuarded(args);
+  if (!check.canWrite()) return { status: "error", error: t("composer.status.paneNotWritable") };
+  const adapter = adapterFor(args.agent ?? undefined);
+  const combined = !adapter || textSubmittedOf(args.scope);
+  let submittedDraft = false;
+  let outcome: ReplyOutcome;
+  try {
+    // A late acknowledgement can arrive between the warning and a manual retry. A replay of
+    // this exact draft must recheck the original cursor before making any new write.
+    if (check.retryFrom !== undefined && check.cursor) {
+      const receipt = await readJournalReceipt(args, check.cursor);
+      if (receipt === "sent" || receipt === "queued") return { status: receipt };
+    }
+    const fresh = await fetchPane(args.paneId, args.requestedLines, args.scope);
+    if (check.retryFrom !== undefined) {
+      const seen = screenReceipt(args, check.retryFrom, fresh.text, false);
+      if (seen === "queued" || (seen === "sent" && (args.agent !== "claude" || !check.cursor))) return { status: seen };
+    }
+    check.before = fresh.text;
+    const lines = splitLines(parseAnsi(fresh.text)).slice(-160);
+    const ready = adapter?.composerReady?.(lines) === true && !adapter.overlayHoldsKeyboard?.(lines);
+    const draft = ready ? adapter.extractInputDraft(lines) : null;
+    const frame = ready && args.agent === "claude" ? inputFrame(dropClosingRule(lines)) : null;
+    const prompt = ready ? frame ?? adapter.composerPrompt?.(lines) ?? undefined : undefined;
+    if (!check.canWrite()) return { status: "error", error: t("composer.status.paneNotWritable") };
+    if (!isLive(args.paneId, args.scope))
+      return { status: "refused", reason: "offline", error: t("composer.send.reconnect") };
+    if (sameDraft(draft, args.text) || check.submitExisting) {
+      // A previous paste can have survived a lost Enter. The user's next tap may submit only
+      // precisely that draft, and only while it still matches at the bridge.
+      if (!prompt || !sameDraft(draft, args.text)) return { status: "error", error: t("composer.status.inputChanged") };
+      submittedDraft = true;
+      outcome = await submitOnly(args, prompt, 0, 0);
+    } else if (combined) {
+      if (!ready && detectNoEchoPrompt(lines) !== null) return { status: "blocked", error: noEchoMessage() };
+      if (adapter?.overlayHoldsKeyboard?.(lines) || (!ready && adapter?.modalOnScreen?.(lines) && !args.force))
+        return { status: "blocked", error: noBoxMessage() };
+      if (draft !== null) return { status: "error", error: t("composer.status.inputChanged") };
+      outcome = await oneShot(args, prompt);
+    } else {
+      outcome = await writeGuarded(args, fresh);
+      submittedDraft = true;
+    }
+  } catch (e) {
+    return { status: "error", error: message(e) };
+  }
+  if (outcome.status !== "sent" && outcome.status !== "unconfirmed") return outcome;
+  const receipt = await confirmReceipt(args, check, submittedDraft);
+  if (receipt === "sent" || receipt === "queued") return { status: receipt };
+  return { status: "unconfirmed", error: t(receipt === "draft" ? "queue.draft" : "queue.unconfirmed"), draft: receipt === "draft" };
+}
+
+async function writeGuarded(args: GuardedReplyArgs, before?: { text: string }): Promise<ReplyOutcome> {
   const adapter = adapterFor(args.agent ?? undefined);
   // No grammar for this harness → the input box is unreadable, so there is nothing to verify
   // against and the guard cannot run. Keep the legacy one-shot send rather than guess: a heuristic
@@ -312,7 +373,7 @@ export async function sendGuardedReply(args: GuardedReplyArgs): Promise<ReplyOut
   // owns the keyboard (Claude's `/model` picker — no input box at the tail at all) receives the
   // user's text before anything notices. One read up front is the difference between "nothing
   // happened" and "your reply is now sitting in a picker".
-  const { refuse, runPreType, box } = await preflight(adapter, args);
+  const { refuse, runPreType, box } = await preflight(adapter, args, before);
   if (refuse !== null) return refuse;
 
   // The ONE call site of the caller's destructive pre-type work — and it is not guarded by a
@@ -575,7 +636,7 @@ const blind = (refuse: ReplyOutcome | null): Preflight => ({ refuse, runPreType:
  * `ctrl+k` + 40×Backspace burst is not, because those keys are not withheld by anything downstream —
  * once sent they have already landed in whatever owns the keyboard.
  */
-async function preflight(adapter: HarnessAdapter, args: GuardedReplyArgs): Promise<Preflight> {
+async function preflight(adapter: HarnessAdapter, args: GuardedReplyArgs, before?: { text: string }): Promise<Preflight> {
   // Nothing here can read this harness's input box, so there is no evidence to be had — and no
   // refusal to make either. Same behaviour as before an adapter grows a `composerReady`, minus the
   // sweep, which had no business going out unverified.
@@ -584,7 +645,7 @@ async function preflight(adapter: HarnessAdapter, args: GuardedReplyArgs): Promi
   const composerReady = adapter.composerReady.bind(adapter);
   let probe;
   try {
-    probe = await fetchPane(args.paneId, args.requestedLines, args.scope);
+    probe = before ?? await fetchPane(args.paneId, args.requestedLines, args.scope);
   } catch {
     return blind(null); // transient read failure
   }
@@ -658,16 +719,20 @@ async function preflight(adapter: HarnessAdapter, args: GuardedReplyArgs): Promi
 }
 
 /** The pre-#34 behaviour: one call that types AND submits. Only for harnesses with no adapter. */
-async function oneShot(args: GuardedReplyArgs): Promise<ReplyOutcome> {
+async function oneShot(args: GuardedReplyArgs, expectedPrompt?: string): Promise<ReplyOutcome> {
   // No `onComposerSeen` here, and none is possible: with no adapter nothing can read the input box,
   // so no live read can ever confirm a composer, and the invariant says the destructive sweep stays
   // home. It costs this path nothing — agent-chat derives the stranded draft through
   // `adapterFor(agent)?.extractInputDraft`, so a pane with no adapter has no draft to sweep and the
   // composer's callback was already a no-op here.
   try {
-    const res = await sendReply(args.paneId, args.text, true, args.scope);
+    const res = expectedPrompt === undefined
+      ? await sendReply(args.paneId, args.text, true, args.scope)
+      : await sendReply(args.paneId, args.text, true, args.scope, expectedPrompt);
     return res.ok ? { status: "sent" } : { status: "error", error: describeApiError(res) };
   } catch (e) {
+    if (args.receipt && (apiErrorStatus(e) ?? 500) >= 500)
+      return { status: "unconfirmed", error: t("queue.unconfirmed"), draft: false };
     return { status: "error", error: message(e) };
   }
 }
@@ -693,6 +758,8 @@ async function submitOnly(
     const wait = Math.min(settleMs, Math.max(0, settleMs - elapsed));
     if (wait > 0) await (args.sleep ?? defaultSleep)(wait);
   }
+  if (args.receipt && (!args.receipt.canWrite() || !isLive(args.paneId, args.scope)))
+    return { status: "error", error: t("composer.status.paneNotWritable"), textDelivered: true };
   try {
     const res = await sendReply(args.paneId, "", true, args.scope, expectedPrompt);
     if (res.ok) return { status: "sent" };
@@ -709,6 +776,8 @@ async function submitOnly(
       textDelivered: true,
     };
   } catch (e) {
+    if (args.receipt && (apiErrorStatus(e) ?? 500) >= 500)
+      return { status: "unconfirmed", error: t("queue.unconfirmed"), draft: false };
     return { status: "error", error: message(e), textDelivered: true };
   }
 }

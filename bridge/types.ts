@@ -1,6 +1,7 @@
 // Domain model for the bridge. These are OUR types, decoupled from Herdr's wire shapes
 // (which live only in mux/herdr/client.ts). The rest of the app talks in these terms.
 
+import type { AgentUsage } from "./agent-usage.ts";
 import type { Confidence } from "./cache/claims.ts";
 import type { PaneCache } from "./cache/engine.ts";
 import type { ApiErrorDetail, ErrorCode } from "./error-codes.ts";
@@ -28,6 +29,8 @@ export type AgentStatus = "idle" | "working" | "blocked" | "done" | "unknown";
  * those so a freshly-created tab/space is reachable and you can launch your own agent in it.
  */
 export interface AgentView {
+  /** Optional display readings. Always scoped to this pane, with no account identifiers. */
+  usage?: AgentUsage;
   paneId: string;
   workspaceId: string;
   workspaceLabel: string;
@@ -42,9 +45,8 @@ export interface AgentView {
   /** User-set pane label (herdr `pane.rename`), when one is set; absent when the pane is unlabelled. */
   paneLabel?: string;
   /**
-   * Claude's OWN session name, set in-agent via `/rename` and read out of the pane's rendered text
-   * (see `extractClaudeSessionName` in state-engine.ts). Claude-only and derived, not a wire field —
-   * absent for unnamed sessions and every non-claude pane. Display priority is `paneLabel` first.
+   * The harness's own conversation name, from a /rename, session metadata or the Codex index.
+   * Never the first prompt. An explicit pane label takes precedence.
    */
   sessionName?: string;
   /**

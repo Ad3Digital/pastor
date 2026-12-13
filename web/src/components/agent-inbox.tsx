@@ -6,7 +6,7 @@ import { SearchField } from "@/components/ui/search-field";
 import { ToggleButton } from "@/components/ui/toggle-button";
 import { useLocale } from "@/hooks/use-locale";
 import { t } from "@/lib/i18n";
-import { paneName } from "@/lib/pane-name";
+import { conversationName } from "@/lib/pane-name";
 import { activityAt } from "@/lib/pane-order";
 import { triage } from "@/lib/triage";
 import type { AgentView } from "@/lib/types";
@@ -31,7 +31,7 @@ function fold(value: string) {
 function matches(pane: AgentView, words: string[]) {
   if (words.length === 0) return true;
   const text = fold([
-    paneName(pane), pane.agent, pane.workspaceLabel, pane.workspaceId, pane.tabLabel,
+    conversationName(pane), pane.agent, pane.workspaceLabel, pane.workspaceId, pane.tabLabel,
     pane.session, pane.host, pane.cwd, pane.paneId,
   ].join(" "));
   return words.every((word) => text.includes(word));

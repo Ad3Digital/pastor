@@ -1270,6 +1270,14 @@ prevents (`web/src/lib/api.ts:201-203`).
 - **Every session and every pane is host-tagged.** `SessionSummary` gains `host: string` and the pane
   wire shape gains `host: string`, so the phone can address what it renders. Absent on a solo
   snapshot (§11).
+- **A pane may carry `usage`** (additive-optional, §7.1, added 2026-12-13).
+  Each of `fiveHour` and `week` is optional and contains `remaining` (0–100 percent),
+  `observedAt`, optional `resetsAt` and optional `stale`. A separate optional `rate` carries
+  `tps` (output tokens per second), `at` and `basis` (`reported`, `interval` or `estimated`).
+  Timestamps use epoch milliseconds. Zero remaining means exhausted. Missing or expired
+  windows are unknown. The lead preserves each pane's complete reading. Consumers never
+  combine windows from different panes. The existing `sessionName` can include a saved
+  conversation title. Log paths, session references and account details stay on the member.
 - **A pane may carry `asks`** (additive-optional, §7.1, added 2026-10-12,
   [ADR 0100](./.adr/0100-an-ask-travels-as-data-and-is-answered-by-id.md)): every open ask of a pane
   whose adapter raises them as data, up to the program's 50 per pane. The lead adds no rule for it:

@@ -436,7 +436,9 @@ describe("Composer — send", () => {
         http.get(/\/api\/pane\/[^/]+$/, () =>
           HttpResponse.json({
             paneId: "w1:p1",
-            text: ompComposer("new message"), // the composer echoes our text back, so the send lands
+            // Model the draft before the sweep, the empty input after it and the newly typed
+            // message. An already matching input now needs Enter alone.
+            text: ompComposer(wire.length === 0 ? "leftover" : wire.at(-1)?.startsWith("type:") ? "new message" : ""),
             truncated: false,
             revision: 2,
           }),
@@ -460,7 +462,7 @@ describe("Composer — send", () => {
       await waitFor(() => expect(wire).toContain("submit"));
       expect(wire).toEqual(["keys", "type:new message", "submit"]);
       // Verbatim, and the row the Backspaces are aimed at — not a paraphrase of the screen.
-      expect(bound).toBe(promptRow("new message"));
+      expect(bound).toBe(promptRow("leftover"));
     }, 15000);
 
     it("abandons the send with nothing typed when the bridge refuses the binding", async () => {

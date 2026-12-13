@@ -35,10 +35,12 @@ export type NameableP = Pick<AgentView, "agent"> &
  * title at all.
  */
 export function paneName(pane: NameableP): string {
-  if (pane.paneLabel) return pane.paneLabel;
-  if (pane.sessionName) return pane.sessionName;
-  const tab = soleTabName(pane);
-  if (tab !== null) return tab;
+  // Some multiplexers repeat the executable as the label or the sole tab's name.
+  // Prefer useful names while keeping a deliberate rename above the generated title.
+  const generic = pane.agent.trim().toLowerCase();
+  for (const name of [pane.paneLabel, pane.sessionName, soleTabName(pane)]) {
+    if (name && name.trim().toLowerCase() !== generic) return name;
+  }
   if (pane.terminalTitle && pane.terminalTitleStale !== true) return pane.terminalTitle;
   return pane.kind === "shell" ? "shell" : pane.agent;
 }

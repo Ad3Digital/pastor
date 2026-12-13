@@ -28,6 +28,8 @@ export type CacheStateName = "warm" | "expiring" | "cold" | "unknown";
 
 /** One reading of a harness's transcript. Produced by `JournalAdapter.cacheProbe`. */
 export interface CacheProbe {
+  /** Display metadata from the same bounded read. Never affects cache evaluation. */
+  reading?: import("../agent-usage.ts").JournalReading;
   /** Epoch ms of the last outbound request. The clock every countdown runs from. */
   lastRequestAt: number;
   /** Stable id of the turn this reading came from — what keeps a cold turn judged once. */

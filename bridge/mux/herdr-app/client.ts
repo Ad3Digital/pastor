@@ -77,6 +77,7 @@ export interface WireTerminal {
   readonly cwd: string;
   /** The title its program printed. Empty when it printed none. */
   readonly title: string;
+  readonly name?: string;
   /** The labels on it. The Herdr app writes `herdr.space`, `herdr.tab` and `where`. */
   readonly labels: HcLabels;
   /** Null until a program in it reports one. */
@@ -209,6 +210,7 @@ function parseTerminal(raw: JsonValue | undefined): WireTerminal {
     state: str(record, "state"),
     cwd: str(record, "cwd"),
     title: str(record, "title"),
+    name: str(record, "name") || undefined,
     labels: parseLabels(record.labels),
     status: str(status, "state") === "" ? null : { state: str(status, "state"), app: str(status, "app") },
     foreground:

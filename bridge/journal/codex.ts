@@ -28,6 +28,7 @@
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 
+import { journalReading } from "../agent-usage.ts";
 import type { CacheProbe } from "../cache/engine.ts";
 import type { JsonObject, JsonValue } from "../json.ts";
 import {
@@ -282,12 +283,40 @@ function enrichCall(call: ToolCall, raw: JsonValue | undefined): void {
   if (typeof code === "number" && Number.isFinite(code)) call.exitCode = code;
 }
 
-/**
- * Injected context Codex sends as a user turn. Rendering it as "You" would be actively wrong — the
- * operator never typed it — so it is dropped exactly like Claude's `system-reminder`.
- */
-function isInjectedContext(text: string): boolean {
-  return text.trimStart().startsWith("<environment_context>");
+// Codex 0.177 writes project instructions next to the environment and a tool interruption in a
+// separate user envelope. Inspect each block so real text accompanying metadata survives.
+function userBlock(value: string): string {
+  const text = value.trim();
+  if (text.startsWith("<environment_context>") && text.endsWith("</environment_context>")) return "";
+  if (text.startsWith("# AGENTS.md instructions") && text.includes("<INSTRUCTIONS>") && text.endsWith("</INSTRUCTIONS>")) return "";
+  if (text.startsWith("<turn_aborted>") && text.endsWith("</turn_aborted>")) return "";
+
+  // A reply to an on-screen clarification is a real answer. The surrounding JSON contains the
+  // assistant's question and internal call IDs, neither of which belongs in the user's bubble.
+  const start = "<send_user_message_question_reply>";
+  const end = "</send_user_message_question_reply>";
+  if (text.startsWith(start) && text.endsWith(end)) {
+    try {
+      // SAFETY: JSON.parse yields a JSON value. Validate the array and each answer before use.
+      const items = JSON.parse(text.slice(start.length, -end.length)) as JsonValue;
+      if (!Array.isArray(items)) return value;
+      const answers: string[] = [];
+      for (const item of items) {
+        const answer = asRecord(item);
+        if (typeof answer?.answer !== "string" || typeof answer.question !== "string") return value;
+        answers.push(answer.answer);
+      }
+      return answers.join("\n");
+    } catch {
+      return value;
+    }
+  }
+  return value;
+}
+
+function userMessage(content: JsonValue | undefined): string {
+  if (!Array.isArray(content)) return userBlock(blockText(content));
+  return content.map((part) => userBlock(blockText([part]))).filter(Boolean).join("\n");
 }
 
 /** A rollout line, once JSON.parse has admitted it is an object at all. */
@@ -413,9 +442,8 @@ export function createCodexReducer(): RowReducer {
       unknown.role(p.role);
       if (p.role !== "user" && p.role !== "assistant") return NO_CHANGE;
       const role = p.role;
-      const body = stripAnsi(blockText(p.content));
+      const body = stripAnsi(role === "user" ? userMessage(p.content) : blockText(p.content));
       if (body.trim() === "") return NO_CHANGE;
-      if (role === "user" && isInjectedContext(body)) return NO_CHANGE;
       entries.push({ uuid, ts, role, parts: [{ kind: "text", ...clamp(body, MAX_TEXT_CHARS) }] });
       return reduction(entries, changed);
     }
@@ -686,6 +714,7 @@ async function codexCacheProbe(
   const detail = usage === undefined ? "no token_count in tail" : `cache read ${String(cacheReadTokens ?? "?")}`;
   const probe: CacheProbe = {
     lastRequestAt,
+    reading: journalReading("codex", tail.lines),
     // The turn id keeps a cold turn judged once. Falling back to the timestamp is correct but coarser:
     // `token_count` fires many times per turn, so a timestamp key re-judges the same turn every poll.
     turnId: turnId === "" ? String(lastRequestAt) : turnId,

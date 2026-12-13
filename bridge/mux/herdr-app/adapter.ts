@@ -1,3 +1,4 @@
+import { sessionTitle } from "../../agent-usage.ts";
 import { meaningfulTabLabel, meaningfulTerminalTitle } from "../../activity.ts";
 import type { ForegroundProcess } from "../../journal/types.ts";
 import type { AgentStatus } from "../../types.ts";
@@ -513,6 +514,8 @@ function toSnapshot(terminals: readonly WireTerminal[]): MuxSnapshot {
       pane.tabLabel = tab.label;
       pane.tabNamed = true;
     }
+    const label = meaningfulTerminalTitle(sessionTitle(terminal.name), undefined, pane.agent, space.label);
+    if (label !== undefined) pane.paneLabel = label;
     const title = meaningfulTerminalTitle(terminal.title, undefined, pane.agent, space.label);
     if (title !== undefined) pane.terminalTitle = title;
     const foreground = programName(terminal.foreground?.name);

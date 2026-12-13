@@ -32,6 +32,9 @@ import { apiError, type ApiErrorBody, type ApiErrorDetail, type ErrorCode } from
 import { keysDeliverable, MUX_CAPABILITIES, type MuxCapability, type MuxCapabilityDeclaration } from "./mux/capabilities.ts";
 import type { MuxAdapter, MuxAck, MuxGrid, MuxStarters, MuxWorktreeCreateRequest } from "./mux/types.ts";
 import { allCacheRules } from "./cache/rules/index.ts";
+import type { JournalReading } from "./agent-usage.ts";
+import type { UsageTracker } from "./usage-tracker.ts";
+import type { ChatWindowBody } from "./journal/live.ts";
 import type { CacheOverride } from "./cache/engine.ts";
 import type { GitHeadSurface } from "./git-head.ts";
 import { localWatchPane, peerWatchPane, type CacheWarnPane } from "./cache/watch-key.ts";
@@ -1070,7 +1073,12 @@ export function startServer(opts: {
    * means no pane carries a `cache` key — which is every test, and every install with
    * `PASTOR_TRANSCRIPT` off.
    */
-  cache?: { get(sessionKey: string): PaneCache | undefined; model?(sessionKey: string): string | undefined };
+  cache?: {
+    get(sessionKey: string): PaneCache | undefined;
+    model?(sessionKey: string): string | undefined;
+    reading?(sessionKey: string, harness: string): JournalReading | undefined;
+  };
+  usage?: Pick<UsageTracker, "noteView" | "decorate" | "observeScreen" | "observeChat">;
   /**
    * Which branch each pane's folder is on (bridge/git-head.ts), read synchronously at serialise time
    * like `cache`: it answers from memory and reads the disk in the background. Absent means no pane
@@ -1365,7 +1373,8 @@ export function startServer(opts: {
   const localSnapshot = (
     sessionName: string | undefined,
     device: DeviceAuth | null,
-    widen = false,
+    widen: boolean,
+    audience: "browser" | "crew",
   ): SnapshotResponse | undefined => {
     const rt = registry.get(sessionName);
     if (!rt) return undefined;
@@ -1384,7 +1393,9 @@ export function startServer(opts: {
       const a = activity.get(from.name, p.paneId);
       // The title is the one string here a program in the pane writes, so it is masked like the
       // mirror (bridge/redact.ts) before it reaches the phone and the phone's cache.
-      const titled = cfg.redact ? maskTerminalTitle(p) : p;
+      const counters = p.agentSession && cache?.reading?.(p.agentSession.value, p.agent);
+      const decorated = opts.usage?.decorate(from.name, p, counters) ?? p;
+      const titled = cfg.redact ? maskTerminalTitle(decorated) : decorated;
       const withTimes = a ? { ...titled, lastActiveAt: a.activeAt, lastSeenAt: a.seenAt } : titled;
       const key = p.agentSession?.value;
       const reading = key === undefined ? undefined : cache?.get(key);
@@ -1421,6 +1432,11 @@ export function startServer(opts: {
     // The ORDER is the registry's own — primary first, then alphabetical — so it matches the
     // `sessions` array below and does not depend on which runtime happened to be spawned first.
     const sources = widen ? registry.ordered() : [rt];
+    // One view may contain several local sessions. A lead's unattended sweep must not
+    // keep sampling every member's terminals when there is no phone watching.
+    if (audience === "browser" && opts.usage) {
+      for (const from of sources) opts.usage.noteView(from.name);
+    }
     const paneList = (pick: (rtx: SessionRuntime) => AgentView[]): PaneWire[] => {
       const wired = sources.map((from) => ({
         name: from.name,
@@ -1827,11 +1843,16 @@ export function startServer(opts: {
       const device = isRead ? null : caller.device();
       const audit_ = caller.audit;
 
-      if (!action && req.method === "GET") return readPane(herdr, cfg, paneId, url, req);
+      if (!action && req.method === "GET") {
+        const pane = opts.usage && rt.engine.current().agents.find((a) => a.paneId === paneId);
+        return readPane(herdr, cfg, paneId, url, req, pane
+          ? (raw) => opts.usage?.observeScreen(rt.name, pane, stripSgr(raw.slice(-16384))) : undefined);
+      }
       if (action === "history" && req.method === "GET")
         return paneHistory(cfg, journals, transcripts, rt.engine, herdr, paneId, url, req);
       if (action === "chat" && req.method === "GET")
-        return paneChat(cfg, journals, live, rt.engine, herdr, paneId, url, req);
+        return paneChat(cfg, journals, live, rt.engine, herdr, paneId, url, req,
+          (pane, body) => opts.usage?.observeChat(rt.name, pane, body));
       if (action === "changes" && req.method === "GET") return paneChanges(rt.engine, paneId, url, req, homedir(), cfg.redact);
       if (action === "files" && req.method === "GET")
         return paneFiles(rt.engine, paneId, url, req, filesPrivateFolders(cfg), homedir(), cfg.redact);
@@ -1916,7 +1937,7 @@ export function startServer(opts: {
     // not move, and a lead that does not send it still gets the primary session. A crew request may
     // still not name a host — widening is a second dimension of ONE machine, and a peer has no
     // peers (§4).
-    snapshot: (view) => localSnapshot(view.session, null, view.widen),
+    snapshot: (view) => localSnapshot(view.session, null, view.widen, "crew"),
     // M22/03: this pastor's own capability declaration, for `hello`. The SAME expression the
     // `/api/config` route below publishes to a browser — the primary session's adapter — so a peer
     // cannot report capabilities that differ from the ones it serves its own operator.
@@ -2300,7 +2321,7 @@ export function startServer(opts: {
         // it cannot emit the parameter at all (§11). A member, and the view lands on that member's
         // cached body at the merge instead, where `narrowPeerBody` applies it.
         const plan = snapshotPlan(host.kind === "member" ? host.id : null, selectView(url));
-        const body = localSnapshot(plan.local.session, device.enforced ? device : null, plan.local.widen);
+        const body = localSnapshot(plan.local.session, device.enforced ? device : null, plan.local.widen, "browser");
         if (!body) return unknownSession();
         // The ONE place the lead re-serialises (§9.2). With no crew this is the identity function's
         // absence: `body` goes out as assembled, same keys, same order, same bytes, same ETag.
@@ -3399,6 +3420,7 @@ export async function readPane(
   paneId: string,
   url: URL,
   req: Request,
+  observe?: (raw: string) => void,
 ): Promise<Response> {
   const linesParam = Number.parseInt(url.searchParams.get("lines") ?? "", 10);
   // Clamp to a sane ceiling — don't trust the client (or Herdr) to bound an enormous read.
@@ -3429,6 +3451,7 @@ export async function readPane(
       logical?.ok ? stripSgr(logical.value) : undefined,
       cfg.redact,
     );
+    observe?.(data.text);
     // ETag is derived from the serialised body — if content hasn't changed the client gets a 304
     // and skips the whole transfer (the big win on a cellular link).
     const bodyStr = JSON.stringify(data);
@@ -3676,6 +3699,7 @@ export async function paneChat(
   paneId: string,
   url: URL,
   req: Request,
+  observe?: (pane: AgentView, body: ChatWindowBody) => void,
 ): Promise<Response> {
   const accept = req.headers.get("accept-encoding");
   const unavailable = (reason: "disabled" | "no-session" | "no-log") =>
@@ -3707,6 +3731,7 @@ export async function paneChat(
     if (read === null) return unavailable("no-log");
     // Masked before the ETag is hashed, so the tag describes what was actually sent (bridge/redact.ts).
     const body = chatBodyForMux(cfg.redact ? maskChatBody(read) : read, mux.capabilities);
+    if (body.page === "live") observe?.(pane, body);
     const data = { paneId, available: true, ...body } satisfies PaneChatResponse;
     const etag = computeEtag(JSON.stringify(data));
     if (notModified(req.headers.get("if-none-match"), etag)) {

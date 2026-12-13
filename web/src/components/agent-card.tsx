@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils";
 import { UnseenMark } from "@/components/ui/unseen-mark";
 import { Card } from "@/components/ui/card";
 import { ShellBadge, StatusBadge, StatusDot } from "@/components/status-badge";
+import { AgentSpeed } from "@/components/usage-bar";
 import { AgentIcon } from "@/components/agent-icon";
 import { PaneMeta } from "@/components/pane-meta";
 import { PaneHint } from "@/components/pane-hint";
@@ -11,7 +12,7 @@ import { BranchLabel } from "@/components/ui/branch-label";
 import { timeAgoShort } from "@/lib/format";
 import { activityAt } from "@/lib/pane-order";
 import { paneGitHead } from "@/lib/git-head";
-import { paneCwdLine, paneName, panePlaceParts, soleTabName } from "@/lib/pane-name";
+import { conversationName, paneCwdLine, paneName, panePlaceParts, soleTabName } from "@/lib/pane-name";
 import { statusLabel, statusLabelPast } from "@/lib/types";
 import type { AgentView } from "@/lib/types";
 import { useLocale } from "@/hooks/use-locale";
@@ -181,12 +182,12 @@ interface RowProps {
 }
 
 function InboxRow({ agent, unseen, stale }: RowProps) {
-  const name = paneName(agent);
+  const name = conversationName(agent);
   const { space, tab } = panePlaceParts(agent);
   const time = activityAt(agent);
   const isShell = agent.kind === "shell";
   return (
-    <div className={cn("flex min-h-16 items-center gap-3 px-3 py-2.5", stale && "opacity-50")}>
+    <div className={cn("flex min-h-16 items-center gap-2.5 px-3 py-2.5", stale && "opacity-50")}>
       {isShell ? (
         <span data-glide="tile" className="grid size-9 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground">
           <TerminalSquare className="size-5" aria-hidden />
@@ -194,9 +195,10 @@ function InboxRow({ agent, unseen, stale }: RowProps) {
       ) : (
         <AgentIcon agent={agent.agent} className="size-9 text-sm" glide="tile" />
       )}
+      <span data-slot="conversation-divider" aria-hidden className="h-7 w-px shrink-0 rounded-full bg-muted-foreground/35" />
       <div className="min-w-0 flex-1">
         <div data-slot="agent-row-title" className="flex items-center gap-2">
-          <span data-glide="name" className="truncate text-[16px]/5 font-semibold tracking-tight first-letter:uppercase">{name}</span>
+          <span data-glide="name" className="line-clamp-2 min-w-0 wrap-anywhere text-[16px]/5 font-semibold tracking-tight">{name}</span>
           <UnseenMark on={unseen} />
         </div>
         <div data-slot="agent-row-detail" className="mt-0.5 flex min-w-0 items-baseline gap-1.5 text-[13px]/4 text-muted-foreground">
@@ -208,6 +210,7 @@ function InboxRow({ agent, unseen, stale }: RowProps) {
             </>
           )}
           <PaneMeta host={agent.host} session={agent.session} cache={agent.cache} className="max-w-[52%] overflow-hidden" />
+          <AgentSpeed pane={agent} showEmpty />
         </div>
       </div>
       <div className="flex shrink-0 items-center gap-2 text-xs tabular-nums text-muted-foreground">
@@ -401,7 +404,7 @@ function PaneRow({ agent, unseen, stale, flat, tint, scope, statusStyle }: PaneR
             its own is a one-line row. A workspace-grouped row is the exception: its slot is
             always there, holding the tab's name or its position — UNLESS neither is available,
             which skips the slot outright and centres the name in the 44px row instead. */}
-        {!skipBlankSlot && (inPlace || hasRest || head !== null) && (
+        {(agent.usage?.rate || (!skipBlankSlot && (inPlace || hasRest || head !== null))) && (
           <div
             data-slot="agent-row-detail"
             className={cn(
@@ -458,6 +461,7 @@ function PaneRow({ agent, unseen, stale, flat, tint, scope, statusStyle }: PaneR
                 )}
               </>
             )}
+            <AgentSpeed pane={agent} />
           </div>
         )}
 

@@ -291,6 +291,16 @@ export function inputBoxTail(lines: StyledLine[]): InputBoxTail | null {
   return locateInputBox(lines, texts, end)?.tail ?? null;
 }
 
+/** Bind an action to both borders and the entire input, excluding completions and modals. */
+export function inputFrame(lines: StyledLine[]): string | null {
+  const texts = lines.map(lineText);
+  let end = texts.length;
+  while (end && isBlank(texts[end - 1]!)) end--;
+  const box = locateInputBox(lines, texts, end);
+  if (!box || box.tail !== "statusline") return null;
+  return texts.slice(box.top, box.bottomBorder + 1).join("\n");
+}
+
 /**
  * The rows under the bottom border, labelled:
  *  - `statusline`: the bounded statusline + hint run, with the optional background-agents footer

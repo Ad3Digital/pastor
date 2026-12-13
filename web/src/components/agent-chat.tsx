@@ -25,6 +25,7 @@ import { shortenHome } from "@/lib/shorten-home";
 import { useNoPromptsGuard } from "@/hooks/use-no-prompts-guard";
 import { buzz } from "@/lib/haptics";
 import { handOf, mirrorFont, useDisplayPrefs } from "@/hooks/use-display-prefs";
+import { UsageBar } from "@/components/usage-bar";
 import { useChatWindow } from "@/hooks/use-chat-window";
 import { useChatReady } from "@/hooks/use-chat-ready";
 import { usePaneStart } from "@/hooks/use-pane-start";
@@ -79,7 +80,7 @@ import { paneGitHead } from "@/lib/git-head";
 import { CacheSheet } from "@/components/cache-sheet";
 import { PaneActionsSheet } from "@/components/pane-actions-sheet";
 import { CardWaitingCtx } from "@/components/chat-cards";
-import { chatStatusKey, SavedCopyRow, SessionStream } from "@/components/session-stream";
+import { chatStatusKey, QueuedCard, SavedCopyRow, SessionStream } from "@/components/session-stream";
 import { PaneSettingsSheet } from "@/components/pane-settings-sheet";
 import { CompactStripLabels, TAB_ROW_SQUARE_TAP_TARGET } from "@/components/ui/labelled-strip";
 import { ReadOnlyBanner } from "@/components/read-only-banner";
@@ -100,13 +101,15 @@ import { submitWizardKeys } from "@/lib/wizard-action";
 import { submitPreviewKeys, submitPreviewNote, submitPreviewOption } from "@/lib/preview-action";
 import { submitMultiSelectIntent, type MultiSelectIntent } from "@/lib/multi-select-action";
 import { submitMenuKeys } from "@/lib/menu-action";
-import { sendBoundKeys, sendGuardedKeys } from "@/lib/dialog-guard";
+import { sendGuardedKeys } from "@/lib/dialog-guard";
+import { codexQueue } from "@/lib/harness/codex/queue";
+import { sendClaudeQueue, sendCodexQueue } from "@/lib/queue-action";
 import type { PromptBlockAction } from "@/components/prompt-select-block";
 import type { PreviewBlockAction } from "@/components/preview-select-block";
 import type { MenuBlockAction } from "@/components/menu-block";
 import { locateReply } from "@/lib/latest-reply";
 import { canGrowRequestedLines, growRequestedLines } from "@/lib/loaders";
-import { paneName, panePlaceParts } from "@/lib/pane-name";
+import { conversationName, panePlaceParts } from "@/lib/pane-name";
 import { panesOfTab } from "@/lib/pane-ordinal";
 import { useMuxCapability } from "@/lib/mux-capability";
 import { paneInRepo } from "@/lib/branch-off";
@@ -341,7 +344,7 @@ export function AgentChat({
   // title at all, so a pane the dashboard called "Pastor playground sync check" was called
   // "pastor-workspace › UI work" here: one pane, two names, and the reader had to work out they
   // were the same pane. The address did not vanish, it moved down one line, where an address belongs.
-  const name = agent === undefined ? "" : paneName(agent);
+  const name = agent === undefined ? "" : conversationName(agent);
   const workspace = agent === undefined ? "" : panePlaceParts(agent, tabs).space;
   // The branch the pane's folder is on, beside the workspace on line 2 (lib/git-head.ts).
   const gitHead = agent === undefined ? null : paneGitHead(agent);
@@ -978,7 +981,9 @@ export function AgentChat({
   const warming = historyAvailable && switchSheetOpen;
   // `savedCopy`: when the loaders drew the mirror from the saved copy, an empty Chat window reads its
   // own saved copy at once rather than waiting for its read to fail (M46 pass 3).
-  const chatFeed = useChatWindow({ paneId, scope, enabled: chatFetch || warming, savedCopy: stale });
+  // Claude exposes the queue only in its journal. Follow it while busy even in mirror mode.
+  const trackQueue = agent?.agent === "claude" && historyAvailable && agent.status === "working";
+  const chatFeed = useChatWindow({ paneId, scope, enabled: chatFetch || warming || trackQueue, savedCopy: stale });
   const chatStatus = chatFeed.window.status;
   const journal: JournalReading = journalReadingOf(chatStatus);
   // What this view has seen of how the agent began, for the gate (hooks/use-pane-start.ts): the
@@ -1483,49 +1488,45 @@ export function AgentChat({
     [refuseWrite, paneId, scope, requestedLines, shown.revision, agent?.agent, revalidator, showAfterSend],
   );
 
-  // Chat's "Send now" on the Waiting to send card: press the keys the BRIDGE declared for this
-  // session's harness (`ChatWindow.sendQueuedNow`), through the one-shot key door every dialog tap
-  // ends in. The write is unbound, exactly like a key from the Keys tray, which is why it must never
-  // be reachable while a dialog is up: a queue is non-empty exactly while the agent works, which is
-  // when a permission or question dialog appears, and the declared keys (Enter, Ctrl+Enter) would
-  // ANSWER that dialog. So the card is not given the handler while one is on screen, and the handler
-  // refuses on its own as the backstop behind it. Same write gates as every handler above;
-  // `refuseWrite` and the saved-copy rule decide whether the card was given this handler at all, and
-  // `isLive` is the liveness backstop `sendGuardedReply` and the Keys tray have (M46 spec 11).
-  // Resolves false when no key went out, which is the card's cue to drop its pending face at once.
-  const dialogPresentRef = useRef(dialogPresent);
-  dialogPresentRef.current = dialogPresent;
   const paneLive = useLive(paneId, scope);
-  // The same fact for the structural writes: the tab and pane sheets (rename, close, focus) take it
-  // as `savedCopy`, and the create hook above reads it through the ref. Nothing saved can act.
   const savedCopyWrites = actsDisabledByCache || !paneLive;
   structuralWritesOff.current = savedCopyWrites;
-  const handleSendQueuedNow = useCallback(
-    async (keys: readonly string[]): Promise<boolean> => {
-      const refusal = refuseWrite();
-      if (refusal) {
-        setStatus(refusal, "error");
-        return false;
-      }
-      if (dialogPresentRef.current) {
-        setStatus(t("chat.status.screenChanged"), "warn");
-        return false;
-      }
-      if (!isLive(paneId, scope)) {
-        setStatus(t("composer.send.reconnect"), "error");
-        return false;
-      }
-      const result = await sendBoundKeys({ paneId, scope }, [...keys]);
-      if (result.status === "sent") {
-        setStatus(t("chat.status.sent"), "success");
-        revalidator.revalidate();
-        return true;
-      }
-      setStatus(result.status === "error" && result.error ? result.error : t("chat.status.sendFailed"), "error");
-      return false;
-    },
-    [refuseWrite, paneId, scope, revalidator],
+  // This dock follows the live queue even when the terminal body is scrolled back. A tap is
+  // always revalidated against the exact queue, composer and current write permissions.
+  const pendingQueue = useMemo(
+    () => agent?.agent === "codex" && text.includes("↳") ? codexQueue(splitLines(parseAnsi(text)).slice(-160)) : null,
+    [agent?.agent, text],
   );
+  const journalQueue = agent?.agent === "claude" && (chatFetch || trackQueue) && chatStatus.kind === "live";
+  const queued = pendingQueue?.items ?? (journalQueue ? chatFeed.window.queued : []);
+  const journalKeys = chatFeed.window.sendQueuedNow;
+  const queueShortcut = pendingQueue?.action || (journalQueue && journalKeys.length === 1 && journalKeys[0] === "ctrl+Enter");
+  const queueWritable = !readOnly && !hostBlock && !gone && !savedCopyWrites && !connecting && !dialogPresent;
+  const writesAllowed = useRef(queueWritable);
+  writesAllowed.current = queueWritable;
+  const queueInFlight = useRef(false);
+  useEffect(() => {
+    writesAllowed.current = queueWritable;
+    return () => { writesAllowed.current = false; };
+  }, [queueWritable]);
+  const handleSendQueuedNow = async (): Promise<boolean> => {
+    if (!writesAllowed.current || !isLive(paneId, scope) || queueInFlight.current) return false;
+    queueInFlight.current = true;
+    try {
+      const target = { paneId, scope, requestedLines, canWrite: () => writesAllowed.current };
+      const result = pendingQueue
+        ? await sendCodexQueue(target, pendingQueue)
+        : await sendClaudeQueue(target, queued, chatFeed.window.gen);
+      if (result === "sent") setStatus(t("chat.status.sent"), "success");
+      else if (result === "changed") setStatus(t("chat.status.screenChanged"), "warn");
+      else if (result === "unconfirmed") setStatus(t("queue.unconfirmed"), "warn");
+      else setStatus(t("chat.status.sendFailed"), "error");
+      revalidator.revalidate();
+      return result === "sent" || result === "unconfirmed";
+    } finally {
+      queueInFlight.current = false;
+    }
+  };
 
   // NOTE: the composer is deliberately NOT auto-focused on open/switch — that would pop the Android
   // keyboard and cover the output. You read the pane first, then tap the input to type. (Explicit
@@ -1916,7 +1917,8 @@ export function AgentChat({
                       />
                     )}
                   </div>
-                  <span data-slot="pane-name" data-glide="name" className="block truncate font-semibold leading-5 tracking-tight first-letter:uppercase">
+                  <span data-slot="conversation-divider" aria-hidden className="ms-0.5 h-4 w-px shrink-0 rounded-full bg-muted-foreground/35" />
+                  <span data-slot="pane-name" data-glide="name" className="block truncate font-semibold leading-5 tracking-tight">
                     {name}
                   </span>
                 </div>
@@ -2017,32 +2019,22 @@ export function AgentChat({
               onFinish={handover.onFinish}
             />
           )}
-          {/* THE ONE WAY OUT OF ZEN. A single floating affordance over the mirror rather than a
-              strip, so "everything hides" stays literally true, and TOP-right so entering (the ⋮ that
-              opened the sheet) and leaving happen in the same corner — opposite corners would make
-              you re-aim on every toggle.
-
-              A plain conditional and NOT `Collapse`, which is not a contradiction of DESIGN.md §1:
-              that rule governs a surface IN FLOW, whose arrival pushes its neighbours around. This
-              one is `absolute`, holds no space, and moves nothing — §2 has nothing to say about it
-              either. It is the first child of this region so it leads the tab order, which matters
-              because it is the only structural control left in zen, and it is anchored to the region
-              rather than to the mirror because the mirror's top neighbour renders nothing when idle:
-              anchored there, the one way out would slide down by the height of a toast and back up
-              again 2.5s later.
-
-              `size-11` is 44px, drawn — the tap floor as a real box (DESIGN.md §6), because this is
-              the last control in the app that should be under-sized. `bg-chrome` and not a
-              translucent page colour: in dark `--background` IS the mirror's own fill
-              (mirror-space.ts), so a control painted in it would have no ground at all (DESIGN.md
-              §4). Full-round is allowed here because the box is square, which is what §3 reserves it
-              for. */}
+          {/* Keep usage at the top in both orientations. Leave a full 44px target for exiting
+              zen beside the readings. The floating exit remains available over a bare shell. */}
+          {agent && !isShell && (
+            <div className={cn("shrink-0 bg-chrome", zen && "pr-12")}>
+              <UsageBar pane={agent} offline={connecting || stale} />
+            </div>
+          )}
           {zen && (
             <button
               type="button"
               onClick={() => setZen(false)}
               aria-label={t("chat.zen.exitAria")}
-              className="absolute right-3 top-3 z-20 grid size-11 place-items-center rounded-full border border-rule bg-chrome text-muted-foreground transition-colors active:bg-muted/60"
+              className={cn(
+                "absolute z-20 grid size-11 place-items-center rounded-full border border-rule bg-chrome text-muted-foreground transition-colors active:bg-muted/60",
+                agent && !isShell ? "right-0 top-0" : "right-3 top-3",
+              )}
             >
               <Minimize2 className="size-5" />
             </button>
@@ -2317,11 +2309,7 @@ export function AgentChat({
                   // host, a saved copy, a frozen read (M46: nothing saved on the phone can act), a
                   // pane the bridge has not answered lately, and a dialog on screen (its answer
                   // is the dialog's, and these keys would give it).
-                  onSendQueuedNow={
-                    readOnly || hostBlock !== undefined || actsDisabledByCache || connecting || dialogPresent || !paneLive
-                      ? undefined
-                      : handleSendQueuedNow
-                  }
+                  queueInDock={!zen && queued.length > 0}
                 />
               </CardWaitingCtx.Provider>
             ) : (
@@ -2686,6 +2674,16 @@ export function AgentChat({
               {/* `relative` is the box the voice takeover is drawn over: it is `absolute inset-0` in this
                   block, a sibling of the composer, so it fills exactly the composer's own box and
                   adds no height (components/voice-takeover.tsx). */}
+              {queued.length > 0 && (
+                <QueuedCard
+                  key={pendingQueue?.kind ?? "journal"}
+                  dock
+                  queued={queued}
+                  sendNow={queueWritable && queueShortcut ? handleSendQueuedNow : null}
+                  interrupt={!!pendingQueue}
+                  latest={pendingQueue?.kind === "followup"}
+                />
+              )}
               {foldedInput && (
                 <div className="border-t border-rule bg-chrome pb-[env(safe-area-inset-bottom)]">
                   <Button
@@ -2759,6 +2757,7 @@ export function AgentChat({
                   onVoiceSettings={() => nav.down(settingsSectionPath("voice", scope))}
                   stale={actsDisabledByCache}
                   agent={agent?.agent}
+                  receiptWindow={chatStatus.kind === "live" && (chatFetch || trackQueue) ? chatFeed.window : undefined}
                   isShell={isShell}
                   // NO `status` AND NO `stale` GO DOWN ANY MORE. The composer drew the state as a
                   // word on a 14px band above its controls row; Altan asked for that band's status

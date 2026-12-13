@@ -7,6 +7,7 @@ import { SessionSwitcher } from "@/components/session-switcher";
 import { ServerSwitcher } from "@/components/server-switcher";
 import { ReadOnlyBanner } from "@/components/read-only-banner";
 import { BrowserArrival } from "@/components/browser-handoff";
+import { UsageBar, overviewAgent } from "@/components/usage-bar";
 import { AgentList } from "@/components/agent-list";
 import { PaneActionsSheet } from "@/components/pane-actions-sheet";
 import { LaunchStrip } from "@/components/launch-strip";
@@ -244,6 +245,7 @@ export function HomeRoute() {
         }
       />
 
+      {!notPaired && <UsageBar overview pane={overviewAgent(navPanes.agents, Date.now())} offline={data.stale} />}
       {/* Content region below the header: a viewport-clipped internal scroller. `relative` is
           load-bearing: it makes this scroller the containing block for its absolutely-positioned
           descendants. Tailwind's `sr-only` is `position: absolute`, so every status label in the

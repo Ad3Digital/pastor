@@ -2060,6 +2060,7 @@ describe("AgentChat — zen mode", () => {
     // Content stays. Zen hides Pastor's chrome, never the pane's output — the mirror keeps polling
     // and keeps rendering exactly as it did.
     expect(screen.getByText("Welcome back!")).toBeInTheDocument();
+    expect(container.querySelector('[data-slot="usage-bar"]')).toBeVisible();
   });
 
   it("brings all of it back from the one floating way out", async () => {

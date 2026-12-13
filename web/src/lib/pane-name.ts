@@ -41,12 +41,22 @@ export const PLACE_SEP = " › ";
  * stay within the pane-output XSS boundary.
  */
 export function paneName(pane: AgentView): string {
-  if (pane.paneLabel) return pane.paneLabel;
-  if (pane.sessionName) return pane.sessionName;
-  const tab = soleTabName(pane);
-  if (tab !== null) return tab;
+  // Some multiplexers repeat the executable as the label or the sole tab's name.
+  // Prefer useful names while keeping a deliberate rename above the generated title.
+  const generic = pane.agent.trim().toLowerCase();
+  for (const name of [pane.paneLabel, pane.sessionName, soleTabName(pane)]) {
+    if (name && name.trim().toLowerCase() !== generic) return name;
+  }
   if (pane.terminalTitle && pane.terminalTitleStale !== true) return pane.terminalTitle;
   return pane.kind === "shell" ? "shell" : pane.agent;
+}
+
+/** Herdr App uses short public terminal addresses. Keep two untitled rows distinct until
+ * a real name arrives. Never show compound pane coordinates, session UUIDs or first messages. */
+export function conversationName(pane: AgentView): string {
+  const name = paneName(pane);
+  if (pane.kind === "shell" || name.toLowerCase() !== pane.agent.toLowerCase() || !/^t[a-z0-9]{1,7}$/u.test(pane.paneId)) return name;
+  return t("home.inbox.untitled", { id: pane.paneId });
 }
 
 /**
@@ -121,10 +131,8 @@ export function tabTitle(raw: string | null | undefined): TabTitle | null {
  * "shell", which is a kind, not a name.
  */
 export function paneHasOwnName(pane: AgentView): boolean {
-  if (pane.paneLabel) return true;
-  if (pane.sessionName) return true;
-  if (soleTabName(pane) !== null) return true;
-  return !!pane.terminalTitle && pane.terminalTitleStale !== true;
+  const fallback = pane.kind === "shell" ? "shell" : pane.agent;
+  return paneName(pane).trim().toLowerCase() !== fallback.trim().toLowerCase();
 }
 
 /**

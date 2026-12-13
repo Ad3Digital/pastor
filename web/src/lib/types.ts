@@ -6,7 +6,21 @@ import { t } from "@/lib/i18n";
 
 export type AgentStatus = "idle" | "working" | "blocked" | "done" | "unknown";
 
+export interface Allowance {
+  remaining: number;
+  observedAt: number;
+  resetsAt?: number;
+  stale?: boolean;
+}
+
+export interface AgentUsage {
+  fiveHour?: Allowance;
+  week?: Allowance;
+  rate?: { tps: number; at: number; basis: "reported" | "interval" | "estimated" };
+}
+
 export interface AgentView {
+  usage?: AgentUsage;
   paneId: string;
   workspaceId: string;
   workspaceLabel: string;
@@ -21,9 +35,7 @@ export interface AgentView {
   /** User-set pane label (herdr `pane.rename`), when one is set; absent when the pane is unlabelled. */
   paneLabel?: string;
   /**
-   * Claude's OWN session name (set in-agent via `/rename`), derived bridge-side from the pane text.
-   * Claude-only; absent for unnamed sessions and non-claude panes. Shown below an explicit `paneLabel`
-   * — see `paneName` in lib/pane-name.ts. Render as text only (never markup) — same XSS boundary as paneLabel.
+   * Conversation name from the harness, below an explicit pane label. Render as text only.
    */
   sessionName?: string;
   /**

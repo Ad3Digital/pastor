@@ -3061,7 +3061,7 @@ describe("the widened snapshot composes with the host scope (M22/06)", () => {
     const route = handler.slice(0, handler.indexOf("// ── Session-scoped routes"));
     // The two params compose in ONE expression, from the host the request already resolved.
     expect(route).toContain('const plan = snapshotPlan(host.kind === "member" ? host.id : null, selectView(url));');
-    expect(route).toContain("localSnapshot(plan.local.session, device.enforced ? device : null, plan.local.widen)");
+    expect(route).toContain('localSnapshot(plan.local.session, device.enforced ? device : null, plan.local.widen, "browser")');
     expect(route).toContain("crewLead ? crewLead.merge(body, plan) : body");
     // No literal view survives on this route: the switch is read once, by name.
     expect(route).not.toContain('url.searchParams.get("sessions")');
@@ -3070,8 +3070,16 @@ describe("the widened snapshot composes with the host scope (M22/06)", () => {
   test("the peer surface answers the view the LEAD asked for, never a hard-coded one", () => {
     // The blocker M22/06 removed: `snapshot: (session) => localSnapshot(session, null, false)` made a
     // widened peer answer impossible, whatever the lead sent.
-    expect(src).toContain("snapshot: (view) => localSnapshot(view.session, null, view.widen),");
-    expect(src).not.toContain("localSnapshot(session, null, false)");
+    expect(src).toContain('snapshot: (view) => localSnapshot(view.session, null, view.widen, "crew"),');
+    expect(src).not.toContain("localSnapshot(session, null, false");
+  });
+
+  test("only a browser view can request extra terminal sampling for the sessions in scope", () => {
+    const local = src.slice(src.indexOf("const localSnapshot ="), src.indexOf("const paneList =", src.indexOf("const localSnapshot =")));
+    expect(local).toContain("const sources = widen ? registry.ordered() : [rt]");
+    expect(local).toContain('if (audience === "browser" && opts.usage)');
+    expect(local).toContain("for (const from of sources) opts.usage.noteView(from.name)");
+    expect(src.match(/\.noteView\(/gu)).toHaveLength(1);
   });
 });
 

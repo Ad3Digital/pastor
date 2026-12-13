@@ -59,6 +59,8 @@ import { isSelfEcho, normalizeDraft } from "@/hooks/use-terminal-draft";
 import { adapterFor } from "@/lib/harness";
 import { keyLabel } from "@/lib/key-queue";
 import { sendGuardedReply } from "@/lib/reply-action";
+import { screenReceipt, journalReceipt, type ReceiptCheck, type ReceiptCursor } from "@/lib/reply-receipt";
+import type { ChatEntry } from "@/lib/types";
 import { useLive } from "@/lib/liveness";
 import { OfflineDraftNote, TerminalDraftPreview } from "@/components/terminal-draft-preview";
 import { scopeKey, type Scope } from "@/lib/scope";
@@ -84,6 +86,7 @@ interface ComposerProps {
   agent: string | undefined | null;
   /** True for a bare shell pane — tweaks the placeholder copy. */
   isShell: boolean;
+  receiptWindow?: ReceiptCursor & { entries: readonly ChatEntry[] };
   /* NO `status` AND NO `stale` HERE ANY MORE. The composer took the pane's state as a prop for one
      reason: the status band above the controls row drew it as a word. That band is gone (see the
      long note at the row below), the word went with it rather than moving, and the state is the
@@ -322,7 +325,7 @@ interface ClearedDraft {
 }
 
 export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
-  { paneId, scope, agent, isShell, gone, readOnly, hostBlock, composing, dialogPresent, dialogUnread, text, terminalDraft, rawTerminalDraft, prefs, display, onSent, pullHandle, draftNoticeSlot, changesPill, stale, hand = "right", onLiveCall, onVoiceSettings },
+  { paneId, scope, agent, isShell, receiptWindow, gone, readOnly, hostBlock, composing, dialogPresent, dialogUnread, text, terminalDraft, rawTerminalDraft, prefs, display, onSent, pullHandle, draftNoticeSlot, changesPill, stale, hand = "right", onLiveCall, onVoiceSettings },
   ref,
 ) {
   const revalidator = useRevalidator();
@@ -502,6 +505,15 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     noticeNoEchoRef.current(null); // it described the pane we just left
   }, [scope, scopeId, paneId]);
   const [sending, setSending] = useState(false);
+  const sendingNow = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  const [uncertain, setUncertain] = useState<{
+    value: string; paneId: string; scopeId: string; before: string; cursor?: ReceiptCursor; draft: boolean;
+  } | null>(null);
   const [uploading, setUploading] = useState(false);
   // Pending-send preview: set on a successful send, cleared when the mirror catches up (next text
   // update) or after a 6s safety timeout. Shows "You sent: …" so the user knows the message landed.
@@ -1020,9 +1032,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   // Resolves true only on a VERIFIED send (the text was seen in the pane's input box before the
   // submit key went out). The quick-reply grid consumes the verdict to drive its own ✓ and to decide
   // whether to close its dock, so every early return below has to answer honestly.
-  async function send(value: string, isDraft: boolean, force = false): Promise<boolean> {
+  async function send(value: string, isDraft: boolean, force = false, submitExisting = false): Promise<boolean> {
     const t = value.trim();
-    if (!t || locked || sending) return false;
+    if (!t || locked || sending || sendingNow.current) return false;
     if (offlineRef.current) {
       setStatus(translate("composer.send.reconnect"), "error");
       return false;
@@ -1055,6 +1067,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         return false;
       }
     }
+    sendingNow.current = true;
     setSending(true);
     // A send ends the belt X's Undo window: the operator has moved on, and an Undo landing after
     // the send would put back a draft the pane has since answered.
@@ -1066,10 +1079,20 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     // write: the guarded send reads the pane and may type nothing at all, and the operator is
     // watching from the tap on, not from the first key.
     stampSend(paneId);
+    const owner = draftPaneRef.current;
+    const retry = uncertain?.value === t && uncertain.paneId === paneId && uncertain.scopeId === scopeId ? uncertain : null;
+    const receipt: ReceiptCheck | undefined = !isShell && agent ? {
+      before: text,
+      cursor: retry?.cursor ?? (receiptWindow && { gen: receiptWindow.gen, head: receiptWindow.head, queued: receiptWindow.queued }),
+      retryFrom: retry?.before,
+      canWrite: () => mounted.current && !lockedRef.current && !offlineRef.current && draftPaneRef.current === owner,
+      submitExisting: submitExisting || retry?.draft,
+    } : undefined;
     try {
       // Guarded: types the text, verifies it reached the input box, and only THEN sends the submit
       // key. A "stalled" outcome means nothing was submitted and the draft must survive (#34).
       const res = await sendGuardedReply({
+        receipt,
         paneId,
         text: t,
         agent,
@@ -1146,11 +1169,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           return { ok: true as const, keysSent: true };
         },
       });
-      if (res.status === "sent") {
+      if (draftPaneRef.current !== owner) return false;
+      if (res.status === "sent" || res.status === "queued") {
+        setUncertain(null);
         // Phone-owned input — cleared once the reply is on its way. Via updateInput, so the stored
         // draft goes with it (an empty value removes the key).
         // The chips go with the text: their paths were in the line that just went out.
-        if (isDraft) clearComposedDraft();
+        if (isDraft && composeLine(inputValueRef.current, attachmentsRef.current).trim() === t) clearComposedDraft();
         // Remember what/when we sent, so the next few polls recognise this text echoing on the "❯"
         // line as our own in-flight reply rather than a stranded draft (suppressEcho above).
         lastSentRef.current = { text: t, at: Date.now() };
@@ -1165,18 +1190,26 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         // fire-and-forget ✓ but is now actually true. The "You sent: …" pending preview keeps the
         // typed text visible until the mirror catches up (cleared by the next text update or a 6s
         // safety timeout).
-        setJustSent(true);
+        setJustSent(res.status === "sent");
         if (sentTimer.current) clearTimeout(sentTimer.current);
         sentTimer.current = setTimeout(() => setJustSent(false), 1500);
-        setStatus(translate("composer.status.sent"), "success");
+        if (res.status === "queued") setStatus(translate("chat.stream.queued"), "info");
+        else setStatus(translate("composer.status.sent"), "success");
         const preview = t.length > 60 ? `${t.slice(0, 57)}…` : t;
-        setLastSent(preview);
+        setLastSent(res.status === "sent" ? preview : null);
         if (lastSentTimerRef.current) clearTimeout(lastSentTimerRef.current);
         lastSentTimerRef.current = setTimeout(() => setLastSent(null), 6000);
         forceConfirm.reset(); // a clean send disarms any leftover override
         noticeNoEcho(null); // whatever prompt it described, the pane has moved past it
         onSent(); // you just acted — snap the mirror back to the live tail to see the result
         return true;
+      } else if (res.status === "unconfirmed" && receipt) {
+        // Keep the original text and attachments until a late acknowledgement or a deliberate edit.
+        if (!isDraft && !inputValueRef.current && !attachmentsRef.current.length) updateInput(t);
+        setUncertain({ value: t, before: receipt.before, draft: res.draft, cursor: receipt.cursor, paneId, scopeId });
+        setStatus(res.error, "warn");
+        revalidator.revalidate();
+        return false;
       } else if (res.status === "blocked") {
         // The pre-flight refused: NOTHING was typed. That is usually right (a menu owns the keyboard),
         // but the adapter can only report what it can see, so the user gets a deliberate override —
@@ -1210,6 +1243,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       setStatus(describeThrownError(e), "error");
       return false;
     } finally {
+      sendingNow.current = false;
       setSending(false);
     }
   }
@@ -1217,6 +1251,36 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   // Gate the composer's Send through the destructive-input confirm: a matching command arms the
   // "Really send?" state instead of sending; the confirming second tap goes through. Non-destructive
   // input sends immediately (and any stray armed state is cleared).
+  const receiptActions = useRef({ clearComposedDraft, onSent, disarm: sendConfirm.reset });
+  receiptActions.current = { clearComposedDraft, onSent, disarm: sendConfirm.reset };
+  // Reconcile the original write with this poll's data. A late echo disarms an already
+  // visible retry prompt and may clear only the exact draft that is still on this phone.
+  useEffect(() => {
+    if (!uncertain || sending) return;
+    const current = composeLine(inputValueRef.current, attachmentsRef.current).trim();
+    if (uncertain.paneId !== paneId || uncertain.scopeId !== scopeId || current !== uncertain.value) {
+      setUncertain(null);
+      return;
+    }
+    if (offline || locked) return;
+    const target = { agent, paneId, text: current };
+    let seen = screenReceipt(target, uncertain.before, text, false);
+    if (receiptWindow && uncertain.cursor) {
+      const journal = journalReceipt(current, uncertain.cursor, receiptWindow, receiptWindow.entries);
+      if (journal !== "unknown" || (agent === "claude" && seen === "sent")) seen = journal;
+    }
+    if (seen === "sent" || seen === "queued") {
+      setUncertain(null);
+      receiptActions.current.disarm();
+      receiptActions.current.clearComposedDraft();
+      if (seen === "queued") setStatus(translate("chat.stream.queued"), "info");
+      else setStatus(translate("composer.status.sent"), "success");
+      receiptActions.current.onSent();
+    } else if (seen === "draft" && !uncertain.draft) {
+      setUncertain({ ...uncertain, draft: true });
+    }
+  }, [uncertain, text, receiptWindow, input, attachments, agent, paneId, scopeId, offline, locked, sending]);
+
   function onSendClick() {
     // An armed override takes precedence: this tap IS the deliberate "type anyway", so it skips the
     // destructive re-confirm (already answered on the tap that got blocked) and the pre-flight.
@@ -1229,6 +1293,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       return;
     }
     const reason = isDestructiveInput(line);
+    if (!reason && uncertain?.value === line.trim() && !uncertain.draft && !sendConfirm.confirm("send")) {
+      setStatus(translate("queue.unconfirmed"), "warn");
+      return;
+    }
     if (reason && !sendConfirm.confirm("send")) {
       // On a crew the confirm names the machine as well as the pattern: "rm -r" is a different
       // sentence depending on whose disk it runs on, and this line is the last thing read before the
@@ -1550,6 +1618,17 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             what landed instead of tapping Send a second time. That is a CONDITION with a real
             duration — the echo gap — and the gap regularly outlives a pill's 2.5s. A pill would also
             truncate to a line of chrome, which is the one thing this must not do. */}
+        {uncertain && (
+          <div data-slot="reply-uncertain" role="status" className="mb-2 flex min-w-0 items-center gap-2 rounded-md bg-status-working/10 px-3 py-2 text-xs">
+            <span className="min-w-0 flex-1">{translate(uncertain.draft ? "queue.draft" : "queue.unconfirmed")}</span>
+            {uncertain.draft && (
+              <Button type="button" className="min-h-11 shrink-0 px-3" disabled={locked || offline || sending || dialogPresent}
+                onClick={() => void send(uncertain.value, true, false, true)}>
+                {translate("chat.stream.sendNow")}
+              </Button>
+            )}
+          </div>
+        )}
         <Collapse open={lastSent !== null}>
           <div className="mb-2 flex items-center gap-1.5 rounded-md bg-muted/40 px-2.5 py-1.5 text-xs text-muted-foreground">
             <Loader2 className="size-3 shrink-0 animate-spin" />

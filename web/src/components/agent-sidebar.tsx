@@ -1,6 +1,7 @@
 import { Loader2, Play, TerminalSquare } from "lucide-react";
 
 import { cn } from "@/lib/utils";
+import { AgentSpeed } from "@/components/usage-bar";
 import { AgentIcon } from "@/components/agent-icon";
 import { CacheChip } from "@/components/cache-chip";
 import { PaneOrderToggle } from "@/components/pane-order-toggle";
@@ -495,6 +496,7 @@ function PaneRow({
               </span>
             </>
           )}
+          <AgentSpeed pane={pane} />
         </div>
       </div>
     </button>

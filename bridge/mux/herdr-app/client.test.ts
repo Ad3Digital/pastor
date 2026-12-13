@@ -232,6 +232,20 @@ describe("reading the core's records", () => {
   });
 
 
+  test("keeps a named conversation from Herdr App and drops a generic program label", async () => {
+    const wire = new ScriptedWire();
+    const status = { app: "codex", state: "working" };
+    const id = "019abcde-aaaa-7081-8abc-012345678901";
+    const labels = { "resume.agent": "codex", "resume.session": id };
+    wire.answers.set("terminal.list", { terminals: [
+      { ...LIVE, name: "Planejar o curso", status, labels },
+      { ...LIVE, address: "t8", name: "Codex", status },
+    ] });
+    const { panes } = await new HerdrAppMux(new HcClient(wire)).snapshot();
+    expect(panes[0]).toMatchObject({ paneId: "t7", paneLabel: "Planejar o curso", agentSession: { kind: "id", value: id } });
+    expect(panes[1]?.paneLabel).toBeUndefined();
+  });
+
   test("a terminal is read field by field, with a default where the core said nothing", async () => {
     const wire = new ScriptedWire();
     wire.answers.set("terminal.list", {
@@ -241,6 +255,7 @@ describe("reading the core's records", () => {
           state: "live",
           cwd: "/home/pl1",
           title: "Aulas",
+          name: "Planejar o curso",
           labels: { "herdr.space": "sp1", where: "praticas / Claude Code", odd: 7 },
           status: { app: "claude-code", state: "idle" },
           foreground: { name: "claude", argv: ["claude", "--resume", "abc"], cwd: "/home/pl1/aulas", pid: 9 },
@@ -258,6 +273,7 @@ describe("reading the core's records", () => {
         state: "live",
         cwd: "/home/pl1",
         title: "Aulas",
+        name: "Planejar o curso",
         labels: { "herdr.space": "sp1", where: "praticas / Claude Code" },
         status: { app: "claude-code", state: "idle" },
         foreground: { name: "claude", argv: ["claude", "--resume", "abc"], cwd: "/home/pl1/aulas" },

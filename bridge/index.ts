@@ -174,7 +174,8 @@ import { currentWarrant, discardForeignWarrant, refreshWarrant, type WarrantPush
 import { Push } from "./push.ts";
 import { currentNotesReader } from "./release-notes.ts";
 import { pluginRoot } from "./root.ts";
-import { buildId, startServer } from "./server.ts";
+import { buildId, startServer, stripSgr } from "./server.ts";
+import { UsageTracker } from "./usage-tracker.ts";
 import {
   herdTagFor,
   SessionRegistry,
@@ -689,6 +690,7 @@ await activity.load();
 const journals = cfg.transcript
   ? buildJournalRegistry({ ...cfg.journalRoots, durable: [durableLogDir(cfg.stateDir)] })
   : null;
+const usage = new UsageTracker(journals, cfg.journalRoots);
 const cacheRulesReader = createCacheRulesReader(cfg.cacheRulesFile);
 const paneCache =
   journals === null
@@ -1199,6 +1201,11 @@ const makeSession: SessionFactory = (name, socketPath, isPrimary) => {
   poker.onPoke(() => engine.pokeNow());
   poker.onHealth((h) => engine.setCadence(h ? cfg.pollIdleMs : cfg.pollMs));
   engine.onUpdate((s) => poker.setAgentPanes(s.agents.map((a) => a.paneId)));
+  const viewport = async (paneId: string) => {
+    const read = await herdr.readGrid(paneId, { scope: "viewport", lines: 24, styling: "preserve" });
+    return read.ok ? stripSgr(read.value.text) : null;
+  };
+  engine.onUpdate((s) => void usage.refresh(name, s.agents, herdr.capabilities.supports.paneGrid ? viewport : undefined));
 
   // Activity bookkeeping. A status change stamps `activeAt` (the only thing that can make a pane
   // read as unseen); every successful poll reconciles the ledger against the panes that exist, which
@@ -1311,7 +1318,7 @@ if (primary && !(await primary.herdr.reachable())) {
 // multi-session is off. unref() so the timer never keeps the process alive; cleared on shutdown.
 await registry.refresh();
 const refreshTimer = setInterval(() => {
-  void registry.refresh();
+  void registry.refresh().then(() => usage.retain(registry.all().map((s) => s.name)));
   void checkpointRuntime();
 }, SESSION_REFRESH_MS);
 refreshTimer.unref();
@@ -2094,6 +2101,7 @@ const server = startServer({
   // Built above so the cache tracker probes through the same adapters this serves history from.
   journals: journals ?? undefined,
   cache: paneCache ?? undefined,
+  usage,
   gitHeads,
   cacheWatch,
   folders,

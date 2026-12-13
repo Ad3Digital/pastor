@@ -292,6 +292,36 @@ describe("parseCodexTranscript", () => {
     expect(entries[0]!.parts[0]).toMatchObject({ text: "help me fix the typescript errors" });
   });
 
+  test("project metadata and interrupt events never look like messages from the phone", () => {
+    const instructions = "# AGENTS.md instructions for /repo\n\n<INSTRUCTIONS>\nproject information\n</INSTRUCTIONS>";
+    const env = "<environment_context>\n<cwd>/repo</cwd>\n</environment_context>";
+    const input = (text: string) => ({ type: "input_text", text });
+    const entries = parseCodexTranscript([
+      item({ type: "message", role: "user", content: [input(instructions), input(env)] }),
+      message("user", "<turn_aborted>\ninternal interruption notice\n</turn_aborted>"),
+      item({ type: "message", role: "user", content: [input(env), input("Continue com o celular")] }),
+      message("user", "Explain <turn_aborted>"),
+      message("assistant", "Continue com o celular"),
+    ].join("\n"));
+    expect(entries.map((entry) => entry.role)).toEqual(["user", "user", "assistant"]);
+    expect(entries.map((entry) => entry.parts[0])).toEqual([
+      { kind: "text", text: "Continue com o celular" },
+      { kind: "text", text: "Explain <turn_aborted>" },
+      { kind: "text", text: "Continue com o celular" },
+    ]);
+  });
+
+  test("a clarification shows only the answers, with malformed literal text preserved", () => {
+    const answers = JSON.stringify([
+      { question: "One?", answer: "Sim", questionItemId: "internal" },
+      { question: "Two?", answer: "Agora" },
+    ]);
+    const wrap = (text: string) => "<send_user_message_question_reply>\n" + text + "\n</send_user_message_question_reply>";
+    const entries = parseCodexTranscript([message("user", wrap(answers)), message("user", wrap("example"))].join("\n"));
+    expect(entries[0]!.parts).toEqual([{ kind: "text", text: "Sim\nAgora" }]);
+    expect(entries[1]!.parts).toEqual([{ kind: "text", text: wrap("example") }]);
+  });
+
   test("a clipped or partial line is skipped, not thrown on", () => {
     const entries = parseCodexTranscript(
       ['{"timestamp":"2026","type":"response_i', message("user", "hi")].join("\n"),

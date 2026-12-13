@@ -143,6 +143,26 @@ No macOS não há binário pronto neste fork: instale como plugin do Herdr (acim
 
 - **Encontrar um agente.** Em **Agentes**, pesquise pelo nome ou projeto. **Pendentes**
   mostra o que precisa da sua atenção. Entre em **Espaços** para navegar por projeto.
+- **Identificar conversas.** A lista mostra a logo do agente e o título da conversa.
+  Um nome escolhido no Herdr tem prioridade. O Codex também pode fornecer o nome salvo
+  da sessão. Enquanto o título não chega, as abas do Herdr App usam um identificador
+  curto, como **Conversa t6v**. A busca aceita palavras do título.
+- **Acompanhar os limites.** A faixa no topo de **Agentes** e da conversa mostra o
+  percentual restante de **5 h** e da **Semana**. Toque nela para conferir a conversa,
+  a última leitura e a hora da renovação. A lista dá preferência à leitura mais recente
+  do Codex. Dentro do chat, os valores são do agente aberto. Um traço indica que o
+  provedor ainda não informou aquele valor ou que a janela já venceu.
+- **Ver a velocidade.** Cada agente com uma medição mostra os tokens de saída por
+  segundo (**tok/s**). O símbolo **≈** indica uma média do último intervalo ou uma
+  estimativa pelo texto gerado. Toque na faixa para conferir o método e a hora da medição.
+- **Enviar agora.** Quando o agente permite adiantar uma mensagem, toque em **Enviar
+  agora** no cartão da fila, mesmo com o teclado recolhido. No Codex isso pode interromper
+  a tarefa atual. Se houver várias mensagens para o próximo turno, o botão adianta a
+  última. Confira o texto mostrado no cartão antes de tocar.
+- **Conferir o envio.** Se o PC não confirmar, o celular mantém o rascunho. Um texto
+  que ficou na caixa do agente pode ser enviado com **Enviar agora**, que pressiona
+  apenas Enter. Se aparecer **Envio não confirmado**, confira a conversa antes de
+  repetir o envio. Uma confirmação atrasada preserva o que você escreveu depois.
 - **Iniciar um agente.** Em **Agentes**, toque em **+ Novo → Agente**, escolha um programa instalado
   no PC, confira a pasta e toque em **Iniciar**. Você também pode abrir outra aba no mesmo espaço.
 - **Ver as cores.** Use **Terminal** no topo da conversa para ver a tela original. Toque em

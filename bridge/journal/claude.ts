@@ -30,6 +30,7 @@ import { readdir, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import { observedClaim, type Sourced } from "../cache/claims.ts";
+import { journalReading } from "../agent-usage.ts";
 import type { CacheProbe } from "../cache/engine.ts";
 import type { JsonObject, JsonValue } from "../json.ts";
 import {
@@ -1246,6 +1247,7 @@ async function claudeCacheProbe(
   const probe: CacheProbe = {
     lastRequestAt: at,
     turnId: asText(message.id) ?? asText(entry.uuid) ?? String(at),
+    reading: journalReading("claude", tail.lines),
     cacheReadTokens: tokenCount(usage.cache_read_input_tokens) ?? 0,
     cacheCreationTokens: tokenCount(usage.cache_creation_input_tokens) ?? 0,
     measuredAt: tail.mtimeMs,

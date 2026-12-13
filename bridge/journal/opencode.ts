@@ -69,6 +69,7 @@ import { Database } from "bun:sqlite";
 import { basename, join } from "node:path";
 
 import type { ResetEvent } from "../cache/claims.ts";
+import { outputRate } from "../agent-usage.ts";
 import type { CacheProbe } from "../cache/engine.ts";
 import type { JsonObject, JsonValue } from "../json.ts";
 import {
@@ -1365,6 +1366,9 @@ async function opencodeCacheProbe(
       measuredAt: at,
       evidence: `${split.dbPath} (${pair ?? "?"}, cache read ${String(cacheReadTokens ?? "?")})`,
     };
+    const started = tokenCount(time?.created) ?? row.time_created;
+    const rate = outputRate(tokenCount(tokens.output), at - started, at, "interval");
+    if (rate !== undefined) probe.reading = { rate };
     if (cacheReadTokens !== undefined) probe.cacheReadTokens = cacheReadTokens;
     if (cacheCreationTokens !== undefined) probe.cacheCreationTokens = cacheCreationTokens;
     if (pair !== undefined) probe.model = pair;

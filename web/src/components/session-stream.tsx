@@ -103,19 +103,18 @@ const SEND_NOW_PENDING_MS = 5_000;
 const QUEUED_TEXT = "wrap-anywhere text-sm whitespace-pre-wrap text-foreground/80";
 
 /**
- * THE QUEUE CARD: one group, however many messages wait, with its one control at the head.
- *
- * "Send now" belongs to the GROUP and not to a message because it IS a group act: in Claude Code,
- * Ctrl+Enter hands the whole queue to the running turn, so a button on one row would promise a
- * choice the agent does not offer. It is drawn only when the caller passes `sendNow`, which the pane
- * view does only for a bridge-declared key list on a pane this device may write to (agent-chat.tsx).
- *
- * PENDING, NEVER RETRYING. A tap disables the button and shows a spinner until the card goes away
- * (the queue emptied, so the unmount ends it) or {@link SEND_NOW_PENDING_MS} pass, or the send
- * itself failed. It never sends a second time on its own: a second Ctrl+Enter that lands after the
- * queue emptied would be a key typed into the agent's composer.
+ * One card per actionable group. Claude can deliver the whole queue. Codex offers an interrupt
+ * for pending messages or a way to restore the most recent follow-up. In the dock that item is
+ * the preview. Parent code checks the action against a fresh screen and current permissions.
+ * Block double taps. Clearing the busy indicator never retries a key.
  */
-function QueuedCard({ queued, sendNow }: { queued: readonly string[]; sendNow: (() => Promise<boolean>) | null }) {
+export function QueuedCard({ queued, sendNow, dock = false, interrupt = false, latest = false }: {
+  queued: readonly string[];
+  sendNow: (() => Promise<boolean>) | null;
+  dock?: boolean;
+  interrupt?: boolean;
+  latest?: boolean;
+}) {
   const [pending, setPending] = useState(false);
   useEffect(() => {
     if (!pending) return;
@@ -134,21 +133,25 @@ function QueuedCard({ queued, sendNow }: { queued: readonly string[]; sendNow: (
   };
 
   return (
-    <div data-slot="stream-queued" className={QUEUED_BLOCK}>
+    <div data-slot="stream-queued" className={dock ? "min-w-0 border-t border-rule bg-chrome px-3 py-1.5" : QUEUED_BLOCK}>
       <div className={QUEUED_HEAD}>
-        <p className={QUEUED_LABEL}>{t("chat.stream.queued")}</p>
+        <div className="min-w-0 flex-1">
+          <p className={QUEUED_LABEL}><span>{t("chat.stream.queued")}</span>{dock && queued.length > 1 && <span> · {queued.length}</span>}</p>
+          {dock && <p className="truncate text-sm">{queued.at(-1)}</p>}
+          {interrupt && sendNow && <p className="text-xs text-muted-foreground">{t("queue.interrupt")}</p>}
+        </div>
         {sendNow !== null && (
           <Button
             type="button"
             variant="outline"
             size="sm"
             data-slot="stream-send-now"
-            className={SEND_NOW}
+            className={dock ? "min-h-11 shrink-0 gap-1.5 bg-primary px-3 text-sm text-primary-foreground" : SEND_NOW}
             disabled={pending}
             aria-busy={pending}
             // The accessible name STARTS with the visible words in every language (WCAG 2.5.3, Label in
             // Name), so a voice command "tap Send now" finds the button; the rest says what is sent.
-            aria-label={t("chat.stream.sendNowAria")}
+            aria-label={latest ? t("queue.latest") : t("chat.stream.sendNowAria")}
             onClick={onTap}
           >
             {pending ? <Loader2 aria-hidden className="size-3.5 animate-spin" /> : <CornerDownLeft aria-hidden className="size-3.5" />}
@@ -156,7 +159,7 @@ function QueuedCard({ queued, sendNow }: { queued: readonly string[]; sendNow: (
           </Button>
         )}
       </div>
-      {queued.map((text, i) => (
+      {!dock && queued.map((text, i) => (
         // The index is the key, and here that is right rather than lazy: the list has no identity
         // on the wire, two identical queued messages ARE two messages, and the whole list is
         // replaced on every answer so a key never has to survive one.
@@ -304,6 +307,7 @@ export function SessionStream({
   fontSize,
   listRef,
   savedCopy = null,
+  queueInDock = false,
   onSendQueuedNow,
   asks,
 }: {
@@ -342,6 +346,7 @@ export function SessionStream({
    * sent. The keys are handed back so this body never holds a copy of its own.
    */
   onSendQueuedNow?: (keys: readonly string[]) => Promise<boolean>;
+  queueInDock?: boolean;
   /**
    * The open asks of a pane that carries them as data (ADR 0100), and the props every card shares. Each card sits
    * under the block that shows its item, or at the tail when that item is not on screen. The list holds
@@ -659,7 +664,7 @@ export function SessionStream({
           Not turns, because it is state — it appears, then it is gone (`chat-window.ts` § queued). It
           therefore wears the operator's OWN colour (the same well `UserTurn` uses) so the eye reads
           "mine, not yet sent" rather than "a turn nobody answered". */}
-      {window.queued.length > 0 && window.status.kind === "live" && (
+      {!queueInDock && window.queued.length > 0 && window.status.kind === "live" && (
         <QueuedCard queued={window.queued} sendNow={sendNow} />
       )}
 

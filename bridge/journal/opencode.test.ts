@@ -895,7 +895,8 @@ describe("OpencodeTranscriptSource — an OpenCode 1.18 database", () => {
         ...assistantData(20),
         providerID: "anthropic",
         modelID: "claude-sonnet-5",
-        tokens: { input: 5, cache: { read: 400, write: 0 } },
+        time: { created: 20, completed: 2020 },
+        tokens: { input: 5, output: 64, cache: { read: 400, write: 0 } },
       }),
     ]);
     db.run("insert into part values ('prt_a1', 'msg_a', ?, 10, 10, ?)", [SID, JSON.stringify(textPart("hi"))]);
@@ -914,6 +915,7 @@ describe("OpencodeTranscriptSource — an OpenCode 1.18 database", () => {
     const probe = await journal.cacheProbe?.({ kind: "id", value: SID });
     expect(probe?.cacheReadTokens).toBe(400);
     expect(probe?.model).toBe("anthropic:claude-sonnet-5");
+    expect(probe?.reading?.rate).toEqual({ basis: "interval", tps: 32, at: 2020 });
     await rm(base, { recursive: true, force: true });
   });
 });

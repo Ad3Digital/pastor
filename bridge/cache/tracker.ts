@@ -62,6 +62,7 @@
 // NOTHING IS PERSISTED. A restart costs one poll, and a memo that survived a restart would be a
 // countdown for a process that is gone.
 
+import { mergeReading, type JournalReading } from "../agent-usage.ts";
 import { adapterFor } from "../journal/registry.ts";
 import type { JournalAdapter } from "../journal/types.ts";
 import { journalAgentOf, type AgentView } from "../types.ts";
@@ -134,7 +135,9 @@ interface Entry extends Owner, Chosen {
 
 /** The model label a session last read, with the same owner the cache entry carries. */
 interface ModelEntry extends Owner {
-  model: string;
+  model?: string;
+  harness: string;
+  reading?: JournalReading;
 }
 
 /** Longest model name the wire carries. A real one is under 40; this only bounds a hostile file. */
@@ -164,10 +167,13 @@ export class CacheTracker {
     return this.bySession.get(sessionKey)?.cache;
   }
 
-  /**
-   * The model one harness session is on, as the harness names it, or undefined: a `/model` chosen
-   * since the last turn first, else the last turn's own. Display only, never a rule input.
-   */
+  /** Read the last display counters only for the harness that recorded them. */
+  reading(sessionKey: string, harness: string): JournalReading | undefined {
+    const entry = this.modelBySession.get(sessionKey);
+    return entry?.harness === harness ? entry.reading : undefined;
+  }
+
+  /** The most recent explicitly selected model or the last turn's model. Display only. */
   model(sessionKey: string): string | undefined {
     return this.modelBySession.get(sessionKey)?.model;
   }
@@ -266,8 +272,14 @@ export class CacheTracker {
     // engine decides whether the cache has anything to say. A probe that names no model keeps the
     // last one: the window may simply hold no turn that says.
     const shown = (probe?.selectedModel ?? probe?.model)?.trim();
-    if (shown !== undefined && shown !== "") {
-      this.modelBySession.set(key, { model: shown.slice(0, MODEL_MAX), session: owner.session, paneId: owner.paneId });
+    if (shown || probe?.reading) {
+      const last = this.modelBySession.get(key);
+      const prior = last?.harness === harness ? last : undefined;
+      this.modelBySession.set(key, {
+        ...owner, harness,
+        model: shown?.slice(0, MODEL_MAX) || prior?.model,
+        reading: mergeReading(prior?.reading, probe?.reading),
+      });
     }
     if (probe === null || probe === undefined) {
       // A read that found no turn in the window — see the module header. Keep what the last successful
