@@ -209,7 +209,7 @@
 :root {
   color-scheme: light dark;
 
-  /* Pastor Next. Keep the mirror's paper in both schemes so a terminal can
+  /* Keep the mirror's paper in both schemes so a terminal can
      still meet the edge of the page. Lift the interactive surfaces instead. */
   --radius: 10px;
   --background: light-dark(oklch(0.97 0 0), oklch(0.145 0 0));
@@ -1061,13 +1061,7 @@
 /* Leave room for the touch targets when the roster adds one or both pickers.
    A single-session phone keeps the full wordmark at every width. */
 @media (width < 380px) {
-  [data-slot="header-row"]:has([data-slot="scope-switcher"]) [data-slot="next-badge"],
   [data-slot="header-row"]:has([data-slot="scope-switcher"] + [data-slot="scope-switcher"]) [data-slot="header-identity"] {
-    display: none;
-  }
-}
-@media (width < 425px) {
-  [data-slot="header-row"]:has([data-slot="scope-switcher"] + [data-slot="scope-switcher"]) [data-slot="next-badge"] {
     display: none;
   }
 }

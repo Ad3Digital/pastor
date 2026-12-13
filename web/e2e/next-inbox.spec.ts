@@ -21,6 +21,19 @@ test.beforeEach(async ({ page }) => {
   await expect(page.getByRole("searchbox", { name: pt["home.inbox.find"] })).toBeVisible();
 });
 
+test("the header, browser tab and installed app all say Pastor", async ({ page }) => {
+  await expect(page).toHaveTitle("Pastor");
+  await expect(page.locator('meta[name="apple-mobile-web-app-title"]')).toHaveAttribute("content", "Pastor");
+  const identity = page.locator('[data-slot="header-identity"]');
+  await expect(identity.getByText("Pastor", { exact: true })).toBeVisible();
+  await expect(identity.locator(":scope > span").first()).toHaveText("Pastor");
+  const href = await page.locator('link[rel="manifest"]').getAttribute("href");
+  expect(href).toBeTruthy();
+  const manifest = await page.request.get(new URL(href!, page.url()).href);
+  expect(manifest.ok()).toBe(true);
+  expect(await manifest.json()).toMatchObject({ name: "Pastor", short_name: "Pastor", start_url: "./", scope: "./" });
+});
+
 test("navigation, search and agent targets fit narrow and landscape screens in both themes", async ({ page }) => {
   for (const [width, height] of [[320, 568], [390, 844], [430, 932], [844, 390], [768, 1024]] as const) {
     await page.setViewportSize({ width, height });

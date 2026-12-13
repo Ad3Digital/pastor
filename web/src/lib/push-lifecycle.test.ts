@@ -93,8 +93,8 @@ describe("push subscription lifecycle", () => {
     await expect(previewPush()).rejects.toThrow();
     await enablePush();
     await previewPush();
-    expect(registration.showNotification).toHaveBeenCalledWith("Pastor Next",
-      expect.objectContaining({ data: { target: "alerts" }, tag: "pastor-next-test" }));
+    expect(registration.showNotification).toHaveBeenCalledWith("Pastor",
+      expect.objectContaining({ data: { target: "alerts" }, tag: "pastor-test" }));
     expect(registerPushSubscription).toHaveBeenCalledTimes(1);
     await disablePush();
     await expect(previewPush()).rejects.toThrow();

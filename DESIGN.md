@@ -12,10 +12,10 @@ than one file, which a comment cannot.
 
 ---
 
-## Pastor Next
+## Pastor on mobile
 
-The alternate mobile version keeps the tap targets, focus treatment, status shapes and
-terminal colour rules below. The Next specifications here supersede older examples of
+The mobile interface keeps the tap targets, focus treatment, status shapes and
+terminal colour rules below. The specifications here supersede older examples of
 button paint, surface colours, radii and the default UI face. The page still meets the
 terminal at the same colour in each theme. Raised surfaces use graphite in dark mode
 and white in light mode. Blue indicates the selected control and the main action.
@@ -410,7 +410,7 @@ full-bleed; only viewport chrome under the header bar is — the two-placement r
 
 ## 5. Type
 
-System is the default in Next so opening a fresh phone needs no webfont. Space Grotesk,
+System is the default in Pastor so opening a fresh phone needs no webfont. Space Grotesk,
 Aldrich and locally configured faces are still per-device choices. The script in
 `web/public/theme-init.js` applies the saved choice before paint.
 

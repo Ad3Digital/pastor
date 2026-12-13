@@ -458,8 +458,7 @@ On macOS, Safari 17 and newer uses **File → Add to Dock**.
 
 - Installing requires HTTPS. Under `PASTOR_SERVE_MODE=http`, browsers disable service workers,
   limiting Pastor to a standard browser tab.
-- Dev builds (checkouts off a release tag) install as **Pastor (dev)** with an orange icon to avoid
-  confusing them with release versions.
+- Every build installs as **Pastor**. If you use two installations, check the address before pairing.
 - Pairing binds to a single device. Pair every phone, tablet, or browser you plan to use.
 - Push notifications require host keys:
   [Web Push](voice-and-push.md#web-push-optional).

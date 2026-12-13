@@ -1,6 +1,6 @@
-# Pastor Next
+# Pastor
 
-O Pastor Next já está na `main`. Os instaladores abaixo seguem a versão publicada mais recente.
+A interface para celular já está na `main`. Os instaladores abaixo seguem a versão publicada mais recente.
 Se você usa duas instalações no mesmo PC, cada endereço tem seu próprio pareamento. Use o comando
 que aparece no celular, `pastor pair` no principal ou `pastor-next pair` na prévia separada.
 

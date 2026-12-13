@@ -293,10 +293,7 @@ export function AppHeaderHost({ bridge, error, lastSeenAt, children }: AppHeader
                   hidden={!claim.wordmark}
                   className="shrink-0 whitespace-nowrap"
                 >
-                  <span className="flex items-center gap-1.5 text-[17px] leading-5 font-bold tracking-tight">
-                    <span>Pastor</span>
-                    <span data-slot="next-badge" className="rounded-sm bg-primary/15 px-1.5 text-[11px] leading-4 font-semibold tracking-normal text-primary">Next</span>
-                  </span>
+                  <span className="block text-[17px] leading-5 font-bold tracking-tight">Pastor</span>
                   <span className="block min-h-4 text-xs text-muted-foreground">
                     {mux !== "" && (
                       <>

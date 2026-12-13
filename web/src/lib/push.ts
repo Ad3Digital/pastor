@@ -181,9 +181,9 @@ export async function previewPush(): Promise<void> {
   if (!reg || !sub || sub.endpoint !== rememberedEndpoint()) {
     throw new Error(t("settings.push.reason.default"));
   }
-  await pushOperation(reg.showNotification("Pastor Next", {
+  await pushOperation(reg.showNotification("Pastor", {
     body: t("settings.push.testBody"),
-    tag: "pastor-next-test",
+    tag: "pastor-test",
     icon: mounted("/notification-icon-192x192.png"),
     badge: mounted("/badge-96x96.png"),
     data: { target: "alerts" },

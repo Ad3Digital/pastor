@@ -437,9 +437,9 @@ test("the installed worker presents a visible push and preserves the conversatio
   const tag = "next-visibility";
   await cdp.send("ServiceWorker.deliverPushMessage", {
     origin: new URL(page.url()).origin, registrationId: registrationId!,
-    data: JSON.stringify({ title: "Pastor Next", body: "Mensagem de teste", tag, mustDisplay: true, data }),
+    data: JSON.stringify({ title: "Pastor", body: "Mensagem de teste", tag, mustDisplay: true, data }),
   });
   await expect.poll(() => shown.jsonValue()).toEqual([
-    { title: "Pastor Next", body: "Mensagem de teste", data, tag },
+    { title: "Pastor", body: "Mensagem de teste", data, tag },
   ]);
 });

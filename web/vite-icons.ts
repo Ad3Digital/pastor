@@ -99,21 +99,21 @@ export interface ChannelManifest {
   readonly icons: readonly ManifestIcon[];
 }
 
+const APP_NAME = "Pastor";
+
 const RELEASE_MANIFEST: ChannelManifest = {
-  name: "Pastor Next",
-  short_name: "Pastor Next",
+  name: APP_NAME,
+  short_name: APP_NAME,
   icons: [
     { src: "/web-app-manifest-192x192.png", sizes: "192x192", type: "image/png", purpose: "any maskable" },
     { src: "/web-app-manifest-512x512.png", sizes: "512x512", type: "image/png", purpose: "any maskable" },
   ],
 };
 
-// Same dark polarity as the release tiles (vite.config.ts's long comment above `icons` explains
-// why the tile must stay dark) — only the paint and the name change, so an operator who installs
-// both a release and a dev build still recognises the app family at a glance.
+// Both channels share the Home Screen name. Only the icon files vary by channel.
 const DEV_MANIFEST: ChannelManifest = {
-  name: "Pastor Next (dev)",
-  short_name: "Pastor Next",
+  name: APP_NAME,
+  short_name: APP_NAME,
   icons: [
     { src: "/web-app-manifest-dev-192x192.png", sizes: "192x192", type: "image/png", purpose: "any maskable" },
     { src: "/web-app-manifest-dev-512x512.png", sizes: "512x512", type: "image/png", purpose: "any maskable" },

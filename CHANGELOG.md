@@ -22,7 +22,7 @@ install. Check the result with `pastor version`. The phone app updates itself wi
 - **Continue in Safari and on the Home Screen without returning to the PC.** A paired browser can copy a single-use link for the same phone. On iOS 17.2 and later, a new Home Screen app can pick up access at installation. Expiry and revocation apply to the whole device.
 - **Start agents in the Herdr app from your phone.** New spaces and tabs run independent terminals and keep the desktop layout intact.
 - **Voice Memos become editable drafts.** Choose Transcribe audio from Attach, or dictate into an existing reply. File imports always wait for review.
-- **Pastor Next opens a searchable inbox on your phone.** Pinned agents, requests, unread replies, active work and shells share one list. The workspace filters have their own tab, and New stays in the footer clear of the last conversation.
+- **Pastor opens a searchable inbox on your phone.** Pinned agents, requests, unread replies, active work and shells share one list. The workspace filters have their own tab, and New stays in the footer clear of the last conversation.
 - **Turn on browser alerts from the bell and test them on this phone.** An iPhone home-screen guide, local test and translated in-app notices cover installed and ordinary tabs. Permission requests require a tap. Apple receives visible alerts only.
 - **Phones show conversation titles, usage limits and per-agent speed.** Tap the five-hour and weekly meters for reset times. Codex and Claude offer Send now for supported queues. Unconfirmed replies stay on the phone, and Codex instructions and interruptions stay out of user messages.
 
@@ -31,13 +31,14 @@ install. Check the result with `pastor version`. The phone app updates itself wi
 - **Pastor has a redesigned shepherd’s crook.** The new silhouette and grip carry through the app and its icons.
 - **Each device gets its own release notice.** Closing the band hides that version on this device. Tap the band to review the update, including a new major version.
 - **Chat and Terminal are one tap apart.** Phones start with larger text and keep existing size preferences. Command output keeps the colours recorded in the session.
-- **Pastor Next opens the agent list with less JavaScript.** Other screens load on demand. The installed app keeps its routes offline and saves each language as you use it.
-- **Pastor Next uses the phone’s own typeface by default.** Blue highlights the main action, the app has its own home-screen name, and saved typeface choices still work.
+- **Pastor opens the agent list with less JavaScript.** Other screens load on demand. The installed app keeps its routes offline and saves each language as you use it.
+- **Pastor uses the phone’s own typeface by default.** Blue highlights the main action, and saved typeface choices still work.
 - **Chats, setup and starting an agent fit small screens.** Replies use a conversation bubble, the prompt preview steps aside in a short window, and the Start bar compacts above the keyboard. Terminal colours and saved text sizes are preserved.
-- **The first phone connection has a direct path to pairing.** A separate Next installation can show its own pairing command through the build flag `VITE_PASTOR_NEXT_COMMAND=1`. The code and device name fields use 16px text.
+- **The first phone connection has a direct path to pairing.** A separate installation can show its own pairing command through the build flag `VITE_PASTOR_NEXT_COMMAND=1`. The code and device name fields use 16px text.
 - **Smaller downloads on mobile connections.** The build precompresses the larger JavaScript and CSS assets with Brotli. The bridge negotiates per request and still serves gzip and plain files from older builds.
 - **Portuguese-first builds open directly in Portuguese on Brazilian phones.** The app honours the saved language and device preference. Only one dictionary ships in the initial script.
 - **The blue crook curls into the P of Pastor.** The header, splash screen and mobile icons share one drawing. Full-bleed home-screen tiles leave the crop to the device.
+- **Phones show Pastor as the app name throughout.** The header, browser tab, installation prompts, home-screen name and test alert use the same name. Existing links and pairing settings stay in place.
 
 ### Fixed
 

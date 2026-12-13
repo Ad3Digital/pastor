@@ -1498,7 +1498,7 @@ export const pt: Dictionary = {
   "tour.space.button": "Novo espaço",
   "tour.pushCard.title": "Seja avisado quando um painel precisar de você",
   "tour.pushCard.body": "Receba avisos quando um agente precisar de você. No sino, você também pode ativar avisos de resposta pronta.",
-  "tour.install.title": "Adicione o Pastor Next à Tela de Início",
+  "tour.install.title": "Adicione o Pastor à Tela de Início",
   "tour.install.body": "Ele abre em tela cheia e lembra onde você estava.",
   "tour.install.button": "Adicionar",
   "tour.push.enable": "Ativar",

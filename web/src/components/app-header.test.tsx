@@ -407,9 +407,7 @@ describe("the header — the stacked identity", () => {
     expect(block?.className).toMatch(/(^|\s)whitespace-nowrap(\s|$)/);
     expect(block?.className).not.toMatch(/(^|\s)min-w-0(\s|$)/);
     const [brand, muxLine] = Array.from(block?.children ?? []);
-    expect(brand?.firstElementChild?.textContent).toBe("Pastor");
-    expect(brand?.lastElementChild?.textContent).toBe("Next");
-    expect(brand?.className).toContain("items-center");
+    expect(brand?.textContent).toBe("Pastor");
     expect(muxLine?.textContent).toBe("on reference");
     expect(brand?.className).not.toContain("truncate");
     expect(muxLine?.className).not.toContain("truncate");
@@ -469,7 +467,7 @@ describe("the header — the stacked identity", () => {
       const block = container.querySelector<HTMLElement>('[data-slot="header-identity"]');
       expect(block).toBeVisible();
       const [brand, muxLine] = Array.from(block?.children ?? []);
-      expect(brand?.firstElementChild?.textContent).toBe("Pastor");
+      expect(brand?.textContent).toBe("Pastor");
       expect(muxLine?.textContent).toBe("on herdr");
       expect(block?.className).toMatch(/(^|\s)shrink-0(\s|$)/);
       expect(block?.className).toMatch(/(^|\s)whitespace-nowrap(\s|$)/);
