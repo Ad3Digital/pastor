@@ -1,0 +1,215 @@
+namespace pastor
+
+@derive(std.Json)
+pub struct Pane {
+    id: str
+    requested: str = ""
+    agent: str = ""
+    title: str = ""
+    cwd: str = ""
+    session: str = ""
+    space: str = ""
+    tab: str = ""
+    group: str = ""
+    status: str = ""
+    pid: u64 = 0
+    born: u64 = 0
+    tabs: Vec<OpenTab> = []
+}
+
+@derive(std.Json)
+pub struct OpenTab {
+    id: str
+    title: str
+    active: bool = false
+    index: u64 = 0
+}
+
+@derive(std.Json)
+pub struct Usage {
+    model: str = ""
+    effort: str = ""
+    // Five-hour and weekly limits are free percentages. Context is used. Resets are epoch ms.
+    five: i64 = -1
+    weekly: i64 = -1
+    reset_five: u64 = 0
+    reset_week: u64 = 0
+    tokens: u64 = 0
+    capacity: u64 = 0
+    percent: f64 = -1.0
+    approximate: bool = false
+    speed: f64 = 0.0
+    sampled: u64 = 0
+}
+
+@derive(std.Json)
+pub struct History {
+    events: Vec<Event> = []
+    usage: Usage = Usage {}
+    topic: str = ""
+    more: bool = false
+    offset: u64 = 0
+    truncated: bool = false
+    notice: str = ""
+}
+
+@derive(std.Json)
+pub struct Pick {
+    key: str
+    title: str
+    detail: str = ""
+    current: bool = false
+    selected: bool = false
+}
+
+@derive(std.Json)
+pub struct Picker {
+    kind: str = ""
+    title: str = ""
+    options: Vec<Pick> = []
+    efforts: Vec<Pick> = []
+    search: bool = false
+    note: str = ""
+}
+
+@derive(std.Json)
+pub struct Control {
+    action: str = ""
+    option: str = ""
+    effort: str = ""
+    expected: str = ""
+    query: str = ""
+}
+
+@derive(std.Json)
+pub struct Instruction {
+    keys: Vec<str> = []
+    text: str = ""
+    submit: bool = false
+    wait: bool = false
+    next: str = ""
+    error: str = ""
+}
+
+@derive(std.Json)
+struct TreeEntry {
+    path: str
+    name: str
+    dir: bool = false
+    size: u64 = 0
+    status: str = ""
+}
+
+@derive(std.Json)
+struct TreePage {
+    path: str
+    items: Vec<TreeEntry> = []
+    truncated: bool = false
+    note: str = ""
+}
+
+@derive(std.Json)
+struct Document {
+    path: str
+    text: str
+    truncated: bool = false
+    note: str = ""
+    language: str = ""
+}
+
+/// Only this projection may leave the host. No foreground commands, home paths or real session ids.
+@derive(std.Json)
+struct Channel {
+    id: str
+    key: str
+    agent: str
+    title: str
+    topic: str = ""
+    workspace: str = ""
+    project: str = ""
+    space: str = ""
+    group: str = ""
+    tab: str = ""
+    status: str = "idle"
+    born: u64 = 0
+    usage: Usage = Usage {}
+    tabs: Vec<OpenTab> = []
+}
+
+@derive(std.Json)
+struct Inbox {
+    phone_voice: bool = false
+    station: str = ""
+    writable: bool = false
+    device: str = ""
+    build: str = ""
+    channels: Vec<Channel> = []
+    launchers: Vec<Pick> = []
+    directory: Directory = Directory {}
+    now: u64 = 0
+}
+
+@derive(std.Json)
+struct Feed {
+    id: str = ""
+    requested: str = ""
+    key: str = ""
+    expected: str = ""
+    stamp: str = ""
+    menu: Picker = Picker {}
+    writable: bool = false
+    ready: bool = false
+    draft_at_host: bool = false
+    terminal: str = ""
+    history: Option<History> = .None
+    usage: Usage = Usage {}
+    notice: str = ""
+    status: str = "idle"
+    tabs: Vec<OpenTab> = []
+}
+
+@derive(std.Json)
+struct Action {
+    op: str
+    id: str = ""
+    key: str = ""
+    nonce: str = ""
+    expected: str = ""
+    value: str = ""
+    confirm: bool = false
+    control: Control = Control {}
+    file: str = ""
+    launcher: str = ""
+    profile: str = ""
+}
+
+@derive(std.Json)
+struct Receipt {
+    born: u64 = 0
+    ok: bool = true
+    id: str = ""
+    note: str = ""
+    changed: bool = false
+}
+
+@derive(std.Json)
+struct PublicDevice {
+    label: str
+    @std.Json(rename: "createdAt") created: u64
+    @std.Json(rename: "lastSeenAt") seen: u64
+    @std.Json(rename: "expiresAt") expires: Option<u64>
+    current: bool
+    expired: bool
+}
+
+@derive(std.Json)
+struct DeviceList {
+    current: str = ""
+    devices: Vec<PublicDevice> = []
+}
+
+@derive(std.Json)
+struct PairRequest { label: str, code: str = "" }
+
+@derive(std.Json)
+struct Enrolled { token: str, label: str }

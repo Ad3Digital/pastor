@@ -1,0 +1,118 @@
+namespace pastor
+
+priv fn desk_choice(t: DeskTheme, mut v: ui.View<Signal>, action: str, option: Pick, width: f32, disabled: bool) {
+    let toggle = option.selected
+    let avatar = action=="launcher"
+    let room = width - 62.0 - (if option.current { 56.0f32 } else { 0.0f32 }) - (if avatar { 47.0f32 } else { 0.0f32 })
+    let title = desk_short(mut v,option.title,room,15.0)
+    let sub = desk_short(mut v,option.detail,room,13.0)
+    let style = desk_card(t,mut v,toggle)
+    let height = if sub != "" || avatar { 57.0f32 } else { 44.0f32 }
+    v.row("${action}-${option.key}",ui.Box {h:.Fixed(height),style,gap:9.0,pad:ui.Insets.xy(13.0,0.0),align:.Center}) {mut v =>
+        if !disabled { v.on_click(desk_click(action,option.key)) }
+        let flags = if disabled { ui.DISABLED } else if toggle { ui.SELECTABLE|ui.SELECTED } else { 0u8 }
+        v.describe(flags,if option.current { "${option.title} · atual" } else { option.title.clone() })
+        if avatar { desk_avatar(t,mut v,option.key) }
+        v.col("content",ui.Box {gap:4.0}) {mut v =>
+            desk_label(mut v,title,15.0,if toggle { t.accent } else if disabled { t.soft } else { t.strong },ui.FACE_SEMIBOLD)
+            if sub != "" { desk_label(mut v,sub,13.0,t.soft,ui.FACE_MEDIUM) }
+        }
+        if option.current { desk_badge(mut v,"active","Atual",t.body,t.field) }
+        desk_icon(mut v,if toggle { "check" } else { "next" },if toggle { t.accent } else { t.muted })
+    }
+}
+
+fn desk_tab_match(query: str, tab: OpenTab) -> bool {
+    let find = std.text.lower(query.trim())
+    find == "" || find == "${tab.index+1}" || std.text.lower(tab.title).contains(find)
+}
+
+fn desk_tabs_panel(t: DeskTheme, m: Model, mut v: ui.View<Signal>, ch: Channel, width: f32) {
+    desk_field(t,mut v,"tabs","Buscar por nome ou número",m.tab_query)
+    let found = false
+    let disabled = !m.inbox.writable || !m.online || !m.connected || locked(m)
+    for tab in desk_tabs(m,ch) {
+        if !desk_tab_match(m.tab_query,tab) { continue }
+        found = true
+        let option = Pick {key:tab.id.clone(),title:"${tab.index+1}   ${tab.title}",selected:tab.active,current:tab.active}
+        desk_choice(t,mut v,"tab",option,width,disabled || tab.active)
+    }
+    if !found { desk_label(mut v,"Nenhuma aba encontrada.",14.0,t.soft,ui.FACE_MEDIUM) }
+}
+
+fn desk_quick_panel(t: DeskTheme, m: Model, mut v: ui.View<Signal>, ch: Channel, width: f32) {
+    let actions = quick_actions(ch.agent)
+    if actions.is_empty() { desk_label(mut v,"Nenhum atalho disponível.",14.0,t.soft,ui.FACE_MEDIUM) }
+    for item in actions {
+        desk_choice(t,mut v,"command",item,width,locked(m) || !m.inbox.writable || !m.connected || !m.online)
+    }
+}
+
+fn desk_models_panel(t: DeskTheme, m: Model, mut v: ui.View<Signal>, ch: Channel, width: f32) {
+    let menu = m.feed.menu
+    let disabled = locked(m) || !m.inbox.writable || !m.feed.writable || !m.online || !m.connected || m.feed.key!=m.key || m.feed.expected==""
+    if menu.kind == "" {
+        desk_label(mut v,"O seletor foi fechado.",14.0,t.soft,ui.FACE_MEDIUM)
+        return
+    }
+    if menu.note != "" { desk_text(mut v,"note",menu.note,15.0,t.body,ui.FACE_REGULAR) }
+    if can_filter_picker(ch.agent,menu) {
+        desk_field(t,mut v,"picker_query","Buscar modelo",m.picker_query)
+        desk_button(t,mut v,DeskButton {name:"query",text:"Buscar modelo",icon:"search",disabled})
+    }
+    if menu.search { desk_button(t,mut v,DeskButton {name:"reset",text:"Limpar filtro",icon:"close",disabled}) }
+    let picked = ""
+    for item in menu.options {
+        if item.selected { picked=item.title.clone() }
+        desk_choice(t,mut v,"option",item,width,disabled)
+    }
+    if !menu.efforts.is_empty() {
+        desk_label(mut v,"Esforço",13.5,t.soft,ui.FACE_SEMIBOLD)
+        let span = (width+6.0) / menu.efforts.len().to_f32() - 6.0
+        if span < 61.0 {
+            for level in menu.efforts { desk_choice(t,mut v,"effort",level,width,disabled) }
+        } else {
+            v.row("efforts",ui.Box {gap:6.0}) {mut v =>
+                for level in menu.efforts {
+                    let text = desk_short(mut v,level.title,span-7.0,13.0)
+                    desk_button(t,mut v,DeskButton {name:"effort",value:level.key.clone(),text,label:level.title.clone(),size:13.0,selected:level.selected,disabled})
+                }
+            }
+        }
+    }
+    if control_family(ch.agent) == "agy" && menu.kind == "models" {
+        let caption = if picked == "" { "Usar modelo" } else { desk_short(mut v,"Usar ${picked}",width-54.0,14.0) }
+        desk_button(t,mut v,DeskButton {name:"use",text:caption,tone:"primary",icon:"check",disabled:disabled || picked==""})
+    }
+    v.row("actions",ui.Box {gap:8.0}) {mut v =>
+        desk_button(t,mut v,DeskButton {name:"cancel_menu",text:"Cancelar",disabled})
+        desk_button(t,mut v,DeskButton {name:"terminal",text:if width<300.0 { "Terminal" } else { "Abrir terminal" },label:"Abrir terminal",icon:"terminal"})
+    }
+}
+
+fn desk_create_panel(t: DeskTheme, m: Model, mut v: ui.View<Signal>, width: f32) {
+    let tab = m.previous == "tab"
+    if tab && current(m) is .Some(ch) {
+        desk_text(mut v,"target","Espaço · ${if ch.group!="" { ch.group.clone() } else { desk_project(ch) }}",14.0,t.soft,ui.FACE_MEDIUM)
+    }
+    desk_field(t,mut v,"launch_name","Nome opcional",m.launch_name)
+    if m.inbox.launchers.is_empty() {
+        desk_label(mut v,"Nenhum programa disponível.",14.0,t.soft,ui.FACE_MEDIUM)
+        return
+    }
+    if !m.inbox.directory.profiles.is_empty() {
+        desk_label(mut v,"Perfis",13.5,t.soft,ui.FACE_SEMIBOLD)
+        for p in m.inbox.directory.profiles {
+            let item = Pick {key:p.key.clone(),title:p.title.clone(),detail:"${profile_caption(p)} · ${p.model}",selected:m.profile==p.key}
+            desk_choice(t,mut v,"profile",item,width,locked(m))
+        }
+    }
+    desk_label(mut v,"Programa",13.5,t.soft,ui.FACE_SEMIBOLD)
+    for item in m.inbox.launchers {
+        let option = item.clone()
+        option.selected = m.profile=="" && option.key == m.launcher
+        desk_choice(t,mut v,"launcher",option,width,locked(m))
+    }
+    let disabled = !m.inbox.writable || locked(m) || !m.online || !m.connected || m.launcher==""
+    desk_button(t,mut v,DeskButton {name:"create",text:if tab { "Criar aba" } else { "Criar sessão" },icon:"plus",tone:"primary",disabled})
+}

@@ -1,0 +1,186 @@
+namespace pastor
+
+/// A small, non-HTML Markdown dialect for messages. Large or fragmented
+/// pastes remain fully readable as plain text without building a giant DOM.
+const RICH_LINES: u64 = 4096
+const RICH_BYTES: u64 = 131_072
+const RICH_MARKUP_BYTES: u64 = 1_048_576
+
+priv fn rich_plain(s: str) -> str { "<p>${html(s)}</p>" }
+
+priv fn rich_fence(mut out: str, rows: Vec<str>, pos: u64, line: str) -> u64 {
+    let b = line.byte(0)
+    let size = 0u64
+    while size < line.len() && line.byte(size) == b { size += 1 }
+    let marker = line[0..size]
+    let hint = std.text.split_whitespace(line[size..])
+    let language = if hint.is_empty() { "" } else { hint[0].clone() }
+    let code = ""
+    let i = pos+1
+    while i < rows.len() {
+        let t = rows[i].trim()
+        if t.starts_with(marker) {
+            let stop = size
+            while stop < t.len() && t.byte(stop) == b { stop += 1 }
+            if stop == t.len() { i += 1; break }
+        }
+        code.push(rows[i])
+        i += 1
+        if i < rows.len() { code.push("\n") }
+    }
+    out.push("<pre><code>")
+    out.push(rich_code(code,language))
+    out.push("</code></pre>")
+    i
+}
+
+priv fn rich_cells(line: str) -> Vec<str> {
+    let t = line.trim()
+    let start = if t.starts_with("|") { 1u64 } else { 0u64 }
+    let end = t.len()
+    let i = start
+    let cells: Vec<str> = []
+    let code = false
+    while i < end {
+        let b = t.byte(i)
+        if b == 92 && i+1 < end { i += 2; continue }
+        if b == 96 { code = !code }
+        if b == 124 && !code {
+            if cells.len() >= 24 { return [] }
+            cells.push(t[start..i].trim())
+            start = i+1
+        }
+        i += 1
+    }
+    if start < end { cells.push(t[start..end].trim()) }
+    if code || cells.len() > 24 { return [] }
+    cells
+}
+
+priv fn rich_separator(cell: str) -> bool {
+    let lo = if cell.starts_with(":") { 1u64 } else { 0u64 }
+    let hi = if cell.ends_with(":") { cell.len()-1 } else { cell.len() }
+    if hi < lo+3 { return false }
+    for i in lo..hi { if cell.byte(i) != 45 { return false } }
+    true
+}
+
+priv fn rich_tr(mut out: str, items: Vec<str>, head: bool) {
+    out.push("<tr>")
+    for item in items {
+        out.push(if head { "<th scope=\"col\">" } else { "<td>" })
+        rich_inline(mut out,item)
+        out.push(if head { "</th>" } else { "</td>" })
+    }
+    out.push("</tr>")
+}
+
+priv fn rich_table(mut out: str, rows: Vec<str>, pos: u64) -> u64 {
+    if pos+1 >= rows.len() || !rows[pos].contains("|") || !rows[pos+1].contains("|") ||
+       !rows[pos+1].contains("---") { return pos }
+    let heading = rich_cells(rows[pos])
+    let rule = rich_cells(rows[pos+1])
+    if heading.len() < 2 || heading.len() != rule.len() { return pos }
+    for value in rule { if !rich_separator(value) { return pos } }
+    out.push("<div class=\"rich-table\"><table><thead>")
+    rich_tr(mut out,heading,true)
+    out.push("</thead><tbody>")
+    let i = pos+2
+    while i < rows.len() && i-pos < 514 && rows[i].contains("|") {
+        let items = rich_cells(rows[i])
+        if items.len() != heading.len() { break }
+        rich_tr(mut out,items,false)
+        i += 1
+    }
+    out.push("</tbody></table></div>")
+    i
+}
+
+priv fn rich_heading(t: str) -> u64 {
+    let size = 0u64
+    while size < t.len() && t.byte(size) == 35 { size += 1 }
+    if size >= 1 && size <= 6 && size < t.len() && t.byte(size) == 32 { size } else { 0 }
+}
+
+priv fn rich_ordered(t: str) -> u64 {
+    let size = 0u64
+    while size < t.len() && std.text.is_ascii_digit(t.byte(size)) { size += 1 }
+    if size > 0 && size <= 9 && size+1 < t.len() &&
+        (t.byte(size) == 46 || t.byte(size) == 41) && t.byte(size+1) == 32 { size } else { 0 }
+}
+
+priv fn rich_close(mut out: str, kind: str) {
+    if kind == "" { return }
+    if kind == "ol" || kind == "ul" { out.push("</li>") }
+    out.push("</$kind>")
+}
+
+pub fn rich_text(raw: str) -> str {
+    if raw.is_empty() { return "" }
+    if raw.len() > RICH_BYTES { return rich_plain(raw) }
+    let lines = 1u64
+    for i in 0..raw.len() {
+        if raw.byte(i) == 13 || (raw.byte(i) == 10 && (i == 0 || raw.byte(i-1) != 13)) {
+            lines += 1
+            if lines > RICH_LINES { return rich_plain(raw) }
+        }
+    }
+    let rows = raw.replace("\r\n","\n").replace("\r","\n").split("\n")
+    let out = ""
+    let open = ""
+    let i = 0u64
+    while i < rows.len() {
+        if out.len() > RICH_MARKUP_BYTES { return rich_plain(raw) }
+        let row = rows[i]
+        let t = std.text.trim_start(row)
+        let indent = row.len()-t.len()
+        let fence = indent <= 3 && (t.starts_with("\x60\x60\x60") || t.starts_with("~~~"))
+        let level = if indent <= 3 { rich_heading(t) } else { 0u64 }
+        let rule = t == "---" || t == "***" || t == "___"
+        let table = ""
+        let next = if !fence && level == 0 { rich_table(mut table,rows,i) } else { i }
+        if t == "" || fence || level != 0 || rule || next != i {
+            rich_close(mut out,open)
+            open = ""
+            if fence { i = rich_fence(mut out,rows,i,t); continue }
+            if next != i { out.push(table); i = next; continue }
+            if level != 0 {
+                out.push("<h$level>")
+                rich_inline(mut out,t[level+1..])
+                out.push("</h$level>")
+            }
+            if rule { out.push("<hr>") }
+            i += 1
+            continue
+        }
+        let count = rich_ordered(t)
+        let kind = if t.starts_with("- ") || t.starts_with("+ ") || t.starts_with("* ") { "ul" }
+            else if count > 0 { "ol" }
+            else if t == ">" || t.starts_with("> ") { "blockquote" }
+            else { "p" }
+        if kind == "p" && indent >= 2 && (open == "ol" || open == "ul") {
+            out.push("\n")
+            rich_inline(mut out,row)
+            i += 1
+            continue
+        }
+        if open != kind {
+            rich_close(mut out,open)
+            open = kind.clone()
+            if kind == "ol" && t[0..count] != "1" {
+                out.push("<ol start=\"${t[0..count]}\">")
+            } else { out.push("<$kind>") }
+        } else if kind == "ol" || kind == "ul" { out.push("</li>") }
+        else { out.push("\n") }
+        if kind == "ul" || kind == "ol" {
+            out.push("<li>")
+            rich_inline(mut out,t[count+2..])
+        } else if kind == "blockquote" {
+            if t.len() >= 2 { rich_inline(mut out,t[2..]) }
+        } else { rich_inline(mut out,row) }
+        i += 1
+    }
+    rich_close(mut out,open)
+    if out.is_empty() || out.len() > RICH_MARKUP_BYTES { return rich_plain(raw) }
+    out
+}

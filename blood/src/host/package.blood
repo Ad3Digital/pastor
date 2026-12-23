@@ -1,0 +1,16 @@
+Package {
+    name: "pastor"
+    entry: "pastor.main"
+    deps: [
+        Dep { name: "http", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+    ffi: Ffi {
+        symbols: [
+            "fido_init", "fido_assert_new", "fido_assert_free", "fido_assert_set_count", "fido_assert_set_rp", "fido_assert_set_up", "fido_assert_set_uv", "fido_assert_set_clientdata", "fido_assert_set_authdata_raw", "fido_assert_set_sig", "fido_assert_verify", "es256_pk_new", "es256_pk_from_ptr", "es256_pk_free",
+            "SHA256", "CRYPTO_memcmp", "RAND_bytes",
+            "sqlite3_open_v2", "sqlite3_close_v2", "sqlite3_prepare_v2", "sqlite3_bind_text",
+            "sqlite3_busy_timeout", "sqlite3_step", "sqlite3_column_int", "sqlite3_finalize","sqlite3_column_text","sqlite3_column_bytes","sqlite3_column_int64", "memcpy"
+        ]
+        linux: Link { libs: ["crypto", "sqlite3", "fido2"] }
+    }
+}

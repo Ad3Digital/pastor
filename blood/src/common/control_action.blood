@@ -1,0 +1,237 @@
+/// The caller binds each write to the same live pane and the exact ANSI grid
+/// that authorized it. When wait is set, preserve that grid and the original
+/// Control, then call confirm_choice on a fresh read. Never append Enter to
+/// the navigation batch, and never replay navigation while polling.
+namespace pastor
+
+pub fn quick_actions(agent: str) -> Vec<Pick> {
+    let family = control_family(agent)
+    if family == "" || family == "muse" { return [] }
+    let code = family == "opencode"
+    let ag = family == "agy"
+    let claude = family == "claude"
+    let actions: Vec<Pick> = [
+        Pick { key:"models", title:"Modelos", detail:if code { "/models" } else if family == "omp" { "/switch" } else { "/model" } },
+        Pick { key:"usage", title:"Uso", detail:if ag || claude { "/usage" } else { "Ver limites" } }
+    ]
+    if claude { actions.push(Pick { key:"effort", title:"Esforço", detail:"/effort" }) }
+    if code || ag || claude || family == "codex" {
+        actions.push(Pick { key:"status", title:"Status", detail:if ag { "/context" } else { "/status" } })
+    }
+    actions.push(Pick { key:"sessions", title:"Conversas", detail:if code { "/sessions" } else { "/resume" } })
+    actions.push(Pick { key:"compact", title:"Resumir", detail:"/compact" })
+    actions.push(Pick { key:"clear", title:"Limpar", detail:if ag || claude || family == "codex" { "/clear" } else { "/new" } })
+    if family == "codex" { actions.push(Pick { key:"voice", title:"Alternar voz ao vivo", detail:"F8" }) }
+    if ag {
+        actions.push(Pick { key:"voice", title:"Iniciar ligação", detail:"/voice live" })
+        actions.push(Pick { key:"voice_stop", title:"Encerrar ligação", detail:"/voice stop" })
+    }
+    actions
+}
+
+priv fn ctl_menu(family: str, grid: str, rows: Vec<str>) -> ControlMenu {
+    if rows.is_empty() || family == "" { return ControlMenu {} }
+    let approval = ctl_approval(family,rows,grid)
+    if approval.view.kind != "" { return approval }
+    if family == "opencode" { return ctl_code_menu(rows,grid) }
+    if family == "omp" { return ctl_omp_switch(rows) }
+    if family == "grok" { return ctl_grok_menu(rows) }
+    if family == "claude" {
+        let effort = ctl_claude_effort(rows)
+        if effort.view.kind != "" { return effort }
+    }
+    if family == "agy" { return ctl_gravity(rows) }
+    if family == "codex" {
+        let status = ctl_codex_status(rows)
+        if status.view.kind != "" { return status }
+    }
+    if family == "codex" || family == "claude" { return ctl_numbered(rows) }
+    ControlMenu {}
+}
+
+pub fn picker(agent: str, grid: str) -> Picker {
+    let menu = ctl_menu(control_family(agent),grid,ctl_rows(grid))
+    menu.view
+}
+
+/// A non-empty search belongs to the operator. Require a separate reset
+/// and a new snapshot before accepting another query in the same picker.
+pub fn can_filter_picker(agent: str, menu: Picker) -> bool {
+    let family = control_family(agent)
+    (family == "opencode" || family == "agy") && menu.kind == "models" &&
+        !menu.search && !menu.options.is_empty()
+}
+
+priv fn ctl_error() -> Instruction {
+    Instruction { error:"A tela mudou ou a opção não está disponível. Confira o terminal antes de continuar." }
+}
+
+priv fn ctl_quick(family: str, action: str, grid: str, rows: Vec<str>) -> Instruction {
+    let actions = quick_actions(family)
+    let index = ctl_index(actions,action)
+    if index >= actions.len() { return ctl_error() }
+    let command = actions[index].detail
+    if command == "Ver limites" { return Instruction { next:"usage" } }
+    let prompt = ctl_prompt(family,rows,grid)
+    if !prompt.ready { return Instruction { error:"O agente não está no campo de entrada. Confira o terminal." } }
+    // This native chord leaves a host draft untouched. No slash, clear or
+    // submitted text may be sent over a draft.
+    if prompt.draft && !(family == "opencode" && action == "models") {
+        return Instruction { error:"Há um rascunho no computador. Conclua ou guarde o texto antes de continuar." }
+    }
+    if family == "codex" && action == "voice" { return Instruction { keys:["F8"] } }
+    if family == "opencode" {
+        let key = match action {
+            "models" => "m"
+            "sessions" => "l"
+            "status" => "s"
+            "clear" => "n"
+            _ => ""
+        }
+        if key != "" { return Instruction { keys:["ctrl+x",key] } }
+    }
+    Instruction { text:command.clone(), submit:true }
+}
+
+priv fn ctl_walk(from: u64, target: u64, horizontal: bool, wait: bool) -> Instruction {
+    let direction = if horizontal {
+        if target > from { "Right" } else { "Left" }
+    } else if target > from { "Down" } else { "Up" }
+    let count = if target > from { target-from } else { from-target }
+    if count == 0 || count > 48 { return ctl_error() }
+    let keys: Vec<str> = []
+    for _ in 0..count { keys.push(direction.clone()) }
+    Instruction { keys, wait, next:if wait { "confirm" } else { "" } }
+}
+
+// Only ASCII letters and digits become keys. "Enter", for instance, is
+// five separate keystrokes. Search never arms a subsequent confirmation.
+priv fn ctl_letters(word: str) -> Vec<str> {
+    let keys: Vec<str> = []
+    for i in 0..word.len() { keys.push(word[i..i+1].clone()) }
+    keys
+}
+
+priv fn ctl_erase(filter: str) -> Vec<str> {
+    let keys: Vec<str> = []
+    for _ in 0..filter.len() { keys.push("Backspace") }
+    keys
+}
+
+priv fn ctl_filter(menu: ControlMenu, idx: u64) -> Instruction {
+    let word = ctl_code_query(menu.view,idx)
+    if !ctl_query(word) { return ctl_error() }
+    let prior = menu.filter
+    if prior != "" && (menu.view.kind != "models" || !ctl_query(prior)) { return ctl_error() }
+    // Without ANSI there is no trustworthy cursor. A separate explicit tap
+    // can use an already exact, single result. Otherwise narrow the list
+    // and require the full title to survive a fresh server-side read.
+    if prior == word {
+        if menu.view.options.len() != 1 { return ctl_error() }
+        return Instruction { keys:["Enter"] }
+    }
+    let keys = if word.starts_with(prior) { ctl_letters(word[prior.len()..]) } else {
+        let replace = ctl_erase(prior)
+        for key in ctl_letters(word) { replace.push(key.clone()) }
+        replace
+    }
+    Instruction { keys, wait:true, next:"confirm" }
+}
+
+priv fn ctl_pick(family: str, menu: ControlMenu, cmd: Control) -> Instruction {
+    let view = menu.view
+    let picks = view.options
+    let n = picks.len()
+    if cmd.action == "cancel" && view.kind != "approval" {
+        return Instruction { keys:[if family == "grok" { "ctrl+c" } else { "Escape" }] }
+    }
+    if cmd.action == "query" {
+        if !can_filter_picker(family,view) || menu.filter != "" || cmd.option != "" ||
+           cmd.effort != "" { return ctl_error() }
+        if !ctl_query(cmd.query) {
+            return Instruction { error:"Use de 1 a 38 letras de A a Z ou números, sem espaços." }
+        }
+        return Instruction { keys:ctl_letters(std.text.ascii_lower_str(cmd.query)) }
+    }
+    if cmd.action == "reset" && (family == "opencode" || family == "agy") &&
+       view.search && ctl_query(menu.filter) {
+        return Instruction { keys:ctl_erase(menu.filter) }
+    }
+    if cmd.action == "effort" && family == "agy" && view.kind == "models" {
+        let start = ctl_focus(view.efforts)
+        let target = ctl_index(view.efforts,cmd.effort)
+        if start >= view.efforts.len() || target >= view.efforts.len() { return ctl_error() }
+        return ctl_walk(start,target,true,false)
+    }
+    if cmd.action != "focus" && cmd.action != "choose" { return ctl_error() }
+    let idx = ctl_index(picks,cmd.option)
+    if idx >= n || menu.confirm == "" { return ctl_error() }
+    if view.kind == "approval" {
+        if cmd.action != "choose" { return ctl_error() }
+        if family == "opencode" || family == "omp" {
+            let pos = if family == "opencode" { idx*2 } else { idx }
+            if menu.cursor != pos { return ctl_walk(menu.cursor,pos,family == "opencode",true) }
+        }
+        return Instruction { keys:[if idx == 0 { menu.confirm.clone() } else { menu.reject.clone() }] }
+    }
+    let start = ctl_focus(picks)
+    let choose = cmd.action == "choose"
+    if start == n {
+        if choose && family == "opencode" { return ctl_filter(menu,idx) }
+        return ctl_error()
+    }
+    if idx != start {
+        if choose && family == "agy" { return ctl_error() }
+        let horizontal = family == "claude" && view.kind == "effort" && menu.footer.starts_with("←/→")
+        return ctl_walk(start,idx,horizontal,choose)
+    }
+    if !choose { return ctl_error() }
+    Instruction { keys:[menu.confirm.clone()] }
+}
+
+pub fn instruct(agent: str, grid: str, cmd: Control) -> Instruction {
+    if cmd.action == "" || (cmd.query != "" && cmd.action != "query") { return ctl_error() }
+    let family = control_family(agent)
+    let rows = ctl_rows(grid)
+    let menu = ctl_menu(family,grid,rows)
+    if menu.view.kind != "" { return ctl_pick(family,menu,cmd) }
+    ctl_quick(family,cmd.action,grid,rows)
+}
+
+priv fn ctl_same_choices(a: Picker, b: Picker) -> bool {
+    if a.note != b.note || a.options.len() != b.options.len() { return false }
+    for i in 0..a.options.len() {
+        let before = a.options[i]
+        let after = b.options[i]
+        if before.key != after.key || before.title != after.title || before.detail != after.detail ||
+           before.current != after.current { return false }
+    }
+    true
+}
+
+pub fn confirm_choice(agent: str, before: str, after: str, cmd: Control) -> Instruction {
+    if cmd.action != "choose" || cmd.query != "" || before == after { return ctl_error() }
+    let family = control_family(agent)
+    let src = ctl_menu(family,before,ctl_rows(before))
+    let dst = ctl_menu(family,after,ctl_rows(after))
+    if src.view.kind == "" || src.view.kind != dst.view.kind || src.heading != dst.heading ||
+       src.footer != dst.footer || src.confirm != dst.confirm || src.reject != dst.reject ||
+       !ctl_pick(family,src,cmd).wait { return ctl_error() }
+    let idx = ctl_index(src.view.options,cmd.option)
+    if idx >= src.view.options.len() { return ctl_error() }
+    if src.view.kind != "approval" && ctl_focus(src.view.options) == src.view.options.len() {
+        let word = ctl_code_query(src.view,idx)
+        if family != "opencode" || word == "" || dst.filter != word ||
+           dst.view.options.len() != 1 || dst.view.options[0].title != src.view.options[idx].title {
+            return Instruction { error:"A busca não identificou uma única opção. Confira a lista ou limpe a busca." }
+        }
+        return Instruction { keys:["Enter"] }
+    }
+    if src.layout != dst.layout || !ctl_same_choices(src.view,dst.view) || src.filter != dst.filter ||
+       !dst.view.options[idx].selected { return ctl_error() }
+    let final = ctl_pick(family,dst,cmd)
+    if final.wait || final.keys.len() != 1 || (final.keys[0] != "Enter" && final.keys[0] != "s") {
+        return ctl_error()
+    }
+    final
+}

@@ -1,0 +1,53 @@
+namespace pastor
+
+/// Return at most 'cap' bytes from a regular file. Never follow the last link or block on a pipe.
+fn bounded_file(path: str, cap: u64) -> std.bytes.Bytes needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    defer { std.sys.Fs.close(move fd) ?? () }
+    let stat = std.sys.Fs.stat_fd(fd)?
+    if !(stat.kind is .File) || stat.len > cap { fail std.sys.io(.Invalid, "size or type") }
+    let bytes = std.bytes.Bytes.new()
+    while bytes.len() < stat.len {
+        if std.sys.Fs.read_at(fd, bytes.len(), stat.len - bytes.len(), mut bytes)? == 0 {
+            fail std.sys.io(.Invalid, "short read")
+        }
+    }
+    move bytes
+}
+
+fn file_text(path: str, cap: u64) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes = bounded_file(path, cap)?
+    let .Ok(text) = try bytes.to_str() else { fail std.sys.io(.Invalid, "utf8") }
+    text
+}
+
+fn secure_save(path: str, data: [u8]) -> bool needs { std.sys.Fs, SystemCrypto } {
+    let tag = new_secret()
+    if tag == "" { return false }
+    let tmp = "$path.$tag.tmp"
+    let .Ok(fd) = try std.sys.Fs.open_mode_os(std.path.OsPath.from_str(tmp), .CreateNew, 384) else { return false }
+    let ok = (try std.sys.Fs.write_all(fd, data)).is_ok() && (try std.sys.Fs.sync(fd, .Stable)).is_ok()
+    let closed = (try std.sys.Fs.close(move fd)).is_ok()
+    if ok && closed && (try std.sys.Fs.rename(tmp, path)).is_ok() { return true }
+    std.sys.Fs.remove(tmp) ?? ()
+    false
+}
+
+fn state_root() -> str needs { std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    let base = std.sys.Env.var("XDG_STATE_HOME") ?? "$home/.local/state"
+    std.sys.Env.var("PASTOR_STATE_DIR") ?? "$base/pastor-blood-native"
+}
+
+fn private_root(path: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if !path.starts_with("/") || path == "/" || path.contains("/../") || path.ends_with("/..") { return false }
+    if !(std.sys.Fs.exists(path) ?? true) {
+        let .Ok(parent) = try std.path.parent(path) else { return false }
+        if (try std.sys.Fs.make_dir_all(parent)).is_err() { return false }
+        if (try std.sys.Fs.create_dir_mode(path, 448)).is_err() { return false }
+    }
+    let .Ok(st) = try std.os.lstat(path) else { return false }
+    let info = std.sys.stat_meta(st)
+    info.kind is .Dir && (info.mode & 4095) == 448 && std.os.current_euid() == .Some(std.sys.stat_uid(st)) &&
+        (std.sys.Fs.resolve(path) ?? "") == path
+}

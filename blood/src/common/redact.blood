@@ -1,0 +1,112 @@
+/// Mask credentials before exposing data to a screen, a title, or a log.
+/// Inspect the complete text before clipping it for a narrow view.
+namespace pastor
+
+priv fn red_word(b: u8) -> bool {
+    (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95 || b == 45
+}
+
+priv fn red_vendor(w: str) -> bool {
+    if w.len() < 15 { return false }
+    if w.starts_with("sk-") && w.len() >= 23 { return true }
+    if w.starts_with("xox") && w.byte(4) == 45 { return true }
+    if w.starts_with("gh") && w.byte(3) == 95 && w.len() >= 34 { return true }
+    if w.starts_with("eyJ") && w.contains(".") { return true }
+    (w.starts_with("github_pat_") && w.len() >= 33) ||
+        (w.starts_with("AKIA") && w.len() >= 20) ||
+        (w.starts_with("AIza") && w.len() >= 39) ||
+        (w.starts_with("glpat-") && w.len() >= 26) ||
+        (w.starts_with("npm_") && w.len() >= 40)
+}
+
+priv fn red_key(w: str) -> bool {
+    if w.len() < 5 || w.len() > 128 { return false }
+    let k = std.text.lower(w).replace("-", "").replace("_", "")
+    k.ends_with("token") || k.ends_with("secret") || k.ends_with("password") ||
+        k.ends_with("passwd") || k.ends_with("passphrase") || k.ends_with("apikey") ||
+        k.ends_with("accesskey") || k.ends_with("tokenkey") || k.ends_with("privatekey") ||
+        k.ends_with("secretkey") || k == "authorization"
+}
+
+priv fn red_space(s: str, at: u64) -> u64 {
+    let i = at
+    while i < s.len() && (s.byte(i) == 32 || s.byte(i) == 9) { i += 1 }
+    i
+}
+
+priv fn red_quote(s: str, i: u64) -> bool {
+    i < s.len() && (s.byte(i) == 34 || s.byte(i) == 39 || s.byte(i) == 96)
+}
+
+priv fn red_end(s: str, start: u64) -> u64 {
+    let i = start
+    while i < s.len() {
+        let c = s.byte(i)
+        if c <= 32 || c == 34 || c == 39 || c == 44 || c == 59 || c == 38 || c == 96 || c == 125 { break }
+        i += 1
+    }
+    i
+}
+
+priv fn red_line(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let at = 0u64
+    let last = 0u64
+    while at < s.len() {
+        if !red_word(s.byte(at)) { at += 1; continue }
+        let begin = at
+        while at < s.len() && red_word(s.byte(at)) { at += 1 }
+        let word = s[begin..at]
+        if word.len() < 5 { continue }
+        let start = 0u64
+        let end = 0u64
+        if red_vendor(word) || (word.starts_with("eyJ") && word.len() >= 11 && at < s.len() && s.byte(at) == 46) {
+            start = begin + 4
+            end = red_end(s, at)
+        } else if word.len() == 6 && std.text.lower(word) == "bearer" {
+            start = red_space(s, at)
+            if start == at { continue }
+            end = red_end(s, start)
+            if end - start < 8 { continue }
+        } else if red_key(word) {
+            let j = red_space(s, if red_quote(s, at) { at + 1 } else { at })
+            if j == s.len() || (s.byte(j) != 61 && s.byte(j) != 58) { continue }
+            j = red_space(s, j + 1)
+            start = if red_quote(s, j) { j + 1 } else { j }
+            end = red_end(s, start)
+            if end - start < 8 { continue }
+            let value = s[start..end]
+            if value.starts_with("$") || value.starts_with("process.env.") || value.starts_with("<") { continue }
+        } else { continue }
+        out.push_str(s[last..start])
+        out.push_str("••••••••")
+        at = end
+        last = end
+    }
+    if last == 0 { return s.clone() }
+    out.push_str(s[last..])
+    out.to_str() ?? ""
+}
+
+fn redact(raw: str) -> str {
+    let s = if raw.contains("\x1b") { clean(raw) } else { raw.clone() }
+    if !s.contains("PRIVATE KEY-----") { return red_line(s) }
+    let lines = s.split("\n")
+    let result: Vec<str> = []
+    let inside = false
+    for line in lines {
+        if line.contains("-----BEGIN ") && line.contains("PRIVATE KEY-----") { inside = true }
+        if inside { result.push("••••••••") } else { result.push(red_line(line)) }
+        if line.contains("-----END ") && line.contains("PRIVATE KEY-----") { inside = false }
+    }
+    std.text.join(result, "\n")
+}
+
+test "redaction handles Unicode and credentials in terminal text and JSON" {
+    let s = redact("Olá sk-0123456789abcdefghijklmnop\nextra {\"secret\":\"sample-value\"}\nBearer sample-token ☕")
+    assert(!s.contains("ijklmnop") && !s.contains("sample-") && s.contains("☕"))
+    assert(redact("token=$$SECRET_KEY").contains("$$SECRET_KEY"))
+    assert(redact("senhas 👋 e atores") == "senhas 👋 e atores")
+    let pem = "-----BEGIN PRIVATE KEY-----\nprivate-material\n-----END PRIVATE KEY-----\nnovo"
+    assert(!redact(pem).contains("private-material") && redact(pem).ends_with("novo"))
+}

@@ -1,0 +1,43 @@
+namespace pastor
+
+fn review_panel(m: Model) -> str {
+    let .Some(ch)=current(m) else { return "" }
+    let out=""
+    let picked=m.panel=="review_draft"
+    if picked {
+        let head="${logo(ch.agent)}<div><b>${html(channel_name(m,ch))}</b><small>${html(harness_name(ch.agent))} · ${html(ch.project)}</small></div>"
+        out.push("<div class=review-target>$head</div>")
+    } else {
+        out.push("<p>${html(transfer_intro(m))}</p>")
+    }
+    out.push("<div class='review excerpt'>${html(m.review.text)}</div>")
+    if picked {
+        out.push("<p>${html(review_waiting(m))}</p>")
+        out.push(text_button("review_insert","","Inserir no rascunho","primary large","edit",!review_can_insert(m)))
+    } else {
+        let total=0u64
+        for p in m.inbox.directory.profiles {
+            if p.role!=m.review.role { continue }
+            if total==0 { out.push(if p.role=="work" { "<h3>Abrir nova aba de execução</h3>" } else { "<h3>Abrir nova aba de revisão</h3>" }) }
+            let inner="${logo(p.agent)}<span>${html(p.title)}<small>${html(harness_name(p.agent))} · ${html(p.model)}</small></span>${icon("new")}"
+            out.push(button("review_new",p.key,"Abrir nova aba · ${p.title}",inner,"line",locked(m) || !m.online))
+            total+=1
+        }
+        let count=0u64
+        for item in m.inbox.channels {
+            if !review_candidate(m,item) { continue }
+            if count==0 { out.push("<h3>Conversas neste projeto</h3>") }
+            let title=channel_name(m,item)
+            let detail="${harness_name(item.agent)} · ${item.group}"
+            let inner="${logo(item.agent)}<span>${html(title)}<small>${html(detail)}</small></span>${icon("chevron")}"
+            out.push(button("review_target",item.key,title,inner,"line",locked(m) || !m.online))
+            count+=1
+        }
+        if total==0 && count==0 { out.push("<p>Abra mais uma conversa no projeto ou copie o pedido abaixo.</p>") }
+    }
+    out.push(text_button("review_copy","","Copiar pedido","line","copy"))
+    if !picked && !m.inbox.directory.stations.is_empty() {
+        out.push(line_button("station","","Outra estação","stack","Copie o pedido e cole na estação de destino"))
+    }
+    out
+}

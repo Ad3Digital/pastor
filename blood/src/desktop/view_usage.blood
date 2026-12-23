@@ -1,0 +1,131 @@
+namespace pastor
+
+fn desk_time(ms: u64, offset: i64, with_day: bool) -> str {
+    if ms == 0 || ms > 9_223_000_000_000 || offset < -1440 || offset > 1440 { return "" }
+    let shifted = ms.to_i64() + offset * 60000
+    if shifted < 0 { return "" }
+    let local = std.time.format_rfc3339(std.time.Timestamp { ns:shifted * 1_000_000 })
+    if local.len() < 16 { return "" }
+    if with_day { "${local[8..10]}/${local[5..7]} · ${local[11..16]}" } else { local[11..16].clone() }
+}
+
+fn desk_event_time(ts: str, offset: i64) -> str {
+    if (try std.time.parse_rfc3339(ts)) is .Ok(time) && time.ns > 0 {
+        return desk_time(time.ns.to_u64() / 1_000_000, offset, false)
+    }
+    let n = std.num.parse_u64(ts) ?? 0
+    if n > 0 {
+        return desk_time(if n < 10_000_000_000 { n * 1000 } else { n }, offset, false)
+    }
+    if ts.len() == 5 && ts.byte(2) == 58 && std.text.is_ascii_digit(ts.byte(0)) && std.text.is_ascii_digit(ts.byte(1)) &&
+        std.text.is_ascii_digit(ts.byte(3)) && std.text.is_ascii_digit(ts.byte(4)) && (std.num.parse_u64(ts[0..2]) ?? 24) < 24 &&
+        (std.num.parse_u64(ts[3..5]) ?? 60) < 60 { return ts.clone() }
+    ""
+}
+
+fn desk_decimal(tenths: u64) -> str {
+    if tenths % 10 == 0 { "${tenths/10}" } else { "${tenths/10},${tenths%10}" }
+}
+
+fn desk_count(n: u64) -> str {
+    if n < 1000 { return "${n}" }
+    if n < 1_000_000 { return "${desk_decimal((n+50)/100)}k" }
+    "${desk_decimal(n/100_000)}M"
+}
+
+fn desk_speed(value: f64) -> str {
+    if value <= 0.0 || value > 1_000_000.0 { return "—" }
+    desk_decimal((value*10.0 + 0.5).to_u64())
+}
+
+fn desk_percent(value: i64) -> str {
+    if value < 0 || value > 100 { "—" } else { "${value}%" }
+}
+
+fn desk_context(usage: Usage) -> i64 {
+    if usage.percent >= 0.0 && usage.percent <= 100.0 { return (usage.percent + 0.5).to_i64() }
+    if usage.capacity == 0 { return -1 }
+    if usage.tokens > usage.capacity { return 100 }
+    (100.0 * usage.tokens.to_f64() / usage.capacity.to_f64() + 0.5).to_i64()
+}
+
+fn desk_used(usage: Usage) -> str {
+    let estimate = if usage.approximate { "≈" } else { "" }
+    if usage.capacity > 0 { return "${estimate}${desk_count(usage.tokens)} / ${desk_count(usage.capacity)}" }
+    if usage.tokens > 0 { return "${estimate}${desk_count(usage.tokens)}" }
+    desk_percent(desk_context(usage))
+}
+
+fn desk_usage(m: Model, ch: Channel) -> Usage {
+    combine_usage(combine_usage(ch.usage,m.history.usage),m.feed.usage)
+}
+
+fn desk_progress(t: DeskTheme, mut v: ui.View<Signal>, width: f32, value: i64, ink: u32) {
+    let track = desk_fill(mut v, t.stroke, 2.0)
+    let fill = desk_fill(mut v, ink, 2.0)
+    v.row("meter", ui.Box { w:.Fixed(width), h:.Fixed(4.0), style:track }) { mut v =>
+        if value > 0 && value <= 100 {
+            v.rect("progress", ui.Box { w:.Fixed(width * value.to_f32() / 100.0), h:.Fill, style:fill })
+        }
+    }
+}
+
+fn desk_metrics(t: DeskTheme, mut v: ui.View<Signal>, u: Usage, width: f32) {
+    let style = v.style(ui.Style { bg:.Some(desk_rgb(t.panel)), hover_bg:.Some(desk_rgb(t.tile)), pressed_bg:.Some(desk_rgb(t.hover)) })
+    let gap = if width >= 500.0 { 22.0f32 } else { 12.0f32 }
+    let cell = std.num.max(38.0f32, (width - gap * 5.0) / 4.0)
+    v.row("metrics", ui.Box { style, h:.Fixed(60.0), align:.Center, pad:ui.Insets.xy(gap, 0.0), gap }) { mut v =>
+        v.on_click(desk_click("usage",""))
+        v.describe(0, "Ver consumo e limites do agente")
+        for i in 0..4 {
+            let value = if i == 0 { u.five } else if i == 1 { u.weekly } else { desk_context(u) }
+            let color = if i == 2 { DESK_VIOLET } else if i == 3 { DESK_SKY } else if value >= 0 && value < 15 { DESK_AMBER } else { DESK_GREEN }
+            let title = if i == 0 { "5 h livres" } else if i == 1 { if cell >= 95.0 { "Semana livre" } else { "Semana" } }
+                else if i == 2 { if cell >= 105.0 { "Contexto usado" } else { "Contexto" } } else { "tok/s" }
+            let text = if i == 3 { desk_speed(u.speed) } else if i == 2 && cell >= 115.0 { desk_used(u) } else { desk_percent(value) }
+            v.col_ix(i, ui.Box { w:.Fixed(cell), gap:3.0 }) { mut v =>
+                desk_label(mut v, title, 12.0, t.soft, ui.FACE_MEDIUM)
+                desk_label(mut v, text, 13.0, color, ui.FACE_SEMIBOLD)
+                if i < 3 { desk_progress(t,mut v,cell,value,color) }
+                else { v.spacer("pad",.Fill,.Fixed(4.0)) }
+            }
+        }
+    }
+}
+
+fn desk_usage_panel(t: DeskTheme, m: Model, mut v: ui.View<Signal>, ch: Channel, width: f32) {
+    let u = desk_usage(m, ch)
+    v.row("agent", ui.Box { align:.Center, gap:12.0 }) { mut v =>
+        desk_avatar(t,mut v,ch.agent)
+        v.col("identity", ui.Box { gap:3.0 }) { mut v =>
+            desk_label(mut v, harness_name(ch.agent), 17.0,t.strong,ui.FACE_SEMIBOLD)
+            if u.model != "" { desk_text(mut v,"model",u.model,14.0,t.soft,ui.FACE_MEDIUM) }
+            if u.effort != "" { desk_label(mut v,"Esforço · ${u.effort}",13.0,t.soft,ui.FACE_REGULAR) }
+        }
+    }
+    desk_rule(t,mut v,"line")
+    for i in 0..3 {
+        let value = if i == 0 { u.five } else if i == 1 { u.weekly } else { desk_context(u) }
+        let reset = if i == 0 { u.reset_five } else if i == 1 { u.reset_week } else { 0u64 }
+        let label = if i == 0 { "5 horas livres" } else if i == 1 { "Semana livre" } else { "Contexto usado" }
+        let tint = if i == 2 { DESK_VIOLET } else { DESK_GREEN }
+        v.col_ix(i, ui.Box { gap:8.0, pad:ui.Insets.xy(0.0, 4.0) }) { mut v =>
+            v.row("meter-head", ui.Box { align:.Center }) { mut v =>
+                desk_label(mut v,label,15.0,t.body,ui.FACE_MEDIUM)
+                v.space()
+                desk_label(mut v,desk_percent(value),16.0,tint,ui.FACE_SEMIBOLD)
+            }
+            desk_progress(t,mut v,width,value,tint)
+            if reset > 0 { desk_label(mut v,"Renova em ${desk_time(reset,m.offset,true)}",13.0,t.soft,ui.FACE_REGULAR) }
+            if i == 2 && (u.capacity > 0 || u.tokens > 0) {
+                desk_label(mut v,"${desk_used(u)} tokens",13.0,t.soft,ui.FACE_MEDIUM)
+            }
+        }
+    }
+    desk_rule(t,mut v,"line2")
+    desk_label(mut v,"Geração · ${desk_speed(u.speed)} tok/s",15.0,DESK_SKY,ui.FACE_MEDIUM)
+    if u.sampled > 0 { desk_label(mut v,"Medição de ${desk_time(u.sampled,m.offset,true)}",13.0,t.soft,ui.FACE_REGULAR) }
+    if u.five < 0 || u.weekly < 0 || u.speed <= 0.0 || desk_context(u) < 0 {
+        desk_text(mut v,"empty-hint","O traço indica uma medição indisponível.",13.0,t.soft,ui.FACE_REGULAR)
+    }
+}

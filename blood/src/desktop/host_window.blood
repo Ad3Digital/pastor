@@ -1,0 +1,77 @@
+/// Native window adapter. Effects that depend on layout run after the next
+/// presentation, so a newly opened field can receive focus and the old
+/// viewport survives a history prepend.
+namespace pastor
+
+struct DeskView {
+    focus: str = ""
+    feed: ui.Id = ui.Id.none()
+    gap: f32 = 0.0
+    top: bool = false
+    locate: bool = false
+}
+
+fn desk_shell(m: Model, mut sh: ui.app.Shell<ui.app.Main,Signal>) {
+    let spec = ui.app.WindowSpec.standard(1100.0, 760.0)
+    spec.motion = if m.reduced { .Reduced } else { .Full }
+    spec.capacity = 1024
+    sh.window_with(ui.app.MAIN, "Pastor Blood", spec)
+    sh.on_change(|info| Signal {kind:"viewport", name:if info.w <= 0.0 || info.h <= 0.0 { "hidden" } else { "visible" }})
+    if !m.paused { sh.every("clock", std.time.millis(500), Signal {kind:"tick"}) }
+}
+
+priv fn desk_gap(scene: ui.Scene<Signal>, id: ui.Id) -> Option<f32> {
+    for range in scene.routing.displayed.scrolls {
+        if range.key == id.bits { return .Some(range.most - scene.scroll_of(id)) }
+    }
+    .None
+}
+
+fn desk_scroll(mut view: DeskView, mut r: ui.app.Runner<ui.app.Main,Signal>, m: Model, mode: str) {
+    let id = desk_feed_id(m)
+    if id.is_none() { return }
+    let .Some(ix) = r.find_slot(ui.app.MAIN) else { return }
+    let .Some(slot) = r.take_slot(ix) else { return }
+    defer r.restore_slot(ix, move slot)
+    let gap = desk_gap(slot.session.scene, id) ?? 0.0
+    if mode == "follow" && gap > 72.0 { return }
+    view.feed = id
+    view.top = mode == "start"
+    view.locate = mode == "context"
+    view.gap = if mode == "anchor" { gap } else { 0.0 }
+}
+
+fn desk_after_draw(mut view: DeskView, mut r: ui.app.Runner<ui.app.Main,Signal>, mut m: Model)
+    needs { ui.WindowHost } {
+    if view.focus != "" {
+        let msg = Signal {kind:"focus",name:view.focus.clone()}
+        let _ = r.send(mut m,ui.app.MAIN,move msg, |mut state,move s,mut cmds| {
+            let id = desk_focus_id(state,s.name)
+            if !id.is_none() { cmds.focus(id) }
+        })
+        view.focus = ""
+    }
+    let id = view.feed
+    view.feed = ui.Id.none()
+    let .Some(ix) = r.find_slot(ui.app.MAIN) else { return }
+    let .Some(slot) = r.take_slot(ix) else { return }
+    defer r.restore_slot(ix, move slot)
+    let now = slot.session.now_ns()
+    let changed = false
+    // Search, collapse and live updates can reduce a scrollable region below
+    // its old offset. Clamp each visible region to keep its results reachable.
+    let n = slot.session.scene.routing.displayed.scrolls.len()
+    for i in 0..n {
+        let range = slot.session.scene.routing.displayed.scrolls[i]
+        let target = ui.Id { bits:range.key }
+        let offset = slot.session.scene.scroll_of(target)
+        let follow = id == target && id == desk_feed_id(m)
+        if !follow && offset <= range.most { continue }
+        let dy = if follow && view.locate { desk_reveal_delta(slot.session.scene,m) } else if follow && view.top { 0.0 - offset } else if follow { range.most - view.gap - offset } else { 0.0 }
+        if slot.session.scene.eph.scroll_by(target,dy,range.most,now) { changed = true }
+    }
+    if changed {
+        slot.session.invalidate()
+        r.wake_now()
+    }
+}

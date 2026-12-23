@@ -1,0 +1,61 @@
+namespace pastor
+
+test "logs Codex Live projects just the request into history and metadata" {
+    provide { std.sys.Host, HcSqlite, LogSqlite } {
+        let td = std.r#test.TempDir.with_prefix("pastor-log-live")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let home = td.path()
+        let id = "1a078df8-d2b6-49b0-8be0-a0d3eef07243"
+        let dir = "${home}/.codex/sessions/2026/01/30"
+        std.sys.Fs.make_dir_all(dir)?
+        let path = "${dir}/rollout-2026-01-30T00-00-00-${id}.jsonl"
+        let lines: Vec<str> = [
+            r#"{"type":"session_meta","payload":{"id":"1a078df8-d2b6-49b0-8be0-a0d3eef07243"}}"#,
+            r#"{"type":"event_msg","payload":{"type":"user_message","message":"hidden duplicate"}}"#,
+            r#"{"type":"response_item","timestamp":"2026-01-30T00:01:12Z","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>hidden</environment_context>"},{"type":"input_text","text":"<realtime_delegation>\n  <input>Confira o orçamento\nSem arredondar</input>\n  <transcript_delta>hidden transcript\nsecret=hidden-secret</transcript_delta>\n</realtime_delegation>"},{"type":"input_image","image_url":"hidden"}]}}"#,
+            r#"{"type":"response_item","payload":{"type":"message","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"Conferindo."},{"type":"output_text","channel":"analysis","text":"hidden"},{"type":"output_text","hidden":true,"text":"hidden"}]}}"#,
+            r#"{"type":"response_item","payload":{"type":"message","role":"assistant","phase":"final_answer","content":"Total revisado."}}"#
+        ]
+        std.sys.write_text(path,std.text.join(lines,"\n"))?
+        provide { std.sys.Env.Test } {
+            std.sys.Env.Test.set("HOME", home)
+            let p = Pane {id:"t1",agent:"codex",session:id}
+            let h = load_history(p,0,10)
+            assert(h.events.len() == 3 && !std.json.encode(h).contains("hidden"))
+            assert(h.events[0].role == "user" && h.events[0].text == "Confira o orçamento\nSem arredondar\n[Imagem anexada]")
+            assert(h.events[0].ts == "2026-01-30T00:01:12Z")
+            assert(h.events[1].text == "Conferindo." && h.events[2].text == "Total revisado.")
+            assert(h.topic == "Confira o orçamento" && h.topic == log_title(p))
+            let latest = load_history(p,0,2)
+            assert(latest.more && load_history(p,latest.offset,1).events[0].text == h.events[0].text)
+        }
+    }
+}
+
+test "logs Codex suppresses private parts and malformed Live envelopes" {
+    let f = LogFrame {}
+    let p = Pane {id:"t1",agent:"codex"}
+    let items: Vec<str> = [
+        r#"{"type":"message","role":"user","content":"<realtime_delegation><input>broken</input>hidden</realtime_delegation>"}"#,
+        r#"{"type":"message","role":"user","content":"<realtime_delegation><input>broken</realtime_delegation>"}"#,
+        r#"{"type":"message","role":"user","content":"<realtime_delegation><input>bad <transcript_delta>hidden</transcript_delta></input></realtime_delegation>"}"#,
+        r#"{"type":"message","role":"user","content":"<realtime_conversation>hidden</realtime_conversation>"}"#,
+        r#"{"type":"message","role":"user","content":[{"type":"input_text","text":"<realtime_delegation><input>bad</input><transcript_delta>"},{"type":"input_text","text":"hidden"},{"type":"input_text","text":"</transcript_delta></realtime_delegation>"}]}"#,
+        r#"{"type":"message","role":"assistant","content":"<analysis>hidden</analysis>"}"#,
+        r#"{"type":"message","role":"assistant","content":"<\u001b[31manalysis>hidden"}"#,
+        r#"{"type":"message","role":"assistant","phase":"thinking","content":"hidden"}"#,
+        r#"{"type":"custom_tool_call_output","output":[{"type":"output_text","channel":"reasoning","text":"hidden"}]}"#,
+        r#"{"type":"message","role":"user","content":[{"type":"realtime_delegation","input":"hidden","target":"server"},{"type":"input_text","private":true,"text":"hidden"}]}"#,
+        r#"{"type":"realtime_delegation","role":"developer","input":"hidden"}"#,
+        r#"{"type":"realtime_delegation","target":false,"input":"hidden"}"#,
+        r#"{"type":"realtime_delegation","target":"client","input":"Ajuste o cronograma","transcript_delta":"hidden"}"#,
+        r#"{"type":"message","role":"user","content":[{"type":"realtime_delegation","input":"Envie a planilha","transcript_delta":"hidden"}]}"#
+    ]
+    for i in 0..items.len() {
+        let line = "{\"type\":\"response_item\",\"payload\":${items[i]}}"
+        log_row(mut f,p,line,i)
+    }
+    log_row(mut f,p,r#"{"type":"response_item","channel":"thinking","payload":{"type":"message","role":"assistant","content":"hidden"}}"#,100)
+    assert(f.journal.invalid == 0 && f.marks.len() == 2 && f.journal.events.len() == 2)
+    assert(f.journal.events[0].text == "Ajuste o cronograma" && f.journal.events[1].text == "Envie a planilha")
+}

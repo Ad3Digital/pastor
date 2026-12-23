@@ -1,0 +1,152 @@
+namespace pastor
+
+@derive(std.Json)
+struct Signal {
+    kind: str
+    name: str = ""
+    value: str = ""
+    id: u64 = 0
+    status: u64 = 0
+    now: u64 = 0
+    offset: i64 = 0
+    build: str = ""
+    scope: str = ""
+    seed: str = ""
+    features: Vec<str> = []
+}
+
+@derive(std.Json)
+struct Effect {
+    kind: str
+    name: str = ""
+    value: str = ""
+    id: u64 = 0
+    body: str = ""
+    token: str = ""
+    path: str = ""
+    extra: str = ""
+    keepalive: bool = false
+}
+
+struct Request {
+    id: u64
+    kind: str
+    key: str = ""
+    detail: str = ""
+    ready: u64 = 0
+}
+
+struct Draft {
+    text: str = ""
+    file: str = ""
+    label: str = ""
+    loaded: bool = false
+}
+
+struct Model {
+    now: u64 = 0
+    offset: i64 = 0
+    next: u64 = 0
+    seed: str = ""
+    effects: Vec<Effect> = []
+    pending: Vec<Request> = []
+    dirty: bool = true
+    blue: bool = false
+    reduced: bool = false
+    rtc: bool = false
+    call: CallState = CallState {}
+    call_intent: str = ""
+    call_item: str = ""
+    webauthn: bool = false
+    native_view: bool = false
+    semantic_view: bool = false
+    token: str = ""
+    build: str = ""
+    scope: str = ""
+    upgrade: str = ""
+    upgrade_after: u64 = 0
+    news: bool = false
+    boot: bool = true
+    connected: bool = false
+    online: bool = true
+    pairing: bool = false
+    code: str = ""
+    label: str = ""
+    screen: str = "inbox"
+    panel: str = ""
+    previous: str = ""
+    error: str = ""
+    toast: str = ""
+    until: u64 = 0
+    query: str = ""
+    search: str = ""
+    tab_query: str = ""
+    picker_query: str = ""
+    waiting: bool = false
+    terminal: bool = false
+    filter: str = "all"
+    id: str = ""
+    key: str = ""
+    route: str = ""
+    alias: str = ""
+    older_names: Map<str,str> = Map.new()
+    aliases: Map<str,str> = Map.new()
+    drafts: Map<str,Draft> = Map.new()
+    draft: Draft = Draft {}
+    inbox: Inbox = Inbox {}
+    feed: Feed = Feed {}
+    work: Activity = Activity {}
+    history: History = History {}
+    pages: PageTrail = PageTrail {}
+    scan: Scan = Scan {}
+    highlight: str = ""
+    highlight_until: u64 = 0
+    review: ReviewPlan = ReviewPlan {}
+    action: Action = Action { op: "" }
+    confirm_title: str = ""
+    confirm_note: str = ""
+    launcher: str = ""
+    profile: str = ""
+    launch_name: str = ""
+    details: str = ""
+    document_page: u64 = 0
+    content_index: u64 = 0
+    extra_text: str = ""
+    folder: str = ""
+    files: TreePage = TreePage { path: "" }
+    doc: Document = Document { path: "", text: "" }
+    changes: bool = false
+    devices: DeviceList = DeviceList {}
+    list_at: u64 = 0
+    read_at: u64 = 0
+    opening_until: u64 = 0
+    since: u64 = 0
+    paused: bool = false
+    reason: str = ""
+    sent: str = ""
+    sent_file: str = ""
+    open_tool: str = ""
+    expanded_tools: Vec<u64> = []
+    quick_pending: str = ""
+    keep_latest: bool = true
+    updates: u64 = 0
+}
+
+fn current(m: Model) -> Option<Channel> {
+    for ch in m.inbox.channels { if ch.id == m.id { return .Some(ch.clone()) } }
+    .None
+}
+
+fn channel_name(m: Model, c: Channel) -> str {
+    let name = m.aliases.get(c.key) ?? ""
+    if name != "" { name } else { c.title.clone() }
+}
+
+fn busy(m: Model, kind: str) -> bool {
+    for task in m.pending { if task.kind == kind { return true } }
+    false
+}
+
+fn locked(m: Model) -> bool { busy(m, "write") || busy(m, "upload") || busy(m, "pair") || busy(m,"passkey_start") || busy(m,"passkey_added") || busy(m,"platform_key") }
+
+fn take_effects(mut m: Model) -> Vec<Effect> { std.mem.replace<Vec<Effect>>(mut m.effects, []) }

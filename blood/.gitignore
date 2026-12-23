@@ -1,0 +1,7 @@
+/dist/
+/.build/
+.blood/
+__pycache__/
+*.pyc
+
+/node_modules/

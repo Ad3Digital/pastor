@@ -1,0 +1,106 @@
+/// Private desktop state. Hash logical keys so neither an origin nor a session
+/// identifier can become a path, including during recovery of older drafts.
+namespace pastor
+
+const DESK_FILE_LIMIT: u64 = 8_388_608
+const DESK_STORE_LIMIT: u64 = 1_048_576
+
+struct DeskEndpoint { port: u16, origin: str, host: str }
+
+fn desk_endpoint() -> Option<DeskEndpoint> needs { std.sys.Env } {
+    let n = std.num.parse_u64(std.sys.Env.var("PASTOR_PORT") ?? "18797") ?? 0
+    if n < 1024 || n > 65535 { return .None }
+    let port = n.to_u16()
+    let origin = std.sys.Env.var("PASTOR_ORIGIN") ?? "http://127.0.0.1:$port"
+    let host = authority(origin, port)
+    if host == "" { return .None }
+    // A native process cannot attest to an identity supplied by a TLS proxy.
+    for name in ["PASTOR_ACCESS_AUD", "PASTOR_ACCESS_TEAM", "PASTOR_TRUSTED_USER", "PASTOR_DEVICE_HEADER"] {
+        if (std.sys.Env.var(name) ?? "") != "" { return .None }
+    }
+    if (std.sys.Env.var("PASTOR_TRUSTED_USER_OPTIONAL") ?? "") == "1" { return .None }
+    .Some(DeskEndpoint { port, origin, host })
+}
+
+fn desk_nonce() -> str needs { std.sys.Random } {
+    let .Ok(bytes) = try std.sys.Random.bytes(16) else { return "" }
+    std.enc.hex_str(bytes.view_of())
+}
+
+fn desk_key(root: str, key: str) -> str {
+    let digest = std.enc.hex_32(std.crypto.sha256(key))
+    "$root/$digest"
+}
+
+priv fn desk_guard(path: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let .Ok(raw) = try std.os.lstat(path) else { return false }
+    let info = std.sys.stat_meta(raw)
+    info.kind is .Dir && (info.mode & 4095) == 448 &&
+        std.os.current_euid() == .Some(std.sys.stat_uid(raw)) && (std.sys.Fs.resolve(path) ?? "") == path
+}
+
+priv fn desk_dir(path: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if !(std.sys.Fs.exists(path) ?? true) { std.sys.Fs.create_dir_mode(path, 448) ?? () }
+    desk_guard(path)
+}
+
+fn desk_root(origin: str) -> str needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
+    let base = std.sys.Env.var("XDG_STATE_HOME") ?? ""
+    if base == "" {
+        let home = std.sys.Env.var("HOME") ?? ""
+        if home == "" { return "" }
+        base = "$home/.local/state"
+    }
+    if !base.starts_with("/") || base == "/" || base.contains("/../") || base.ends_with("/..") { return "" }
+    let path = ""
+    for part in base.split("/") {
+        if part == "" || part == "." { continue }
+        path.push("/$part")
+        if !(std.sys.Fs.exists(path) ?? true) {
+            if (try std.sys.Fs.create_dir_mode(path, 448)).is_err() { return "" }
+        }
+    }
+    let root = "$path/pastor-blood-desktop"
+    let scope = desk_key(root, origin)
+    if !desk_dir(root) || !desk_dir(scope) { return "" }
+    scope
+}
+
+fn desk_read(path: str, private: bool) -> Option<std.bytes.Bytes> needs { std.sys.Fs, std.os.Libc } {
+    let .Ok(fd) = try std.sys.Fs.open(path, .ReadNonBlockNoFollow) else { return .None }
+    defer std.sys.Fs.close_quiet(move fd)
+    let .Ok(st) = try fd.fstat() else { return .None }
+    let info = std.sys.stat_meta(st)
+    let limit = if private { DESK_STORE_LIMIT } else { DESK_FILE_LIMIT }
+    if !(info.kind is .File) || info.len == 0 || info.len > limit { return .None }
+    if private && ((info.mode & 4095) != 384 || std.sys.stat_nlink(st) != 1 ||
+        std.os.current_euid() != .Some(std.sys.stat_uid(st))) { return .None }
+    let buf = std.bytes.Bytes.with_capacity(info.len)
+    while buf.len() < info.len {
+        if (std.sys.Fs.read_at(fd, buf.len(), info.len - buf.len(), mut buf) ?? 0) == 0 { return .None }
+    }
+    .Some(move buf)
+}
+
+fn desk_load(root: str, key: str) -> str needs { std.sys.Fs, std.os.Libc } {
+    if !desk_guard(root) { return "" }
+    let .Some(bytes) = desk_read(desk_key(root, key), true) else { return "" }
+    bytes.to_str() ?? ""
+}
+
+fn desk_save(root: str, key: str, value: str) -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Random } {
+    if !desk_guard(root) || value.len() > DESK_STORE_LIMIT { return false }
+    let path = desk_key(root, key)
+    if value == "" {
+        return !(std.sys.Fs.exists(path) ?? true) || (try std.sys.Fs.remove(path)).is_ok()
+    }
+    let nonce = desk_nonce()
+    if nonce == "" { return false }
+    let tmp = "$root/.$nonce.tmp"
+    let .Ok(fd) = try std.sys.Fs.open_mode_os(std.path.OsPath.from_str(tmp), .CreateNew, 384) else { return false }
+    let ok = (try std.sys.Fs.write_all(fd, value)).is_ok()
+    let closed = (try std.sys.Fs.close(move fd)).is_ok()
+    if ok && closed && (try std.sys.Fs.rename(tmp, path)).is_ok() { return true }
+    std.sys.Fs.remove(tmp) ?? ()
+    false
+}

@@ -1,0 +1,97 @@
+/// An open window holds at most two server pages. Older ranges remain
+/// reachable by cursor, without pinning their messages or tool output in Wasm.
+namespace pastor
+
+struct PageTrail {
+    back: Vec<u64> = []
+    before: u64 = 0
+    inner: u64 = 0
+}
+
+fn reading_past(m: Model) -> bool { !m.pages.back.is_empty() }
+
+fn page_weight(h: History) -> u64 {
+    let n = 0u64
+    for e in h.events { n += e.text.len()+e.result.len() }
+    n
+}
+
+fn page_request(mut m: Model, direction: str) {
+    if m.key == "" || m.token == "" || m.paused || m.terminal || m.screen != "chat" ||
+        busy(m,"write") || busy(m,"older") { return }
+    let before = 0u64
+    if direction=="earlier" || direction=="find" {
+        if !m.history.more || m.history.offset==0 { return }
+        before = m.history.offset
+    } else if !reading_past(m) { return }
+    else if direction=="later" { before = m.pages.back[m.pages.back.len()-1] }
+    else if direction!="last" { return }
+    // A refresh might already be in flight. Its late reply cannot undo a tap.
+    forget_reads(mut m)
+    let path = "/api/pane/${m.id}?key=${m.key}"
+    if before != 0 { path.push("&before=$before") }
+    m.read_at = m.now + 1200
+    request(mut m,"older",path,"",direction)
+}
+
+fn page_arrived(mut m: Model, move batch: History, direction: str) {
+    if batch.events.is_empty() && batch.notice != "" { warning(mut m,batch.notice); return }
+    let scroll = "end"
+    if direction=="earlier" || direction=="find" {
+        let before = m.history.offset
+        if before == 0 || (batch.more && (batch.offset==0 || batch.offset>=before)) {
+            warning(mut m,"Atualize a conversa para consultar essa página.")
+            return
+        }
+        let jump = batch.events.len()
+        if direction!="find" && m.pages.inner==0 && m.history.events.len()+jump<=160 &&
+            page_weight(batch)+page_weight(m.history)<=1_310_720 {
+            for e in m.history.events { batch.events.push(e.clone()) }
+            for k in 0..m.expanded_tools.len() { m.expanded_tools[k]+=jump }
+            if m.open_tool != "" {
+                let i = std.num.parse_u64(m.open_tool) ?? 0
+                m.open_tool = "${i+jump}"
+            }
+            m.pages.inner=before
+            batch.truncated=batch.truncated || m.history.truncated
+            scroll="anchor"
+        } else {
+            m.pages.back.push(m.pages.before)
+            if m.pages.inner!=0 { m.pages.back.push(m.pages.inner) }
+            m.pages.before=before
+            m.pages.inner=0
+            m.open_tool=""
+            m.expanded_tools.clear()
+        }
+        batch.usage=m.history.usage.clone()
+        batch.topic=m.history.topic.clone()
+    } else {
+        if !reading_past(m) { return }
+        if direction=="last" {
+            m.pages=PageTrail {}
+            m.keep_latest=true
+        } else {
+            m.pages.before=m.pages.back.pop() ?? 0
+            m.pages.inner=0
+            scroll="start"
+        }
+        m.open_tool=""
+        m.expanded_tools.clear()
+        if !reading_past(m) {
+            // Always take a fresh tip on return. Background polls may have
+            // moved the stamp while we were reading the archived pages.
+            m.feed.stamp=""
+            m.read_at=0
+        }
+    }
+    m.history=move batch
+    m.highlight=""
+    push(mut m,Effect {kind:"scroll",value:scroll})
+    if direction=="find" { find_next_batch(mut m) }
+}
+
+fn latest(mut m: Model) {
+    if !m.terminal && reading_past(m) { page_request(mut m,"last"); return }
+    m.keep_latest=true
+    push(mut m,Effect {kind:"scroll",value:"end"})
+}

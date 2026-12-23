@@ -1,0 +1,21 @@
+[Unit]
+Description=Pastor Blood · @TITLE@
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=@RELEASE@
+EnvironmentFile=%h/.config/pastor-blood-native/@SCOPE@.env
+Environment=HC_SOCKET=%t/herdr-core/default.sock
+ExecStart=@RELEASE@/dist/pastor serve
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=%h/.local/state/pastor-blood-native/@SCOPE@
+UMask=0077
+LimitCORE=0
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,77 @@
+/// A picker owns one child and is bound to the conversation that opened it.
+namespace pastor
+
+struct DeskFile {
+    id: str = ""
+    bytes: std.bytes.Bytes = std.bytes.Bytes.new()
+}
+
+struct DeskPicker {
+    key: str
+    child: std.sys.IoChild
+}
+
+fn desk_cancel_picker(move item: DeskPicker) needs { std.sys.Process } {
+    let DeskPicker {child, ..} = move item
+    std.sys.IoChild.abort(move child)
+}
+
+fn desk_picker(key: str) -> Option<DeskPicker> needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if key == "" { return .None }
+    let zenity = std.sys.Fs.exists("/usr/bin/zenity") ?? false
+    let cmd = std.sys.command(if zenity { "/usr/bin/zenity" } else { "/usr/bin/kdialog" })
+    if zenity {
+        cmd.args = ["--file-selection", "--title=Anexar arquivo ao Pastor"]
+    } else {
+        cmd.args = ["--getopenfilename", ".", "*", "--title", "Anexar arquivo ao Pastor"]
+    }
+    cmd.timeout_ns = 900_000_000_000
+    // Expose only the desktop session settings required by the system dialog.
+    let vars: Vec<str> = ["PATH=/usr/bin:/bin"]
+    for name in ["HOME", "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "XDG_SESSION_TYPE",
+        "XDG_CURRENT_DESKTOP", "XDG_DATA_DIRS", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "DBUS_SESSION_BUS_ADDRESS",
+        "LANG", "LC_ALL", "LC_CTYPE"] {
+        if std.sys.Env.var(name) is .Some(value) { vars.push("$name=$value") }
+    }
+    cmd.env = .Some(move vars)
+    let .Ok(child) = try std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) else { return .None }
+    child.close_stdin()
+    .Some(DeskPicker {key:key.clone(), child:move child})
+}
+
+fn desk_chosen(mut file: DeskFile, stdout: str) -> Signal needs { std.sys.Fs, std.os.Libc, std.sys.Random } {
+    let error = Signal {kind:"error",value:"Escolha um arquivo local de até 8 MiB."}
+    if !stdout.starts_with("/") || stdout.len() > 4096 { return error }
+    let end = if stdout.ends_with("\n") { stdout.len() - 1 } else { stdout.len() }
+    let path = stdout[..end]
+    if path.contains("\n") || path.contains("\r") || path.contains("\x00") || path.contains("�") { return error }
+    let .Ok(name) = try std.path.file_name(path) else { return error }
+    let .Some(bytes) = desk_read(path, false) else { return error }
+    let id = desk_nonce()
+    if id == "" { return error }
+    file = DeskFile {id:id.clone(),bytes:move bytes}
+    Signal {kind:"selected",name:id,value:name.clone()}
+}
+
+fn desk_poll_picker(mut picker: Vec<DeskPicker>, key: str, mut file: DeskFile) -> Option<Signal>
+    needs { std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Random } {
+    let item = picker.pop_linear() ?? return .None
+    let DeskPicker { key: for_key, child } = move item
+    if key == "" || key != for_key { std.sys.IoChild.abort(move child); return .None }
+    let error = Signal {kind:"error",value:"Não foi possível abrir o seletor de arquivos."}
+    match (try child.wait_within(0)) {
+        .Ok(.None) => {
+            picker.push_linear(DeskPicker {key:for_key, child:move child})
+            .None
+        }
+        .Ok(.Some(_)) => {
+            let .Ok(out) = try std.sys.IoChild.close(move child) else { return .Some(error) }
+            match out.status {
+                .Code {code:0} => .Some(desk_chosen(mut file, out.stdout))
+                .Code {code:1} => .None
+                _ => .Some(error)
+            }
+        }
+        .Err(_) => { std.sys.IoChild.abort(move child); .Some(error) }
+    }
+}

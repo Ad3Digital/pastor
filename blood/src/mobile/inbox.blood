@@ -1,0 +1,82 @@
+namespace pastor
+
+fn home_top(m: Model) -> str {
+    let label = "${icon("stack")}<span>${html(m.inbox.station)}</span>"
+    let station = if m.inbox.directory.stations.is_empty() { "<span class=machine>$label</span>" }
+        else { button("station","","Trocar de estação","$label${icon("down")}","machine swap") }
+    let alerts = small("waiting","Ver pendências","bell")
+    let settings = small("settings","Opções","settings","tap round")
+    "<header class='top home'><div class=brand>${mark(m.blue)}</div>$station$alerts$settings</header>${upgrade_notice(m)}${stats(m,true)}"
+}
+
+fn dock(m: Model) -> str {
+    let chats = button("inbox","","Conversas","${icon("chat")}<span>Conversas</span>",if m.screen == "inbox" { "dock-button active" } else { "dock-button" })
+    let spaces = button("spaces","","Espaços","${icon("spaces")}<span>Espaços</span>",if m.screen == "spaces" { "dock-button active" } else { "dock-button" })
+    let files = button("files","","Arquivos","${icon("files")}<span>Arquivos</span>",if m.screen == "files" { "dock-button active" } else { "dock-button" },!m.inbox.writable)
+    let new = text_button("new","","Novo","primary","new",!m.inbox.writable)
+    "<nav class=dock aria-label='Navegação'>$chats$spaces$files$new</nav>"
+}
+
+fn channel_row(m: Model, ch: Channel, files: bool) -> str {
+    let title = channel_name(m,ch)
+    let project = if ch.project == "" { ch.group.clone() } else { ch.project.clone() }
+    let sub = if ch.agent == "shell" { html(project) } else { "<b>${html(harness_name(ch.agent))}</b> · ${html(project)}" }
+    let status = if ch.agent == "shell" { "" } else { dot_state(ch.status) }
+    let info = "<span class=blurb><strong>${html(title)}</strong><small>$sub</small></span>"
+    let row = button(if files { "files_project" } else { "open" },ch.id,title,"${logo(ch.agent)}$info$status","row-body")
+    let more = if files { "" } else { small("menu","Opções de $title","more","tap muted",ch.id) }
+    let cls = if ch.status == "waiting" { "room required" } else { "room" }
+    "<div class='$cls' data-key='session-${ch.key}'>$row$more</div>"
+}
+
+fn category(ch: Channel) -> str {
+    if ch.agent == "shell" { return "Terminais" }
+    if ch.status == "waiting" { "Precisa de você" } else if ch.status == "working" { "Trabalhando" } else { "Recentes" }
+}
+
+fn inbox_rows(m: Model, groups: bool, files: bool) -> str {
+    let headings: Vec<str> = if groups { [] } else { ["Precisa de você","Trabalhando","Recentes","Terminais"] }
+    let rows: Map<str,Vec<u64>> = Map.new()
+    for i in 0..m.inbox.channels.len() {
+        let ch = m.inbox.channels[i]
+        if m.waiting && ch.status != "waiting" { continue }
+        if m.query != "" && !word_find("${channel_name(m,ch)} ${ch.project} ${ch.group} ${harness_name(ch.agent)} ${ch.topic}",m.query) { continue }
+        let group = if groups { ch.group.clone() } else { category(ch) }
+        if groups && !rows.contains(group) { headings.push(group.clone()) }
+        let values = rows.remove(group) ?? []
+        values.push(i)
+        rows.insert(group.clone(),move values)
+    }
+    let body = ""
+    for name in headings {
+        let .Some(ids) = rows.remove(name) else { continue }
+        body.push("<h2 class=group>${html(name)} <span>(${ids.len()})</span></h2><div class=cards>")
+        for id in ids { body.push(channel_row(m,m.inbox.channels[id],files)) }
+        body.push("</div>")
+    }
+    if body != "" { return body }
+    if m.query != "" { return empty_note("Nada encontrado","Tente outro nome ou projeto.","find") }
+    if m.waiting { return empty_note("Tudo em dia","Nenhum agente aguarda sua resposta.","check") }
+    if !m.online { return empty_note("Computador indisponível","Confira o Tailscale e o Herdr no computador.","refresh") }
+    empty_note("Sem conversas abertas","Toque em Novo para iniciar um agente.","chat")
+}
+
+fn inbox_view(m: Model) -> str {
+    let groups = m.screen == "spaces"
+    let name = if groups { "Espaços" } else { "Conversas" }
+    let glyph = if groups { "spaces" } else { "chat" }
+    let waiting = text_button("waiting","",if m.waiting { "Todas" } else { "Pendentes" },if m.waiting { "filter active" } else { "filter" },"filter")
+    let title = "<div class=section-title><h1>${icon(glyph)}$name</h1>$waiting</div>"
+    let query = search_field("query",m.query,"Buscar conversa ou projeto")
+    let rows = inbox_rows(m,groups,false)
+    let section = scrollable("$title$query$rows",m.screen,"rooms")
+    "${home_top(m)}$section${dock(m)}"
+}
+
+fn pairing_view(m: Model) -> str {
+    let code = field("code",m.code,"Código de pareamento")
+    let label = field("label",m.label,"Nome do aparelho")
+    let action = text_button("pair","",if locked(m) { "Conectando…" } else { "Conectar" },"primary large","chevron",locked(m))
+    let passkey = if m.webauthn { text_button("passkey","login","Entrar com chave de acesso","line","check",locked(m)) } else { "" }
+    "<div class=pair><section class=login><div class=brand>${mark(m.blue)}</div><h1>Conectar aparelho</h1><p>Rode <code>${pairing_command(m.scope)}</code> no computador e informe o código de oito caracteres.</p><label>Código$code</label><label>Nome$label</label>$action<small>O código vale por 10 minutos e só pode ser usado uma vez.</small>$passkey</section></div>"
+}

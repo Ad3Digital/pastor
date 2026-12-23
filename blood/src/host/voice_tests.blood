@@ -1,0 +1,72 @@
+namespace pastor
+
+test "voice protocol only accepts the fixed call segment and a bounded audio offer" {
+    assert(call_segment("/v1/live/rtc_Test-A_b?key=unused")=="rtc_Test-A_b")
+    assert(call_segment("rtc_")=="")
+    assert(call_segment("https://x.test/rtc_%2Fauth")=="")
+    assert(call_segment("/v1/live/rtc_.unsafe")=="")
+    let raw = "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=fingerprint:sha-256 example\r\n"
+    assert(voice_sdp(raw))
+    assert(!voice_sdp("$raw\r\nm=video 9\r\n"))
+    assert(!voice_sdp(raw.replace("m=audio","m=application")))
+    let chunks=voice_context("del_ABC",std.text.join(["Á","🌿","ção","🩸"]," Exemplo. "))
+    assert(chunks.len()==1)
+    let frame=std.json.Cursor.new(chunks[0])
+    assert(val(frame,"delegation_item_id")=="del_ABC" && val(frame,"type")=="delegation.context.append")
+    assert(log_valid(frame))
+    assert(voice_context("invalido/","abc").is_empty())
+}
+
+test "a voice approval is scoped to this phone, tab, call and single pending utterance" {
+    let start = VoiceCommand {op:"offer",id:"t7",key:"key",nonce:"0123456789abcdab0123456789abcd",
+        offer:"v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=fingerprint:test\r\n"}
+    let calls=Calls {}
+    assert(voice_control(mut calls,start,"one",10) is .Err(_))
+    start.consent=true
+    assert(voice_control(mut calls,start,"one",10) is .Ok(reply) && reply.phase=="offer")
+    assert(voice_control(mut calls,start,"other",11) is .Err(_))
+    start.op="ready"
+    assert(voice_control(mut calls,start,"one",12) is .Err(_))
+    calls.phone.state.phase="answer"
+    calls.phone.state.sdp="already used"
+    assert(voice_control(mut calls,start,"other",13) is .Err(_))
+    assert(voice_control(mut calls,start,"one",14) is .Ok(linked) && linked.sdp=="")
+    calls.phone.state.phase="listening"
+    let json = r#"{"type":"delegation.created","item":{"type":"delegation","id":"request-a","target":"client","content":[{"type":"input_text","text":"Mensagem"}]}}"#
+    voice_receive(mut calls.phone,json.replace("request-a","one").replace("Mensagem","/clear"))
+    assert(calls.phone.state.item=="")
+    voice_receive(mut calls.phone,json.replace("client","other"))
+    assert(calls.phone.state.item=="")
+    voice_receive(mut calls.phone,json)
+    assert(calls.phone.state.phase=="confirm" && calls.phone.state.prompt=="Mensagem")
+    start.op="send"
+    start.item="other"
+    assert(voice_control(mut calls,start,"one",16) is .Err(_))
+    start.item="request-a"
+    start.key="other"
+    assert(voice_control(mut calls,start,"one",17) is .Err(_))
+    start.key="key"
+    start.consent=false
+    assert(voice_control(mut calls,start,"one",18) is .Err(_))
+    start.consent=true
+    assert(voice_control(mut calls,start,"one",19) is .Ok(ok) && ok.prompt=="Mensagem")
+    voice_receive(mut calls.phone,json)
+    assert(voice_control(mut calls,start,"one",20) is .Err(_))
+    start.op="pulse"
+    assert(voice_control(mut calls,start,"one",20+LIVE_TIMEOUT) is .Err(_))
+    assert(calls.phone.nonce=="")
+}
+
+test "voice returns only the public final answer for a matching confirmed question and turn" {
+    let w = VoiceTurn {text:"Olá"}
+    let started = r#"{"type":"event_msg","payload":{"type":"task_started","turn_id":"a"}}"#
+    let user = r#"{"type":"event_msg","payload":{"type":"user_message","message":"Olá"}}"#
+    let complete = r#"{"type":"event_msg","payload":{"type":"task_complete","turn_id":"a","last_agent_message":"Feito"}}"#
+    assert(voice_turn_line(mut w,complete)==NO_VOICE_RESULT)
+    assert(voice_turn_line(mut w,started)=="")
+    assert(voice_turn_line(mut w,user.replace("Olá","Outra"))==NO_VOICE_RESULT)
+    assert(voice_turn_line(mut w,user)=="")
+    assert(voice_turn_line(mut w,complete.replace("\"a\"","\"b\""))==NO_VOICE_RESULT)
+    assert(voice_turn_line(mut w,complete.replace("Feito","<think>oculto</think>"))!="<think>oculto</think>")
+    assert(voice_turn_line(mut w,complete)=="Feito")
+}

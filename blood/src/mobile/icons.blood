@@ -1,0 +1,62 @@
+namespace pastor
+
+fn symbol_path(name: str) -> str {
+    match name {
+        "back" => "M15 5 8 12l7 7"
+        "chevron" => "m9 5 7 7-7 7"
+        "down" => "m5 9 7 7 7-7"
+        "up" => "m5 15 7-7 7 7"
+        "send" => "m21 3-6 18-4-8-8-4 18-6Z M11 13 21 3"
+        "chat" => "M20.8 12a8.8 8.8 0 0 1-12.4 8L3 21l1.1-5A8.8 8.8 0 1 1 20.8 12Z"
+        "spaces" => "M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6Zm5 5v5m4-5v3m4-3v5"
+        "folder" => "M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6Z"
+        "files" => "M5 4v13a2 2 0 0 0 2 2h3M5 6h5m-5 6h5M14 6h6m-6 6h4m-4 7h6"
+        "file" => "M6 3h8l5 5v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1ZM14 3v5h5M9 12h6m-6 4h4"
+        "read" => "M12 20H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h8l5 5v3M14 3v5h5M17.5 15a3 3 0 1 1-6 0 3 3 0 1 1 6 0Zm-.6 2 4 4"
+        "edit" => "M10 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5M9 15l1-4L18 3a2.1 2.1 0 0 1 3 3l-8 8-4 1Zm7-10 3 3"
+        "new" => "M12 4v16M4 12h16"
+        "close" => "M6 6l12 12M6 18 18 6"
+        "check" => "m4 12 5 5 11-11"
+        "filter" => "M3 5h18M6 11h12m-9 6h6"
+        "find" => "M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 1 1 13 0ZM15 15l6 6"
+        "bell" => "M6 9a6 6 0 1 1 12 0c0 4 1 6 3 8H3c2-2 3-4 3-8Zm4 11a2.4 2.4 0 0 0 4 0"
+        "settings" => "m14 3 1 2 2 1 2-.5 2 3-1.5 2v3l1.5 2-2 3-2-.5-2 1-1 2h-4l-1-2-2-1-2 .5-2-3 1.5-2v-3l-1.5-2 2-3 2 .5 2-1 1-2ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z"
+        "meter" => "M2 12h4l3-9 5 18 3-9h5"
+        "mute" => "M3 3l18 18M9 5a3 3 0 0 1 6 0v6m-6-2v2a3 3 0 0 0 4 3M5 10a7 7 0 0 0 12 5M19 10v1M12 18v4M8 22h8"
+        "mic" => "M9 5a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0ZM5 10v1a7 7 0 0 0 14 0v-1M12 18v4M8 22h8"
+        "phone" => "M5 3h3l2 5-2 2a12 12 0 0 0 6 6l2-2 5 2v3a2 2 0 0 1-2 2C11 21 3 13 3 5a2 2 0 0 1 2-2Z"
+        "terminal" => "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm2 5 3 3-3 3m6 0h4"
+        "tabs" => "M8 3h11a2 2 0 0 1 2 2v11M5 7h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z"
+        "quick" => "M13 2 4 14h7l-1 8 10-13h-8l1-7Z"
+        "attach" => "m20 11-8.3 8.3a5.5 5.5 0 0 1-7.8-7.8l9.2-9.2a4 4 0 0 1 5.6 5.6l-9 9a2 2 0 1 1-2.8-2.8l8.5-8.5"
+        "trash" => "M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15m-8 4v7m4-7v7"
+        "clock" => "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 7v5l3 2"
+        "refresh" => "M20 5v5h-5m-11 9v-5h5M5 9a8 8 0 0 1 15 1M4 14a8 8 0 0 0 15 1"
+        "device" => "M7 2h10a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1Zm4 17h2"
+        "stack" => "m12 3 10 5-10 5L2 8l10-5Zm-10 9 10 5 10-5M2 16l10 5 10-5"
+        "diff" => "M6 7v10M9 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0Zm0 14a3 3 0 1 1-6 0 3 3 0 1 1 6 0Zm12-7a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM6 9c0 4 8 3 9 3"
+        "status" => "M4 19v-6m5 6V5m6 14V9m5 10V3"
+        "compact" => "M9 3v6H3m12 12v-6h6M3 3l6 6m6 6 6 6"
+        "copy" => "M9 8h10a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2Zm-6 7V5a2 2 0 0 1 2-2h10"
+        "more" => "M4 12h.1m7.9 0h.1m7.9 0h.1"
+        "dots" => "M12 4v.1m0 7.9v.1m0 7.9v.1"
+        _ => "M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0Z"
+    }
+}
+
+fn icon(name: str) -> str {
+    if name == "" { return "" }
+    let weight = if name == "more" || name == "dots" { "3.2" } else { "1.8" }
+    let d = symbol_path(name)
+    "<svg class=ico viewBox='0 0 24 24' fill=none stroke=currentColor stroke-width='$weight' stroke-linecap=round stroke-linejoin=round aria-hidden=true><path d='$d'/></svg>"
+}
+
+fn logo(agent: str) -> str {
+    let src = match agent {
+        "agy" | "antigravity" => "antigravity"
+        "codex" | "claude" | "opencode" | "pi" => agent.clone()
+        _ => ""
+    }
+    if src != "" { return "<img class=logo src='/$src.svg' width=36 height=36 alt=''>" }
+    "<span class='logo simple'>${icon("terminal")}</span>"
+}

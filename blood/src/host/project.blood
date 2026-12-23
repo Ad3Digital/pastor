@@ -1,0 +1,26 @@
+namespace pastor
+
+fn browse_project(mut m: Memory, query: str) -> Reply
+    needs { std.os.Libc, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Clock, std.sys.Fs, SystemCrypto, HcSqlite, std.sys.Process } {
+    let id = query_value(query, "id")
+    let key = query_value(query, "key")
+    let pane = match active_pane(mut m, id, key, true) {
+        .Ok(p) => p
+        .Err(msg) => return rejected(409, msg)
+    }
+    let path = query_value(query, "path")
+    let kind = query_value(query, "kind")
+    if kind == "file" || kind == "diff" {
+        let doc = if kind == "file" { tree_file(pane, path) } else { tree_diff(pane, path) }
+        return match doc {
+            .Ok(page) => json_reply(page)
+            .Err(problem) => rejected(403, problem)
+        }
+    }
+    if kind != "list" && kind != "changes" { return rejected(400, "Visão desconhecida.") }
+    let result = if kind == "list" { tree_list(pane, path) } else { tree_changes(pane) }
+    match result {
+        .Ok(page) => json_reply(page)
+        .Err(problem) => rejected(403, problem)
+    }
+}

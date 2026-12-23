@@ -1,0 +1,158 @@
+namespace pastor
+
+fn synchronized_screen(key: str, grid: str, expected: str) -> bool needs { SystemCrypto } {
+    expected.len() == 64 && fresh_grid(key, grid) == expected
+}
+
+fn launch(mut m: Memory, c: Config, a: Action) -> Reply
+    needs { std.os.Libc, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Clock, std.sys.Fs, SystemCrypto, HcSqlite } {
+    let agent = a.launcher
+    let choices = launcher_choices()
+    if !known_launcher(choices,agent) { return rejected(400,"Este agente não está instalado.") }
+    let target = Program {agent:agent.clone()}
+    let title = harness_name(agent)
+    if a.profile != "" {
+        let d = load_directory(c,choices)
+        let .Some(pick) = profile_choice(d.profiles,a.profile) else { return rejected(409,"O perfil mudou. Atualize a lista.") }
+        if pick.agent != agent { return rejected(409,"O perfil é de outro agente.") }
+        target.model = pick.model.clone()
+        title = pick.title.clone()
+    }
+    if agent != "shell" {
+        let .Some(path) = std.sys.which(agent,.BinaryOnly) else { return rejected(409,"Este agente foi removido.") }
+        target.path = path.clone()
+    }
+    let label = if a.value.trim() == "" { title } else { a.value.trim() }
+    if !valid_label(label) { return rejected(400, "Escolha um nome curto para a aba.") }
+    let opened = if a.id == "" {
+        hc_create(env("HOME"), label, target)
+    } else {
+        let parent = match active_pane(mut m, a.id, a.key, true) {
+            .Ok(p) => p
+            .Err(msg) => return rejected(409, msg)
+        }
+        hc_create_tab(parent.space, parent.cwd, label, target)
+    }
+    m.refreshed = 0
+    let created = match opened {
+        .Ok(p) => p
+        .Err(msg) => return rejected(409, msg)
+    }
+    json_reply(Receipt { id: created.id.clone(), born: created.born, changed: true })
+}
+
+// OpenCode may select a fallback when a provider is unavailable. The model
+// ID in the launch profile and the display name in the terminal need not be
+// equal. Compare them visibly, binding consent to the exact on-screen menu.
+fn check_launch(m: Memory,p: Pane) -> bool {
+    p.agent=="opencode" && p.requested!="" && (p.born==0 || (m.checked_launch.get(p.id) ?? 0) != p.born)
+}
+
+fn valid_message(input: str) -> bool {
+    if input.len() > 65_536 || input.trim() == "" { return false }
+    for c in input.chars() {
+        if (c < 32 && c != 10 && c != 9 && c != 13) || (c >= 127 && c <= 159) { return false }
+    }
+    true
+}
+
+fn ack(sent: Result<bool, str>) -> Reply {
+    match sent {
+        .Ok(done) => if done { success() } else { rejected(409, "Operação não confirmada.") }
+        .Err(msg) => rejected(409, msg)
+    }
+}
+
+fn checked_key(input: str) -> bool {
+    match input {
+        "Escape" | "Enter" | "Tab" | "shift+Tab" | "Backspace" | "Up" | "Down" |
+        "Left" | "Right" | "PageUp" | "PageDown" | "Home" | "End" | "ctrl+c" | "ctrl+d" |
+        "ctrl+l" | "ctrl+o" | "ctrl+r" | "ctrl+z" => true
+        _ => false
+    }
+}
+
+fn perform(mut m: Memory, c: Config, viewer: str, a: Action) -> Reply
+    needs { std.os.Libc, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Clock, std.sys.Fs, SystemCrypto, HcSqlite } {
+    if !begin_action(mut m, viewer, a.nonce) { return rejected(409, "Ação repetida ou inválida. Confira o resultado.") }
+    defer { m.refreshed = 0 }
+    if a.op == "launch" { return launch(mut m, c, a) }
+    let pane = match active_pane(mut m, a.id, a.key, true) {
+        .Ok(p) => p
+        .Err(msg) => return rejected(409, msg)
+    }
+    let drafts = HcDrafts {}
+    if a.op == "tab" {
+        if pane.agent != "opencode" { return rejected(400, "Sem abas do OpenCode.") }
+        return ack(hc_select_tab(mut drafts, a.id, a.value))
+    }
+    if a.op == "close" {
+        if !a.confirm { return rejected(400, "Confirme o encerramento desta sessão.") }
+        return ack(hc_close(mut drafts, a.id))
+    }
+    let grid = match hc_read_ansi(pane.id, 0) {
+        .Ok(display) => display
+        .Err(msg) => return rejected(409, msg)
+    }
+    if a.op == "control" { return apply_control(mut m, pane, grid, a) }
+    if a.op == "send" && is_models(a.value) && a.file == "" {
+        let command = a.clone()
+        command.control = Control { action: "models" }
+        return apply_control(mut m, pane, grid, command)
+    }
+    if pane.agent == "opencode" && pane.session == "" && room_key(pane) != a.key {
+        return rejected(409, "Confirme a aba antes de escrever.")
+    }
+    let same = synchronized_screen(a.key, grid, a.expected)
+    if a.op == "key" {
+        if !same { return rejected(409, "A tela mudou. Confira antes de enviar a tecla.") }
+        if !checked_key(a.value) { return rejected(400, "Atalho indisponível.") }
+        if !a.confirm && (a.value == "Enter" || a.value == "ctrl+c" || a.value == "ctrl+d") {
+            return rejected(400, "Confirme a tecla.")
+        }
+        return ack(hc_keys(mut drafts, pane.id, [a.value.clone()]))
+    }
+    if a.op == "send" || a.op == "terminal" {
+        if a.op == "terminal" {
+            if !a.confirm || !same { return rejected(409, "Confira o terminal antes de enviar.") }
+        } else {
+            if pane.agent == "shell" || a.expected.len() != 64 || !can_submit(pane.agent, grid) {
+                return rejected(409, "O agente tem um menu ou texto aberto. Seu rascunho foi preservado.")
+            }
+            if check_launch(m,pane) && (!a.confirm || !same) {
+                return rejected(409,"Confira o modelo em uso no OpenCode antes de enviar.")
+            }
+            if is_models(a.value) {
+                return rejected(409, "Use o seletor de modelos para preservar seu rascunho.")
+            }
+        }
+        let content = a.value.replace("\r\n", "\n").replace("\r", "\n")
+        if a.file != "" {
+            if a.op != "send" { return rejected(400, "Anexe em uma conversa.") }
+            let path = upload_path(c, viewer, a.key, a.file)
+            if path == "" { return rejected(400, "O anexo não pertence a esta conversa.") }
+            content = if content.trim() == "" { path } else { "$content\n$path" }
+        }
+        if !valid_message(content) { return rejected(400, "Mensagem vazia, longa demais ou com caracteres de controle.") }
+        let sent=hc_send(mut drafts,pane.id,content,true)
+        if a.op=="send" && check_launch(m,pane) && sent is .Ok(true) {
+            if m.checked_launch.len()>=256 { m.checked_launch.clear() }
+            m.checked_launch.insert(pane.id.clone(),pane.born)
+        }
+        // A blank OpenCode pane gains its permanent session key on the first
+        // submission. Tell the client to refresh the list before reading it.
+        if a.op=="send" && pane.agent=="opencode" && pane.session=="" && sent is .Ok(true) {
+            m.refreshed=0
+            return json_reply(Receipt {changed:true})
+        }
+        return ack(sent)
+    }
+    rejected(400, "Ação indisponível.")
+}
+
+test "control characters and implicit terminal shortcuts are refused" {
+    assert(valid_message("olá\n\nsegunda linha"))
+    assert(!valid_message("\x1b[1~") && !valid_message("  "))
+    assert(checked_key("Escape") && !checked_key("alt+F4"))
+    assert(is_models(" /MoDeLs \n") && !is_models("/models extra"))
+}

@@ -1,0 +1,47 @@
+namespace pastor
+
+fn files_view(m: Model) -> str {
+    if m.id == "" {
+        let head = top_title("Arquivos","Escolha o projeto","files")
+        let list = scrollable(inbox_rows(m,true,true),"file-projects","rooms")
+        return "$head${upgrade_notice(m)}$list${dock(m)}"
+    }
+    let .Some(ch) = current(m) else { return inbox_view(m) }
+    let changes = text_button("changes","",if m.changes { "Arquivos" } else { "Alterações" },"tag",if m.changes { "folder" } else { "diff" })
+    let header = top_title(if m.changes { "Alterações" } else { "Arquivos" },ch.project,"",changes)
+    let rows = ""
+    if m.folder != "" {
+        rows.push(text_button("up","",m.folder,"line","back"))
+    }
+    if busy(m,"tree") { rows.push("<p class=notice>Carregando…</p>") }
+    else {
+        if m.files.note != "" { rows.push("<p class=notice>${html(m.files.note)}</p>") }
+        for entry in m.files.items {
+            let op = if entry.dir { "folder" } else { "document" }
+            let name = if m.changes { entry.path.clone() } else { entry.name.clone() }
+            let status = if m.changes { entry.status.clone() } else if entry.dir { "" }
+                else if entry.size >= 1024 { "${entry.size / 1024} KB" } else { "${entry.size} B" }
+            rows.push(line_button(op,entry.path,name,if entry.dir { "folder" } else { "file" },status))
+        }
+        if m.files.items.is_empty() && m.files.note == "" {
+            rows.push(empty_note(if m.changes { "Nenhuma mudança" } else { "Pasta vazia" }, "","folder"))
+        }
+        if m.files.truncated { rows.push("<p class=notice>Lista parcial. Entre em uma subpasta.</p>") }
+    }
+    let page = scrollable(rows,"files-${m.folder}-${m.changes}","file-list")
+    "$header${upgrade_notice(m)}$page${dock(m)}"
+}
+
+fn document_panel(m: Model) -> str {
+    let text = m.doc.text
+    let out = ""
+    if m.doc.note != "" { out.push("<p class=notice>${html(m.doc.note)}</p>") }
+    if m.doc.language == "markdown" {
+        out.push("<div class=rich>${rich_text(text)}</div>")
+    } else {
+        let data = if text.len() > 196608 { html(text) } else { rich_code(text,m.doc.language) }
+        out.push("<pre class=source><code>$data</code></pre>")
+    }
+    if m.doc.truncated { out.push("<p class=notice>Prévia parcial</p>") }
+    out
+}

@@ -1,0 +1,82 @@
+namespace pastor
+
+struct Reply {
+    code: u16 = 200
+    kind: str = "application/json; charset=utf-8"
+    body: std.bytes.Bytes = std.bytes.Bytes.new()
+    gzip: bool = false
+}
+
+fn response(code: u16, content: str) -> Reply {
+    let out = Reply { code }
+    out.body.push_str(content)
+    move out
+}
+
+fn json_reply<T: std.Json>(data: T) -> Reply { response(200, std.json.encode(data)) }
+
+fn rejected(code: u16, text: str) -> Reply {
+    response(code, "{\"error\":${std.json.encode(text)}}")
+}
+
+fn success() -> Reply { response(200, "{\"ok\":true}") }
+
+fn write_response(mut tx: std.bytes.Bytes, date: [u8], close: bool, head: bool, build: str, reply: Reply) {
+    let r = http.begin_response(mut tx, reply.code, date)
+    let _ = r.header(mut tx, "Content-Type", reply.kind)
+    let _ = r.header(mut tx, "Content-Length", "${reply.body.len()}")
+    let _ = r.header(mut tx, "X-Pastor-Build", build)
+    r.header_lines(mut tx, "Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nCross-Origin-Resource-Policy: same-origin\r\nPermissions-Policy: geolocation=(), microphone=(self), camera=(self)\r\n")
+    let _ = r.header(mut tx, "Content-Security-Policy", "default-src 'none'; connect-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; font-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'")
+    if reply.code == 308 { r.header_lines(mut tx, "Location: /native/\r\n") }
+    if reply.gzip { r.header_lines(mut tx, "Content-Encoding: gzip\r\nVary: Accept-Encoding\r\n") }
+    if reply.code == 503 { r.header_lines(mut tx, "Retry-After: 5\r\n") }
+    if close { r.header_lines(mut tx, "Connection: close\r\n") }
+    r.finish_headers(mut tx)
+    if !head { tx.push_bytes(reply.body.view_of()) }
+}
+
+fn get_static(c: Config, uri: str, compress: bool) -> Reply needs { std.sys.Fs } {
+    if uri == "/native" || uri == "/blood/" || uri == "/blood" { return response(308,"") }
+    if uri == "/build-info.json" {
+        let native = (std.sys.Fs.exists("${c.assets}/native/surface.wasm") ?? false) &&
+            (std.sys.Fs.exists("${c.assets}/native/index.html") ?? false)
+        let scope = match c.scope { "main" | "next" | "desktop" => c.scope.clone(), _ => "" }
+        return response(200,"{\"id\":${std.json.encode(c.build)},\"native\":$native,\"scope\":${std.json.encode(scope)}}")
+    }
+    let path = if uri=="/apple-touch-icon.png" || uri=="/apple-touch-icon-precomposed.png" { "/icon-180.png" }
+        else if uri=="/favicon.svg" { "/mark.svg" }
+        else if uri == "/native/" { "/native/index.html" } else if uri == "/" || uri.starts_with("/pane/") || uri.starts_with("/space/") ||
+        uri == "/settings" || uri == "/new" || uri == "/conversas" { "/index.html" } else { uri.clone() }
+    let kind = match path {
+        "/native/surface.wasm" => "application/wasm"
+        "/native/surface.css" => "text/css; charset=utf-8"
+        "/native/ui.wgsl" => "text/plain; charset=utf-8"
+        "/native/platform.js" | "/native/abi.js" | "/native/editor.js" | "/native/host.js" |
+        "/native/render.js" | "/native/trap.js" | "/native/window.js" => "text/javascript; charset=utf-8"
+        "/native/index.html" | "/index.html" => "text/html; charset=utf-8"
+        "/pastor.wasm" => "application/wasm"
+        "/manifest.webmanifest" => "application/manifest+json"
+        "/shell.css" => "text/css; charset=utf-8"
+        "/media.js" | "/platform.js" => "text/javascript; charset=utf-8"
+        "/sw.js" => "text/javascript; charset=utf-8"
+        "/geist.woff2" => "font/woff2"
+        "/pi.svg" => "image/svg+xml"
+        "/mark-blue.svg" => "image/svg+xml"
+        "/mark.svg" => "image/svg+xml"
+        "/codex.svg" => "image/svg+xml"
+        "/opencode.svg" => "image/svg+xml"
+        "/antigravity.svg" => "image/svg+xml"
+        "/claude.svg" => "image/svg+xml"
+        "/icon-180.png" => "image/png"
+        "/icon-192.png" => "image/png"
+        "/icon-512.png" => "image/png"
+        _ => ""
+    }
+    if kind == "" { return rejected(404, "Página não encontrada.") }
+    let filename = "${c.assets}$path"
+    let gz = compress && (path == "/pastor.wasm" || path == "/native/surface.wasm") && (std.sys.Fs.exists("$filename.gz") ?? false)
+    let target = if gz { "$filename.gz" } else { filename.clone() }
+    let .Ok(data) = try bounded_file(target, 20_971_520) else { return rejected(404, "Arquivo indisponível.") }
+    Reply { body: move data, kind, gzip: gz }
+}

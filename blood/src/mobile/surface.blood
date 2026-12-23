@@ -1,0 +1,49 @@
+/// Minimal, zero-import platform ABI. The browser only transfers UTF-8, runs
+/// the indicated OS operations and presents the resulting semantic document.
+namespace pastor
+
+struct Instance {
+    model: Model = Model {}
+    result: str = ""
+}
+
+@derive(std.Json)
+struct Frame {
+    markup: str = ""
+    effects: Vec<Effect>
+}
+
+@export("pastor_open")
+pub fn pastor_open() -> u64 { std.hot.box_new<Instance>(Instance {}) }
+
+@export("pastor_close")
+pub fn pastor_close(handle: u64) -> bool { std.hot.try_box_drop<Instance>(handle) }
+
+@export("pastor_dispatch")
+pub fn pastor_dispatch(handle: u64, data: [u8]) -> u32 {
+    if data.len() > 16_777_216 { return 0 }
+    let .Ok(text) = try std.text.from_utf8_slice(data) else { return 0 }
+    let .Ok(s) = try std.json.decode<Signal>(text) else { return 0 }
+    let .Some(app) = std.hot.try_box_take<Instance>(handle) else { return 0 }
+    defer { std.hot.box_put<Instance>(handle, move app) }
+    handle_signal(mut app.model,s)
+    let html_out = if app.model.dirty { display(app.model) } else { "" }
+    app.model.dirty = false
+    let frame = Frame {markup:html_out, effects:take_effects(mut app.model)}
+    app.result = std.json.encode(frame)
+    if app.result.len() > 24_000_000 { app.result = ""; return 0 }
+    app.result.len().to_u32()
+}
+
+fn handle_signal(mut model: Model, s: Signal) { handle(mut model,s) }
+
+@export("pastor_read")
+pub fn pastor_read(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(app) = std.hot.try_box_take<Instance>(handle) else { return 0 }
+    defer { std.hot.box_put<Instance>(handle, move app) }
+    let n = app.result.len()
+    if n > out.len() { return 0 }
+    for i in 0..n { out[i] = app.result.byte(i) }
+    app.result = ""
+    n.to_u32()
+}

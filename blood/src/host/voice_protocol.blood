@@ -1,0 +1,121 @@
+/// Compatibility with Pastor's Codex Live client. SDP and remote item
+/// identifiers are transient. No provider headers go to the phone.
+namespace pastor
+
+const LIVE_TIMEOUT: u64 = 28_000
+const LIVE_FAILED: str = "Não foi possível conectar a voz do Codex. Confira o acesso no computador."
+const LIVE_DROPPED: str = "A ligação foi encerrada. Confira a conexão antes de ligar de novo."
+
+fn voice_token(s: str, max: u64) -> bool {
+    if s=="" || s.len()>max { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if !hc_alnum(b) && b!=45 && b!=95 { return false }
+    }
+    true
+}
+
+fn call_segment(location: str) -> str {
+    if location.len()>4096 { return "" }
+    let pieces = location.split("?")
+    for token in pieces[0].split("/") {
+        if token.starts_with("rtc_") && token.len()>4 && voice_token(token,150) { return token.clone() }
+    }
+    ""
+}
+
+fn voice_sdp(s: str) -> bool {
+    if s.len()>65_536 || !s.starts_with("v=0\r\n") || !s.contains("\r\nm=audio ") || !s.contains("a=fingerprint:") ||
+        s.contains("\r\nm=video ") { return false }
+    for ch in s.chars() { if ch<32 && ch!=13 && ch!=10 { return false } }
+    true
+}
+
+fn voice_uuid() -> str needs { std.sys.Random } {
+    let .Ok(b) = try std.sys.Random.bytes(16) else { return "" }
+    let hex = std.enc.hex_str(b.view_of())
+    let v = 8 + (b.view_of()[8].to_u64() & 3)
+    let digits = "0123456789abcdef"
+    "${hex[..8]}-${hex[8..12]}-4${hex[13..16]}-${digits[v..v+1]}${hex[17..20]}-${hex[20..32]}"
+}
+
+fn voice_ended(mut call: Handset, why: str) {
+    call.state = VoiceReply {phase:"ended",note:why.clone()}
+    call.offer = ""
+    call.ready = false
+    call.result = ""
+    call.awaiting = ""
+    call.delivered.clear()
+}
+
+/// Only a completed public reply is returned to the voice session. No tool
+/// results, environment or unseen history are sent as call context.
+fn voice_context(id: str, text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if !voice_token(id,160) || text=="" { return out }
+    let answer = "Agent Final Message:\n${cut(redact(text),12000)}"
+    let pos = 0u64
+    while pos<answer.len() {
+        let stop = answer.floor_char_boundary(std.num.min(pos+500,answer.len()))
+        if stop<=pos { return [] }
+        let value = std.json.encode(answer[pos..stop].clone())
+        out.push("{\"type\":\"delegation.context.append\",\"delegation_item_id\":\"$id\",\"content\":[{\"type\":\"input_text\",\"text\":$value}]}")
+        pos = stop
+    }
+    move out
+}
+
+fn voice_transcript(mut s: VoiceReply, who: str, raw: str, complete: bool) {
+    if raw=="" { return }
+    let addition = redact(clean(cut(raw,4000)))
+    if who=="user" {
+        s.user = if complete { addition } else { cut("${s.user}$addition",4000) }
+    } else if who=="assistant" {
+        s.speaker = if complete { addition } else { cut("${s.speaker}$addition",4000) }
+    }
+}
+
+fn voice_receive(mut h: Handset, body: str) {
+    if body.len()>262_144 || !h.ready || h.state.phase=="ended" { return }
+    let root = std.json.Cursor.new(body)
+    if !log_valid(root) { return }
+    let event = val(root,"type")
+    if event=="error" { voice_ended(mut h,LIVE_DROPPED); return }
+    if event=="turn.done" {
+        if (try root.field("turn")) is .Ok(turn) {
+            voice_transcript(mut h.state,val(turn,"role"),val(turn,"transcript"),true)
+        }
+        return
+    }
+    let .Ok(item) = try root.field("item") else { return }
+    if event=="input_transcript.added" || event=="output_transcript.added" {
+        let who = if event=="input_transcript.added" { "user" } else { "assistant" }
+        voice_transcript(mut h.state,who,val(item,"text"),false)
+        return
+    }
+    if event!="delegation.created" || val(item,"type")!="delegation" || val(item,"target")!="client" { return }
+    let id = val(item,"id")
+    if !voice_token(id,160) || h.delivered.contains(id) { return }
+    if h.delivered.len()>=256 { voice_ended(mut h,"Limite da ligação atingido."); return }
+    h.delivered.push(id.clone())
+    if h.state.item!="" || h.awaiting!="" || h.muted { return }
+    let .Ok(parts) = try item.field("content") else { return }
+    let text = ""
+    loop {
+        let .Ok(next) = try parts.next_elem() else { return }
+        let .Some(row) = next else { break }
+        if val(row,"type")!="input_text" { continue }
+        if text!="" { text.push(" ") }
+        text.push(val(row,"text"))
+        if text.len()>16_384 { return }
+    }
+    let msg = std.text.join(std.text.split_whitespace(text)," ")
+    if !valid_message(msg) || msg.starts_with("/") || !hc_single_line(msg) || msg!=redact(msg) {
+        h.state.note="Pedido indisponível. Dite o texto de outra forma."
+        return
+    }
+    h.state.item=id
+    h.state.prompt=msg
+    h.state.phase="confirm"
+    h.state.note=""
+}

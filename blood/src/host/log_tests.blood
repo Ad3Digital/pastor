@@ -1,0 +1,376 @@
+namespace pastor
+
+test "Codex meters use elapsed generation and last context, classify windows by duration" {
+    let r = LogReading {}
+    let stamp = std.json.Cursor.new(r#"{"when":"2026-01-01T00:00:00.500Z"}"#)
+    let at = log_time(stamp, "when")
+    assert(at == 1_767_225_600_500)
+    log_codex_meter(mut r, "event_msg", std.json.Cursor.new(r#"{"type":"task_started"}"#), at)
+    let usage = r#"{"type":"token_count","info":{"last_token_usage":{"total_tokens":500,"output_tokens":50},"model_context_window":1000,"total_token_usage":{"total_tokens":450000,"output_tokens":128}},"rate_limits":{"primary":{"window_minutes":10080,"used_percent":11,"resets_at":1767225840},"secondary":{"window_minutes":300,"used_percent":29}}}"#
+    log_codex_meter(mut r, "event_msg", std.json.Cursor.new(usage), at + 2000)
+    log_codex_meter(mut r, "event_msg", std.json.Cursor.new(usage), at + 20000)
+    assert(r.usage.speed == 25.0 && r.usage.tokens == 500 && r.usage.capacity == 1000)
+    assert(r.usage.percent == 50.0 && r.usage.weekly == 89 && r.usage.five == 71)
+    assert(r.usage.reset_week == 1_767_225_840_000)
+    log_codex_meter(mut r, "event_msg", std.json.Cursor.new(r#"{"type":"token_count","rate_limits":{"primary":{"window_minutes":10080,"used_percent":90}}}"#), at + 25000)
+    assert(r.usage.weekly == 10 && r.usage.five == -1)
+}
+
+priv const TEST_LOG_ID: str = "edcd3a9b-0000-4000-a000-001122334455"
+
+test "logs Codex pages are anchored under append and redact every exposed field" {
+    provide { std.sys.Host, HcSqlite, LogSqlite } {
+        let td = std.r#test.TempDir.with_prefix("pastor-log-codex")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let home = td.path()
+        let dir = "${home}/.codex/sessions/2026/01/30"
+        std.sys.Fs.make_dir_all(dir)?
+        let p = Pane {id: "t8", agent:"codex", session: TEST_LOG_ID, cwd:"/fixture"}
+        let path = "${dir}/rollout-2026-01-30T00-00-00-${TEST_LOG_ID}.jsonl"
+        let lines: Vec<str> = [
+            r#"{"type":"session_meta","payload":{"id":"edcd3a9b-0000-4000-a000-001122334455","cwd":"/fixture"}}"#,
+            r#"{"type":"turn_context","payload":{"model":"codex-unit","effort":"high"}}"#,
+            r#"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Por favor, revise a página móvel"}]}}"#,
+            r#"{"type":"response_item","payload":{"type":"reasoning","summary":[{"text":"private-thought"}]}}"#,
+            r#"{"type":"response_item","payload":{"type":"function_call","name":"runner","arguments":"{\"cmd\":\"token=fixture-secret\"}","call_id":"abc"}}"#,
+            r#"{"type":"response_item","payload":{"type":"function_call_output","call_id":"abc","output":"Bearer fixture-output"}}"#,
+            r#"{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Tudo certo. 🔧"},{"type":"thinking","text":"private-thought"}]}}"#,
+            r#"{"type":"event_msg","timestamp":"2026-01-30T00:00:10Z","payload":{"type":"token_count","info":{"model_context_window":2000,"last_token_usage":{"total_tokens":500}}}}"#
+        ]
+        let file = std.text.join(lines, "\n")
+        std.sys.write_text(path, file)?
+        provide { std.sys.Env.Test } {
+            std.sys.Env.Test.set("HOME", home)
+            let stamp = log_stamp(p)
+            assert(stamp != "")
+            let h = load_history(p, 0, 2)
+            assert(h.events.len() == 2 && h.more && h.offset > 0)
+            assert(h.events[0].tool == "runner" && h.events[0].status == "done")
+            assert(h.events[1].text == "Tudo certo. 🔧")
+            assert(h.topic == "revise a página móvel")
+            assert(h.usage.model == "codex-unit" && h.usage.effort == "high" && h.usage.percent == 25.0)
+            let wire = std.json.encode(h)
+            assert(!wire.contains("private-") && !wire.contains("fixture-") && !wire.contains(TEST_LOG_ID))
+            assert(log_title(p) == h.topic && log_summary(p).tokens == 500)
+            std.sys.write_text(path, "${file}\n${lines[6]}\n{\"type\":")?
+            assert(log_stamp(p) != stamp)
+            let prior = load_history(p, h.offset, 10)
+            assert(prior.events.len() == 1 && prior.events[0].role == "user" && !prior.more)
+            assert(load_history(p, std.u64.MAX, 100).events.is_empty())
+            let old = log_stamp(p)
+            let index: Vec<str> = [
+                r#"{"id":"edcd3a9b-0000-4000-a000-001122334455","thread_name":"Nova página","title":"hidden"}"#,
+                r#"{"id":"another","thread_name":"foreign"}"#
+            ]
+            std.sys.write_text("${home}/.codex/session_index.jsonl", std.text.join(index,"\n"))?
+            assert(log_stamp(p) != old && log_title(p) == "Nova página")
+            std.sys.write_text(path, file.replace(TEST_LOG_ID, "wrong-id"))?
+            assert(load_history(p, 0, 10).events.is_empty())
+            std.sys.Fs.remove(path)?
+            std.sys.write_text("${home}/outside", file)?
+            std.sys.Fs.symlink("${home}/outside", path)?
+            assert(log_stamp(p) == "" && load_history(p, 0, 10).events.is_empty())
+            let forged = Pane { id:"t8", agent:"codex", session:"../../outside" }
+            assert(log_stamp(forged) == "" && load_history(forged, 0, 10).events.is_empty())
+        }
+    }
+}
+
+test "logs AGY reject unrelated quota caches and preserve tool order across same-row pages" {
+    provide { std.sys.Host, HcSqlite, LogSqlite } {
+        let td = std.r#test.TempDir.with_prefix("pastor-log-agy")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let home = td.path()
+        let root = "${home}/.gemini/antigravity-cli"
+        let dir = "${root}/brain/${TEST_LOG_ID}/.system_generated/logs"
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.Fs.make_dir_all("${root}/cache")?
+        let p = Pane { id: "t9", agent: "agy", session: TEST_LOG_ID }
+        let lines: Vec<str> = [
+            r#"{"type":"USER_INPUT","content":"hidden <USER_REQUEST>Atualize a lista de itens</USER_REQUEST> hidden"}"#,
+            r#"{"type":"PLANNER_RESPONSE","step_index":2,"thought":"hidden","tool_calls":[{"name":"update_steps"},{"name":"read_file","args":{"Path":"\"example.txt\""}}],"content":"Concluído."}"#,
+            r#"{"type":"GENERIC","content":"hidden"}"#,
+            r#"{"type":"GENERIC","content":"Created At: 1\nArquivo lido\nCompleted At: 2"}"#
+        ]
+        std.sys.write_text("${dir}/transcript.jsonl", std.text.join(lines, "\n"))?
+        let cache = "${root}/cache/statusline-last.json"
+        let status = r#"{"conversation_id":"edcd3a9b-0000-4000-a000-001122334455","context_window":{"context_window_size":1000000,"used_percentage":24.75},"model":{"id":"gemini-pro"},"quota":{"gemini-5h":{"remaining_fraction":0.51,"reset_in_seconds":1200},"gemini-weekly":{"remaining_fraction":0.22},"3p-5h":{"remaining_fraction":0.11}}}"#
+        std.sys.write_text(cache, status.replace(TEST_LOG_ID, "different"))?
+        provide { std.sys.Env.Test } {
+            std.sys.Env.Test.set("HOME", home)
+            assert(log_summary(p).five == -1 && log_summary(p).tokens == 0)
+            let stamp = log_stamp(p)
+            std.sys.write_text(cache, status)?
+            assert(log_stamp(p) != stamp)
+            let h = load_history(p, 0, 1)
+            assert(h.events.len() == 1 && h.events[0].result == "Arquivo lido" && h.events[0].tool == "read_file" && h.more)
+            assert(h.usage.model == "gemini-pro" && h.usage.five == 51 && h.usage.weekly == 22)
+            assert(h.usage.approximate && h.usage.tokens == 247_500 && h.usage.reset_five == h.usage.sampled + 1_200_000)
+            let prior = load_history(p, h.offset, 10)
+            assert(prior.events.len() == 2 && !prior.more)
+            assert(prior.events[1].text == "Concluído.")
+            assert(!std.json.encode(prior).contains("hidden"))
+        }
+    }
+}
+
+// The only writable SQLite handles in this reader are private test databases.
+priv fn log_fixture(path: str, sql: Vec<str>) -> bool needs { HcSqlite } {
+    provide { std.mem.Arena } {
+        let .Ok(name) = try std.ffi.CStr.from_str(path) else { return false }
+        let db = 0u64
+        let rc = HcSqlite.open(name, mut db, 6, 0)
+        if db == 0 { return false }
+        defer { let _ = HcSqlite.close(db) }
+        if rc != 0 { return false }
+        for query in sql {
+            let .Ok(statement) = try std.ffi.CStr.from_str(query) else { return false }
+            let stmt = 0u64
+            if HcSqlite.prepare(db, statement, -1, mut stmt, 0) != 0 || stmt == 0 { return false }
+            defer { let _ = HcSqlite.finish(stmt) }
+            if HcSqlite.step(stmt) != 101 { return false }
+        }
+        true
+    }
+}
+
+test "logs OpenCode selects only the verified active project, excludes hidden rows and reads exact model limits" {
+    provide { std.sys.Host, HcSqlite, LogSqlite } {
+        let td = std.r#test.TempDir.with_prefix("pastor-log-oc")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let home = td.path()
+        let root = "${home}/.local/share/opencode"
+        let path = "${root}/opencode.db"
+        std.sys.Fs.make_dir_all(root)?
+        std.sys.Fs.make_dir_all("${home}/.cache/opencode")?
+        std.sys.write_text("${home}/.cache/opencode/models.json", r#"{"provider":{"models":{"unit":{"limit":{"context":8192}}}},"other":{"models":{"unit":{"limit":{"context":32768}}}}}"#)?
+        let now = wall_ms()
+        let sql: Vec<str> = [
+            "CREATE TABLE session_v2 (id TEXT PRIMARY KEY, directory TEXT, title TEXT, parent_id TEXT, time_archived INTEGER)",
+            "CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, time_updated INTEGER, data TEXT)",
+            "INSERT INTO session_v2 VALUES ('ses_ABCDEFGH','/x','Revisar programação',NULL,NULL), ('ses_12345678','/x','other-session',NULL,NULL)",
+            r#"INSERT INTO session_message VALUES ('m1','ses_ABCDEFGH','user',0,1767225600000,0,'{"text":"Verifique a lista de itens"}')"#,
+            r#"INSERT INTO session_message VALUES ('m2','ses_12345678','user',0,1767225600000,0,'{"text":"other-session"}')"#,
+            r#"INSERT INTO session_message VALUES ('m3','ses_ABCDEFGH','synthetic',1,1767225600000,0,'{"text":"hidden"}')"#,
+            r#"INSERT INTO session_message VALUES ('m4','ses_ABCDEFGH','assistant',2,1767225600000,0,'{"time":{"created":1000,"completed":3000},"model":{"providerID":"provider","id":"unit"},"tokens":{"input":80,"output":58,"reasoning":12,"cache":{"write":50,"read":800}},"content":[{"type":"reasoning","text":"hidden"},{"type":"tool","name":"bash","id":"t1","state":{"status":"completed","content":[{"type":"text","text":"token=secret-fixture"},{"type":"reasoning","text":"hidden"}]}},{"type":"tool","name":"write","state":{"status":"error","error":{"type":"PermissionDenied","message":"Recusado"}}},{"type":"text","text":"Resolvido!"}]}')"#.replace("1767225600000", "${now}").replace(":1000,", ":${now-2000},").replace(":3000}", ":${now}}")
+        ]
+        assert(log_fixture(path, sql))
+        let p = Pane { id:"t1", agent:"opencode", session:"ses_ABCDEFGH", cwd:"/x" }
+        provide { std.sys.Env.Test } {
+            std.sys.Env.Test.set("HOME", home)
+            let stamp = log_stamp(p)
+            let h = load_history(p, 0, 3)
+            assert(h.events.len() == 3 && h.more && h.topic == "Revisar programação")
+            assert(h.events[0].status == "done" && h.events[1].status == "denied" && h.events[2].text == "Resolvido!")
+            assert(h.usage.model == "unit" && h.usage.tokens == 1000 && h.usage.capacity == 8192 && h.usage.speed == 29.0)
+            let wire = std.json.encode(h)
+            assert(!wire.contains("hidden") && !wire.contains("secret-fixture") && !wire.contains("other-session"))
+            let prior = load_history(p, h.offset, 2)
+            assert(prior.events.len() == 1 && prior.events[0].role == "user" && !prior.more)
+            let all = load_history(p, 0, 50)
+            assert(all.events.len() == 4 && !std.json.encode(all).contains("other-session"))
+            assert(log_stamp(p) == stamp)
+            let wrong = p.clone()
+            wrong.cwd = "/other"
+            assert(load_history(wrong, 0, 100).events.is_empty())
+            wrong.cwd = "/x"
+            wrong.session = "ses_ABCDEFGH' OR 1=1 --"
+            assert(log_stamp(wrong) == "" && load_history(wrong, 0, 100).events.is_empty())
+            assert(log_fixture(path, ["UPDATE session_v2 SET parent_id='ses_12345678'"]))
+            assert(load_history(p, 0, 100).events.is_empty())
+            assert(log_fixture(path, ["UPDATE session_v2 SET parent_id=NULL, time_archived=1"]))
+            assert(load_history(p, 0, 100).events.is_empty())
+        }
+    }
+}
+
+test "logs Claude counts distinct cache buckets and rejects sidechain, envelopes and foreign sessions" {
+    provide { std.sys.Host, HcSqlite, LogSqlite } {
+        let td = std.r#test.TempDir.with_prefix("pastor-log-claude")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let home = td.path()
+        let dir = "${home}/.claude/projects/-fixture"
+        std.sys.Fs.make_dir_all(dir)?
+        let lines: Vec<str> = [
+            r#"{"type":"custom-title","customTitle":"Conferir o relatório"}"#,
+            r#"{"type":"user","message":{"role":"user","content":"<system-reminder>hidden</system-reminder>"}}"#,
+            r#"{"type":"user","message":{"role":"user","content":"Qual é o total?"}}"#,
+            r#"{"type":"assistant","isSidechain":true,"message":{"role":"assistant","content":"hidden"}}"#,
+            r#"{"type":"assistant","timestamp":"2026-01-30T00:00:10Z","message":{"role":"assistant","model":"unit","content":[{"type":"thinking","thinking":"hidden"},{"type":"text","text":"Total atual"}],"usage":{"input_tokens":9,"output_tokens":400,"cache_creation_input_tokens":2048,"cache_read_input_tokens":800}}}"#,
+            r#"{"type":"user","sessionId":"another","message":{"role":"user","content":"hidden"}}"#
+        ]
+        std.sys.write_text("${dir}/${TEST_LOG_ID}.jsonl", std.text.join(lines,"\n"))?
+        provide { std.sys.Env.Test } {
+            std.sys.Env.Test.set("HOME", home)
+            let p = Pane { id:"t1", agent:"claude", session:TEST_LOG_ID }
+            let h = load_history(p, 0, 20)
+            assert(h.events.len() == 2 && h.topic == "Conferir o relatório")
+            assert(!std.json.encode(h).contains("hidden"))
+            assert(h.usage.model == "unit" && h.usage.tokens == 3257 && h.usage.approximate)
+            assert(h.usage.capacity == 0 && h.usage.percent == -1.0)
+        }
+    }
+}
+
+test "logs Pi and OMP validate absolute session paths and exclude abandoned branches" {
+    provide { std.sys.Host, HcSqlite, LogSqlite } {
+        let td = std.r#test.TempDir.with_prefix("pastor-log-pi")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let home = td.path()
+        let dir = "${home}/.omp/agent/sessions/--fixture--"
+        std.sys.Fs.make_dir_all(dir)?
+        let name = "2026-01-30_${TEST_LOG_ID}.jsonl"
+        let lines: Vec<str> = [
+            r#"{"type":"session","id":"edcd3a9b-0000-4000-a000-001122334455"}"#,
+            r#"{"type":"message","id":"a","parentId":null,"message":{"role":"user","content":"Atualize o relatório"}}"#,
+            r#"{"type":"message","id":"b","parentId":"a","message":{"role":"assistant","content":"abandoned"}}"#,
+            r#"{"type":"message","id":"c","parentId":"a","message":{"role":"assistant","content":[{"type":"thinking","thinking":"hidden"},{"type":"text","text":"Conferido"}]}}"#,
+            r#"{"type":"session_info","id":"d","parentId":"c","name":"Relatório de vendas"}"#
+        ]
+        let data = std.text.join(lines, "\n")
+        std.sys.write_text("${dir}/${name}", data)?
+        std.sys.write_text("${home}/${name}", data)?
+        provide { std.sys.Env.Test } {
+            std.sys.Env.Test.set("HOME", home)
+            let p = Pane { id:"t4", agent:"pi", session:TEST_LOG_ID }
+            let h = load_history(p, 0, 30)
+            assert(h.events.len() == 2 && h.topic == "Relatório de vendas")
+            assert(h.events[1].text == "Conferido" && !std.json.encode(h).contains("abandoned"))
+            p.agent = "omp"
+            p.session = "${dir}/${name}"
+            assert(load_history(p, 0, 20).events.len() == 2)
+            p.session = "${home}/${name}"
+            assert(log_stamp(p) == "" && load_history(p, 0, 20).events.is_empty())
+            p.session = "${dir}/../../../../${name}"
+            assert(log_stamp(p) == "")
+            std.sys.Fs.symlink(home, "${dir}/other")?
+            p.session = "${dir}/other/${name}"
+            assert(log_stamp(p) == "")
+        }
+    }
+}
+
+test "logs Grok and Muse accept only public records for the verified harness" {
+    let g = Pane { id:"t5", agent:"grok", session:TEST_LOG_ID }
+    let m = Pane { id:"t6", agent:"muse", session:TEST_LOG_ID }
+    let grok = LogFrame {}
+    log_row(mut grok, g, r#"{"type":"user","content":"<user_query>Olá!</user_query> omitido"}"#, 1)
+    log_row(mut grok, g, r#"{"type":"user","synthetic_reason":"auto","content":"hidden"}"#, 2)
+    log_row(mut grok, g, r#"{"type":"assistant","content":"Oi","tool_calls":[{"name":"read","id":"one","arguments":"{}"}]}"#, 3)
+    log_row(mut grok, g, r#"{"type":"tool_result","tool_call_id":"one","content":"feito"}"#, 4)
+    assert(grok.journal.events.len() == 3 && grok.journal.events[0].text == "Olá!" && grok.journal.events[2].result == "feito")
+    let muse = LogFrame {}
+    let row_data = r#"{"record_type":"event","stream":{"kind":"session","id":"edcd3a9b-0000-4000-a000-001122334455"},"payload_type":"runtime.session","payload":{"kind":"run","event":{"kind":"assistant_message_committed","text":"Resposta"}}}"#
+    log_row(mut muse, m, row_data, 1)
+    log_row(mut muse, m, row_data.replace("assistant_message_committed", "reasoning_summary_committed"), 2)
+    log_row(mut muse, m, row_data.replace(TEST_LOG_ID,"foreign"), 3)
+    assert(muse.journal.events.len() == 1 && muse.journal.events[0].text == "Resposta")
+}
+
+test "logs Hermes never selects reasoning, inactive rows or another session" {
+    provide { std.sys.Host, HcSqlite, LogSqlite } {
+        let td = std.r#test.TempDir.with_prefix("pastor-log-hermes")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let home = td.path()
+        std.sys.Fs.make_dir_all("${home}/.hermes")?
+        let sql: Vec<str> = [
+            "CREATE TABLE sessions(id TEXT PRIMARY KEY)",
+            "CREATE TABLE messages(id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT, tool_call_id TEXT, tool_calls TEXT, tool_name TEXT, timestamp REAL, reasoning TEXT, active INTEGER, compacted INTEGER, display_kind TEXT)",
+            "INSERT INTO sessions VALUES ('20260101_120000_ABCD'),('20260101_120000_EFGH')",
+            "INSERT INTO messages VALUES (1,'20260101_120000_ABCD','user','Pedido inicial',NULL,NULL,NULL,1767225600,NULL,1,0,NULL)",
+            r#"INSERT INTO messages VALUES (2,'20260101_120000_ABCD','assistant','Aguarde',NULL,'[{"id":"call-one","function":{"name":"read","arguments":"{}"}}]',NULL,1767225601,'hidden',1,0,NULL)"#,
+            "INSERT INTO messages VALUES (3,'20260101_120000_ABCD','tool','Resultado','call-one',NULL,NULL,1767225602,NULL,1,0,NULL)",
+            "INSERT INTO messages VALUES (4,'20260101_120000_ABCD','assistant','hidden',NULL,NULL,NULL,1767225603,NULL,1,0,'hidden')",
+            "INSERT INTO messages VALUES (5,'20260101_120000_ABCD','assistant','hidden',NULL,NULL,NULL,1767225604,NULL,0,0,NULL)",
+            "INSERT INTO messages VALUES (6,'20260101_120000_EFGH','assistant','hidden',NULL,NULL,NULL,1767225605,NULL,1,0,NULL)"
+        ]
+        assert(log_fixture("${home}/.hermes/state.db", sql))
+        provide { std.sys.Env.Test } {
+            std.sys.Env.Test.set("HOME", home)
+            let p = Pane { id:"t1", agent:"hermes", session:"20260101_120000_ABCD" }
+            let h = load_history(p, 0, 10)
+            assert(h.events.len() == 3 && !std.json.encode(h).contains("hidden"))
+            assert(h.events[2].tool == "read" && h.events[2].result == "Resultado")
+            assert(h.events[0].ts.starts_with("2026-01-01T00:00:00"))
+        }
+    }
+}
+
+test "logs OpenClaw reads only the active schema 24 branch and bounded zstd records" {
+    provide { std.sys.Host, HcSqlite, LogSqlite } {
+        let td = std.r#test.TempDir.with_prefix("pastor-log-claw")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let home = td.path()
+        let dir = "${home}/.openclaw/agents/main/agent"
+        let path = "${dir}/openclaw-agent.sqlite"
+        std.sys.Fs.make_dir_all(dir)?
+        let raw = r#"{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"Resposta comprimida."},{"type":"thinking","thinking":"hidden"}]}}"#
+        let packed = std.compress.zstd.compress(raw)
+        let hex = std.enc.hex_str(packed.view_of())
+        let sql: Vec<str> = [
+            "CREATE TABLE schema_meta(meta_key TEXT PRIMARY KEY, schema_version INTEGER)",
+            "CREATE TABLE session_nodes(session_key TEXT PRIMARY KEY, current_session_id TEXT)",
+            "CREATE TABLE transcript_events(session_id TEXT, seq INTEGER, event_json TEXT, event_zstd BLOB)",
+            "CREATE TABLE session_transcript_active_events(session_id TEXT, active_position INTEGER, event_seq INTEGER)",
+            "INSERT INTO schema_meta VALUES ('primary',24)",
+            "INSERT INTO session_nodes VALUES ('agent:main:work','active')",
+            "INSERT INTO session_transcript_active_events VALUES ('active',0,1),('active',1,3)",
+            r#"INSERT INTO transcript_events VALUES ('active',1,'{"type":"message","message":{"role":"user","content":"Pedido da sessão"}}',NULL)"#,
+            r#"INSERT INTO transcript_events VALUES ('active',2,'{"type":"message","message":{"role":"user","content":"hidden"}}',NULL)"#,
+            "INSERT INTO transcript_events VALUES ('active',3,NULL,x'${hex}')"
+        ]
+        assert(log_fixture(path, sql))
+        provide { std.sys.Env.Test } {
+            std.sys.Env.Test.set("HOME", home)
+            let p = Pane { id:"t1", agent:"openclaw", session:"agent:main:work" }
+            let h = load_history(p, 0, 10)
+            assert(h.events.len() == 2 && h.events[1].text == "Resposta comprimida.")
+            assert(!std.json.encode(h).contains("hidden"))
+            assert(log_fixture(path, ["UPDATE schema_meta SET schema_version=25"]))
+            assert(load_history(p, 0, 10).events.is_empty())
+            p.session = "agent:../main:work"
+            assert(log_stamp(p) == "")
+        }
+    }
+}
+
+test "logs ignore incomplete counters, invalid windows and private message channels" {
+    let meter = LogReading {}
+    let partial = r#"{"model":{"id":"sample"},"tokens":{"input":50,"output":5},"time":{"created":1000}}"#
+    log_opencode_meter(mut meter, std.json.Cursor.new(partial), 1000)
+    assert(meter.usage.tokens == 0 && meter.usage.speed == 0.0)
+    let finished = partial.replace("1000}", "1000,\"completed\":1500}")
+    log_opencode_meter(mut meter, std.json.Cursor.new(finished), 1000)
+    assert(meter.usage.tokens == 55 && meter.usage.speed == 10.0)
+    log_opencode_meter(mut meter, std.json.Cursor.new(partial.replace("sample", "next")), 2000)
+    assert(meter.usage.tokens == 0 && meter.usage.speed == 0.0)
+    let invalid = r#"{"type":"token_count","info":{"last_token_usage":{"total_tokens":201},"model_context_window":200},"rate_limits":{"primary":{"window_minutes":300,"used_percent":101}}}"#
+    log_codex_meter(mut meter, "event_msg", std.json.Cursor.new(invalid), 2000)
+    assert(meter.usage.tokens == 0 && meter.usage.five == -1)
+    let f = LogFrame {}
+    let p = Pane { id:"t0", agent:"codex", session:TEST_LOG_ID }
+    log_row(mut f,p,r#"{"type":"response_item","payload":{"type":"message","role":"assistant","channel":"analysis","content":"hidden"}}"#, 0)
+    assert(f.journal.events.is_empty())
+}
+
+test "logs accept a large Codex tool catalogue without exposing it" {
+    provide { std.sys.Host, HcSqlite, LogSqlite } {
+        let td = std.r#test.TempDir.with_prefix("pastor-log-large")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let home = td.path()
+        let root = "${home}/.codex/sessions/2026/01/30"
+        std.sys.Fs.make_dir_all(root)?
+        let data = std.bytes.Bytes.new()
+        data.push_str("{\"type\":\"session_meta\",\"payload\":{\"id\":\"${TEST_LOG_ID}\",\"catalogue\":\"")
+        for _ in 0..12_000 { data.push_str("not part of the conversation. ") }
+        data.push_str("\"}}\n")
+        data.push_str(r#"{"type":"response_item","payload":{"type":"message","role":"assistant","content":"ok"}}"#)
+        std.sys.Fs.write("${root}/rollout-fixture-${TEST_LOG_ID}.jsonl", std.bytes.Bytes.into_vec(move data))?
+        provide { std.sys.Env.Test } {
+            std.sys.Env.Test.set("HOME", home)
+            let p = Pane { id:"t0", agent:"codex", session:TEST_LOG_ID }
+            let h = load_history(p, 0, 80)
+            assert(h.events.len() == 1 && h.events[0].text == "ok")
+        }
+    }
+}

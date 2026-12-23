@@ -1,0 +1,292 @@
+/// Usage comes only from structured fields written by the verified harness.
+/// Context is used, 5h and weekly are remaining. Cumulative counters only provide deltas.
+namespace pastor
+
+const LOG_SAFE_INT: u64 = 9_007_199_254_740_991
+const LOG_MAX_MS: u64 = 9_223_372_036_854
+
+struct LogReading {
+    usage: Usage = Usage {}
+    title: str = ""
+    provider: str = ""
+    model_id: str = ""
+    previous: u64 = 0
+    total: u64 = std.u64.MAX
+    message_id: str = ""
+    started: u64 = 0
+}
+
+fn log_epoch(n: u64) -> u64 {
+    if n < 10_000_000_000 { return n * 1000 }
+    if n <= LOG_MAX_MS { n } else { 0 }
+}
+
+fn log_time(c: std.json.Cursor, key: str) -> u64 {
+    let .Ok(value) = try c.field(key) else { return 0 }
+    if (try value.as_u64()) is .Ok(n) { return log_epoch(n) }
+    let .Ok(raw) = try value.as_str() else { return 0 }
+    let .Ok(t) = try std.time.parse_rfc3339(raw) else { return 0 }
+    if t.ns > 0 { t.ns.to_u64() / 1_000_000 } else { 0 }
+}
+
+fn log_iso(ms: u64) -> str {
+    if ms == 0 || ms > LOG_MAX_MS { return "" }
+    std.time.format_rfc3339(std.time.Timestamp { ns: ms.to_i64() * 1_000_000 })
+}
+
+fn log_text(c: std.json.Cursor, key: str) -> str {
+    let s = val(c, key)
+    if s.len() > 512 { return "" }
+    let text = clean(s).trim()
+    if text.contains("\n") || text.contains("\t") || text != redact(text) { return "" }
+    text.clone()
+}
+
+fn log_num(c: std.json.Cursor, key: str, fallback: u64) -> u64 {
+    let n = c.u64_or(key, fallback) ?? std.u64.MAX
+    if n > LOG_SAFE_INT { std.u64.MAX } else { n }
+}
+
+fn log_window(mut u: Usage, used: u64, total: u64, at: u64, approximate: bool) {
+    if used > LOG_SAFE_INT || (total != 0 && used > total) || total > LOG_SAFE_INT { return }
+    u.tokens = used
+    u.capacity = total
+    u.approximate = approximate
+    u.percent = if total == 0 { -1.0 } else { used.to_f64() * 100.0 / total.to_f64() }
+    u.sampled = at
+}
+
+fn log_rate(mut u: Usage, tokens: u64, span: u64, at: u64) {
+    if span < 100 || span > 300_000 || tokens == 0 || tokens > LOG_SAFE_INT { return }
+    let speed = tokens.to_f64() * 1000.0 / span.to_f64()
+    if speed < 0.05 || speed > 100_000.0 { return }
+    u.speed = (speed * 10.0).round() / 10.0
+    u.sampled = at
+}
+
+priv fn log_limits(mut u: Usage, limits: std.json.Cursor, at: u64) {
+    let source = val(limits, "limit_id")
+    if source != "" && source != "codex" { return }
+    let seen = false
+    for key in ["primary", "secondary"] {
+        let .Ok(w) = try limits.field(key) else { continue }
+        let used = w.f64_or("used_percent", -1.0) ?? -1.0
+        if used < 0.0 || used > 100.0 { continue }
+        if !seen {
+            // One account report supersedes *both* previous windows.
+            u.five = -1
+            u.weekly = -1
+            u.reset_five = 0
+            u.reset_week = 0
+            u.sampled = at
+            seen = true
+        }
+        let duration = w.u64_or("window_minutes", 0) ?? 0
+        if duration == 300 {
+            u.five = (100.0 - used).round().to_i64()
+            u.reset_five = log_time(w, "resets_at")
+        } else if duration == 10_080 {
+            u.weekly = (100.0 - used).round().to_i64()
+            u.reset_week = log_time(w, "resets_at")
+        }
+    }
+}
+
+fn log_codex_meter(mut r: LogReading, kind: str, payload: std.json.Cursor, at: u64) {
+    let event = val(payload, "type")
+    if kind == "turn_context" {
+        let model = log_text(payload, "model")
+        if model != "" { r.usage.model = model }
+        r.usage.effort = log_text(payload, "effort")
+        if r.usage.effort == "" {
+            if (try { payload.field("collaboration_mode")?.field("settings")? }) is .Ok(s) {
+                r.usage.effort = log_text(s, "reasoning_effort")
+            }
+        }
+        return
+    }
+    if at == 0 { return }
+    if kind == "response_item" && event == "message" && val(payload, "role") == "user" { r.previous = at }
+    if kind == "token_usage_record" {
+        let next = if (try payload.field("thread_token_usage")) is .Ok(t) { log_num(t, "output_tokens", std.u64.MAX) } else { std.u64.MAX }
+        if next == std.u64.MAX || next != r.total {
+            if r.previous > 0 && at > r.previous && (try payload.field("usage")) is .Ok(t) {
+                log_rate(mut r.usage, log_num(t, "output_tokens", 0), at - r.previous, at)
+            }
+            r.total = next
+            r.previous = at
+        }
+        return
+    }
+    if kind != "event_msg" { return }
+    if event == "task_started" || event == "user_message" { r.previous = at }
+    if event != "token_count" { return }
+    if (try payload.field("rate_limits")) is .Ok(w) { log_limits(mut r.usage, w, at) }
+    let .Ok(info) = try payload.field("info") else { return }
+    let next = if (try info.field("total_token_usage")) is .Ok(t) { log_num(t, "output_tokens", std.u64.MAX) } else { std.u64.MAX }
+    let count = 0u64
+    if (try info.field("last_token_usage")) is .Ok(last) {
+        let capacity = log_num(info, "model_context_window", 0)
+        if capacity > 0 {
+            log_window(mut r.usage, log_num(last, "total_tokens", std.u64.MAX), capacity, at, false)
+        }
+        count = log_num(last, "output_tokens", 0)
+    }
+    if next != std.u64.MAX && r.total != std.u64.MAX {
+        if next == r.total { r.previous = at; return }
+        if next > r.total { count = next - r.total }
+    }
+    if r.previous > 0 && at > r.previous { log_rate(mut r.usage, count, at - r.previous, at) }
+    if count != 0 || next != std.u64.MAX { r.previous = at }
+    if next != std.u64.MAX { r.total = next }
+}
+
+priv fn log_sum(counts: Vec<u64>) -> u64 {
+    let total = 0u64
+    for value in counts {
+        if value > LOG_SAFE_INT - total { return 0 }
+        total += value
+    }
+    total
+}
+
+fn log_message_meter(mut r: LogReading, agent: str, row_data: std.json.Cursor, msg: std.json.Cursor, at: u64) {
+    let role = val(msg, "role")
+    if role == "user" || role == "toolResult" || role == "tool" {
+        r.previous = at
+        r.message_id = ""
+        return
+    }
+    if role != "assistant" { return }
+    let model = log_text(msg, "model")
+    if model != "" && model != "<synthetic>" { r.usage.model = model }
+    if at == 0 { return }
+    let id = val(msg, "id")
+    if id == "" || id != r.message_id { r.started = r.previous }
+    r.message_id = id
+    let .Ok(t) = try msg.field("usage") else { return }
+    let count = log_num(t, "output_tokens", log_num(t, "outputTokens", log_num(t, "output", 0)))
+    let used = if agent == "claude" {
+        log_sum([log_num(t, "input_tokens", std.u64.MAX), count,
+                 log_num(t, "cache_creation_input_tokens", 0), log_num(t, "cache_read_input_tokens", 0)])
+    } else {
+        log_num(t, "totalTokens", log_sum([log_num(t, "input", std.u64.MAX), count,
+                 log_num(t, "cacheRead", 0), log_num(t, "cacheWrite", 0)]))
+    }
+    if used > 0 {
+        let cap = log_num(t, "context_window_size", log_num(msg, "contextWindow", 0))
+        log_window(mut r.usage, used, if cap >= used { cap } else { 0 }, at, agent == "claude")
+    }
+    let elapsed = if r.started > 0 && at > r.started { at - r.started } else { 0u64 }
+    let duration = log_num(msg, "durationMs", log_num(msg, "duration_ms", log_num(row_data, "durationMs", elapsed)))
+    log_rate(mut r.usage, count, duration, at)
+    r.previous = at
+}
+
+fn log_reset_window(mut u: Usage) {
+    u.tokens = 0
+    u.capacity = 0
+    u.percent = -1.0
+    u.approximate = false
+    u.speed = 0.0
+}
+
+fn log_opencode_meter(mut r: LogReading, msg: std.json.Cursor, at: u64) {
+    if (try msg.field("model")) is .Ok(m) {
+        let name = log_text(m, "id")
+        if name != "" {
+            let provider = log_text(m, "providerID")
+            if r.model_id != name || r.provider != provider { log_reset_window(mut r.usage) }
+            r.model_id = name.clone()
+            r.provider = provider
+            r.usage.model = name
+            r.usage.effort = log_text(m, "variant")
+        }
+    }
+    // OpenCode edits the current row while streaming. A partial counter is
+    // not a new window. Keep the last completed one for the same model.
+    let .Ok(clock) = try msg.field("time") else { return }
+    let start = log_num(clock, "created", at)
+    let end = log_num(clock, "completed", 0)
+    if end == 0 || end > LOG_MAX_MS || end < start { return }
+    if (try msg.field("tokens")) is .Ok(t) {
+        let output = log_num(t, "output", std.u64.MAX)
+        let exact = log_num(t, "total", 0)
+        let used = exact
+        if (try t.field("total")).is_err() {
+            let cache = t.field("cache") ?? std.json.Cursor.new("{}")
+            used = log_sum([log_num(t, "input", std.u64.MAX), output, log_num(t, "reasoning", 0),
+                            log_num(cache, "write", 0), log_num(cache, "read", 0)])
+        }
+        if used > 0 { log_window(mut r.usage, used, 0, end, exact == 0) }
+        if start > 0 && end > start { log_rate(mut r.usage, output, end - start, end) }
+    }
+}
+
+priv fn log_gravity_limit(bucket: std.json.Cursor, at: u64, hours: u64) -> (i64, u64) {
+    let fraction = bucket.f64_or("remaining_fraction", -1.0) ?? -1.0
+    if fraction < 0.0 || fraction > 1.0 { return (-1, 0) }
+    let left = (fraction * 100.0).round().to_i64()
+    let reset = log_time(bucket, "reset_time")
+    let bound = (hours * 60 + 5) * 60_000
+    if reset == 0 {
+        let seconds = bucket.f64_or("reset_in_seconds", 0.0) ?? 0.0
+        if seconds > 0.0 && seconds <= bound.to_f64() / 1000.0 { reset = at + (seconds * 1000.0).round().to_u64() }
+    }
+    if reset <= at || reset - at > bound { reset = 0 }
+    (left, reset)
+}
+
+// All Antigravity instances share this one cache. Never mix conversations or
+// families, even when a bucket for a different model has a more recent reset.
+fn log_gravity(mut u: Usage, root: std.json.Cursor, id: str, at: u64) {
+    let key = root.str_or("conversation_id", val(root, "session_id")) ?? ""
+    if id == "" || key != id || at == 0 || at > LOG_MAX_MS { return }
+    if (try root.field("context_window")) is .Ok(w) {
+        let cap = log_num(w, "context_window_size", 0)
+        let used = w.f64_or("used_percentage", -1.0) ?? -1.0
+        if used >= 0.0 && used <= 100.0 {
+            if cap > 0 && cap <= LOG_SAFE_INT {
+                log_window(mut u, (cap.to_f64() * used / 100.0).round().to_u64(), cap, at, true)
+            }
+            u.percent = used
+            u.sampled = at
+        }
+    }
+    let .Ok(model) = try root.field("model") else { return }
+    let name = log_text(model, "id")
+    let display = log_text(model, "display_name")
+    u.model = if name == "" { display.clone() } else { name.clone() }
+    let family = std.text.lower("${name} ${display}")
+    let prefix = ""
+    for term in ["claude", "gpt", "opus", "sonnet", "haiku"] {
+        if family.contains(term) { prefix = "3p" }
+    }
+    for part in family.replace("-", " ").split(" ") {
+        if part == "o1" || part == "o3" || part == "o4" { prefix = "3p" }
+    }
+    if prefix == "" && family.contains("gemini") { prefix = "gemini" }
+    if prefix == "" { return }
+    let .Ok(quota) = try root.field("quota") else { return }
+    if (try quota.field("${prefix}-5h")) is .Ok(five) {
+        let (left, reset) = log_gravity_limit(five, at, 5)
+        u.five = left
+        u.reset_five = reset
+    }
+    if (try quota.field("${prefix}-weekly")) is .Ok(week) {
+        let (left, reset) = log_gravity_limit(week, at, 168)
+        u.weekly = left
+        u.reset_week = reset
+    }
+    if u.five >= 0 || u.weekly >= 0 { u.sampled = at }
+}
+
+fn log_expire(mut u: Usage, now: u64) {
+    if u.sampled > now + 60_000 {
+        u = Usage { model: u.model.clone(), effort: u.effort.clone() }
+        return
+    }
+    if u.reset_five != 0 && u.reset_five <= now { u.five = -1; u.reset_five = 0 }
+    if u.reset_week != 0 && u.reset_week <= now { u.weekly = -1; u.reset_week = 0 }
+    if now > u.sampled + 86_400_000 { u.speed = 0.0 }
+}

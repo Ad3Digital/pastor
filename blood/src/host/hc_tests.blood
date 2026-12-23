@@ -1,0 +1,177 @@
+/// Synthetic wire data, an in-memory SQLite database and no live socket.
+namespace pastor
+
+test "hc only accepts local terminal addresses and a matching RPC response" {
+    assert(hc_address("t7") && hc_address("t1az9"))
+    for id in ["", "t", "remote/t1", "T7", "../t2", "t0-1", "t7\n", "tÄ"] { assert(!hc_address(id)) }
+    assert(hc_reply("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":null}") is .Ok("null"))
+    for line in ["{}", "{\"id\":1,\"jsonrpc\":\"2.0\"}", "{\"id\":2,\"jsonrpc\":\"2.0\",\"result\":true}",
+        "{\"id\":1,\"jsonrpc\":\"2.0\",\"result\":true}{}", "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":"] {
+        assert(hc_reply(line) is .Err(_))
+    }
+    let err = "{\"id\":1,\"jsonrpc\":\"2.0\",\"error\":{\"data\":{\"kind\":\"finished\"},\"message\":\"sensitive\"}}"
+    assert(hc_reply(err) is .Err(reason) && reason == HC_MISSING)
+    assert(hc_reply(err.replace("finished","unavailable")) is .Err(timeout) && timeout == HC_TIMEOUT)
+    assert(hc_reply(err.replace("finished","blocked")) is .Err("O terminal aguarda uma decisão ou tem um rascunho aberto."))
+}
+
+test "hc translates chords atomically and expires held drafts per terminal" {
+    assert(hc_key("Shift+ctrl+TAB") == "ctrl+shift+tab")
+    assert(hc_key("A") == "A" && hc_key(" ") == "space" && hc_key("alt+PageUp") == "alt+pageup")
+    for bad in ["", "?", "!", "á", "ctrl++", "alt+ALT+x", "C-x", "ctrl+ctrl+x", "cmd+f", "F13", "Enter\n"] {
+        assert(hc_translate(["Enter",bad.clone()]) is .Err(_))
+    }
+    let drafts = HcDrafts { items: [
+        HcDraft { id:"t1", born:1, at:10, text:"one" },
+        HcDraft { id:"t2", born:2, at:11, text:"two" },
+        HcDraft { id:"t3", born:3, at:12, text:"three" }
+    ] }
+    assert(hc_take(mut drafts, "t1", HC_HELD_NS + 11) is .None)
+    let .Some(second) = hc_take(mut drafts, "t2", HC_HELD_NS + 11) else { assert(false); return }
+    assert(second.text == "two" && drafts.items.len() == 1 && drafts.items[0].id == "t3")
+    assert(hc_take(mut drafts, "t2", HC_HELD_NS + 11) is .None)
+}
+
+test "hc history is bounded and a fresh viewport never claims completeness" {
+    assert(hc_read_params("t7", 0, false) == "{\"terminal\":\"t7\",\"lines\":0}")
+    assert(hc_read_params("t7", 50000, true) == "{\"terminal\":\"t7\",\"lines\":10000,\"format\":\"ansi\"}")
+    let raw = "{\"text\":\"  olá\\n\\n\",\"complete\":true}"
+    let .Ok(grid) = hc_parse_grid(raw, false) else { assert(false); return }
+    assert(!grid.complete && grid.text == "  olá")
+    assert(hc_parse_grid("{\"text\":null}", true) is .Err(_))
+}
+
+test "hc snapshot groups helpers, ignores remote and stale agents and rejects collisions" {
+    let a = "{\"address\":\"t1\",\"state\":\"live\",\"created_ms\":2,\"cwd\":\"/project\",\"foreground\":{\"name\":\"node\",\"pid\":12,\"cwd\":\"/project/sub\"},\"status\":{\"app\":\"claude-code\",\"state\":\"blocked\"},\"labels\":{\"herdr.space\":\"s\",\"herdr.tab\":\"b\",\"where\":\"Work / App\",\"resume.agent\":\"claude\",\"resume.session\":\"sess-7\"},\"name\":\"◐ Título\"}"
+    let b = "{\"address\":\"t2\",\"state\":\"live\",\"parent\":\"t1\",\"foreground\":{\"name\":\"/bin/bash\"},\"status\":{\"app\":\"codex\",\"state\":\"working\"},\"labels\":{\"resume.session\":\"stale\"}}"
+    let c = "{\"address\":\"t3\",\"state\":\"live\",\"parent\":\"t4\",\"created_ms\":3}"
+    let d = "{\"address\":\"t4\",\"state\":\"live\",\"parent\":\"t3\",\"created_ms\":4}"
+    let raw = "{\"terminals\":[${a},${b},${d},${c},${a.replace("t1","remote/t1")},${a.replace("live","finished")}]}"
+    let .Ok(rows) = hc_snapshot(raw) else { assert(false); return }
+    assert(rows.len() == 4)
+    let child = rows[0].pane
+    let pane = rows[1].pane
+    assert(child.id == "t2" && child.group == "Work" && child.tab == "b" && child.space == "s")
+    assert(child.agent == "shell" && child.status == "idle" && child.session == "")
+    assert(pane.agent == "claude" && pane.status == "waiting" && pane.session == "sess-7")
+    assert(pane.title == "Título" && pane.cwd == "/project/sub" && pane.pid == 12)
+    assert(rows[2].pane.group == "hc" && rows[2].pane.tab == "tab-t3" && rows[3].pane.tab == "tab-t4")
+    assert(hc_snapshot("{\"terminals\":[${a},${a}]}") is .Err(_))
+    assert(hc_snapshot("{\"terminals\":{}}") is .Err(_))
+    assert(hc_resume("opencode", "opencode", "ses_12345678") == "")
+    assert(hc_resume("antigravity", "agy", "local-1") == "local-1")
+    assert(hc_resume("agy", "/opt/antigravity", "local-2") == "local-2")
+    assert(hc_resume("antigravity", "claude", "local-3") == "")
+    assert(hc_resume("codex", "agy", "local-4") == "")
+    assert(hc_resume("pi", "omp", "/data/session.jsonl") == "")
+    assert(hc_resume("pi", "pi", "/data/session.jsonl") == "/data/session.jsonl")
+}
+
+test "hc shell requests have no caller-supplied command or unrelated labels" {
+    let params = HcLaunch { space:"pastor-one", group:"space", label:"A \"quote\"", cwd:"/workspace" }
+    let .Ok(raw) = hc_run_params(params) else { assert(false); return }
+    let doc = std.json.Cursor.new(raw)
+    assert(doc.bool_or("no_notify", false)? && doc.bool_or("no_parent", false)?)
+    assert(hc_field(doc, "cwd") == "/workspace" && hc_field(doc.field("labels")?, "pastor.tabLabel") == params.label)
+    assert((try doc.field("command")) is .Err(_))
+    params.cwd = "../"
+    assert(hc_run_params(params) is .Err(_))
+    params.cwd = ""
+    params.label = "unsafe\nlabel"
+    assert(hc_run_params(params) is .Err(_))
+}
+
+test "hc verifies the first visible OpenCode row and refuses ambiguous sources" {
+    let one = "{\"sessionID\":\"ses_ABCDEFGH\",\"title\":\"Árvore de testes\"}"
+    let group = "{\"tabs\":[${one}]}"
+    let raw = "{\"cwd\":{\"/x\":${group}}}"
+    let title = "Árvore de testes"
+    let candidates = hc_tab_candidates(raw, "/x", title)
+    assert(candidates.len() == 1 && hc_strip("Árvore de t       +\nbody", title, candidates).len() == 1)
+    assert(hc_strip("Árvore          + New session", "", candidates).len() == 1)
+    assert(hc_strip("\nÁrvore          +", title, candidates).is_empty())
+    assert(hc_strip("Árvore", title, candidates).is_empty())
+    assert(hc_tab_candidates(raw, "/foreign", title).is_empty())
+    let both = hc_tab_candidates("{\"cwd\":{\"/x\":${group}},\"global\":${group}}", "/x", title)
+    assert(hc_strip("Árvore          +", title, both).is_empty())
+    assert(hc_tab_candidates(raw.replace("ABCDEFGH","ABC"), "/x", "").is_empty())
+    assert(hc_tab_candidates(raw.replace("Árvore","x\\u202ey"), "/x", "").is_empty())
+    assert(hc_tab_candidates(raw.replace("Árvore","x\\ny"), "/x", "").is_empty())
+    assert(hc_tab_candidates(raw.replace(one,"${one},${one}"), "/x", title).is_empty())
+    assert(hc_tab_candidates("${raw}]", "/x", title).is_empty())
+    let prefix = "123456789012345678901234567890123456🌱"
+    assert(hc_title_match("${prefix} mais", "${prefix}…"))
+    assert(!hc_title_match("Árvore de testes", "Árvore…"))
+    assert(hc_oc_program("/bin/opencode") && hc_oc_program("C:\\bin\\OpenCode.exe"))
+    assert(!hc_oc_program("opencode.cmd") && !hc_oc_program("opencode-app"))
+}
+
+test "hc publishes opaque tokens and only binds a unique active tab" {
+    provide { SystemCrypto } {
+        let pane = Pane { id:"t7", session:"stale" }
+        let rows: Vec<HcTab> = [
+            HcTab { id:"ses_ABCDEFGH", title:"Work" },
+            HcTab { id:"ses_12345678", title:"Work" },
+            HcTab { id:"ses_OTHER000", title:"token=example-not-a-secret" }
+        ]
+        assert(hc_publish_tabs(mut pane, rows, "Work"))
+        assert(pane.session == "" && hc_active(pane.tabs) == 3 && !hc_unique(pane.tabs, 1))
+        assert(pane.tabs[0].id == "895f1c0cfe40b1174f82" && pane.tabs[0].id != pane.tabs[1].id)
+        assert(!pane.tabs[2].title.contains("example-not-a-secret"))
+        assert(hc_publish_tabs(mut pane, rows, "token=example-not-a-secret"))
+        assert(pane.session == "ses_OTHER000" && hc_active(pane.tabs) == 2)
+        assert(hc_publish_tabs(mut pane, rows, "") && pane.session == "")
+        assert(!std.json.encode(pane.tabs).contains("ses_"))
+    }
+}
+
+test "hc tab hops use at most eight shortcuts and recheck the target" {
+    let .Some(back) = hc_tab_step(300, 0, 295) else { assert(false); return }
+    assert(back.expected == 295 && back.keys.len() == 5 && back.keys[0] == "alt+up")
+    let .Some(forward) = hc_tab_step(40, 0, 17) else { assert(false); return }
+    assert(forward.expected == 8 && forward.keys.len() == 8 && forward.keys[0] == "alt+down")
+    let .Some(direct) = hc_tab_step(300, 92, 1) else { assert(false); return }
+    assert(direct.expected == 1 && direct.keys.len() == 1 && direct.keys[0] == "ctrl+2")
+    let .Some(landing) = hc_tab_step(40, 40, 19) else { assert(false); return }
+    assert(landing.expected == 8 && landing.keys[0] == "ctrl+9")
+    assert(hc_tab_step(20, 8, 8) is .None && hc_tab_step(20, 7, 20) is .None)
+}
+
+priv fn hc_fixture_exec(db: u64, sql: std.ffi.CStr) -> bool needs { HcSqlite } {
+    let stmt = 0u64
+    if HcSqlite.prepare(db, sql, -1, mut stmt, 0) != 0 || stmt == 0 { return false }
+    defer { let _ = HcSqlite.finish(stmt) }
+    HcSqlite.step(stmt) == 101
+}
+
+test "hc verifies every tab against the exact project and unarchived parent sessions" {
+    provide { HcSqlite } {
+        let db = 0u64
+        assert(HcSqlite.open(c":memory:", mut db, 6, 0) == 0 && db != 0)
+        defer { let _ = HcSqlite.close(db) }
+        assert(hc_fixture_exec(db, c"CREATE TABLE session_v2(id TEXT PRIMARY KEY, directory TEXT, title TEXT, parent_id TEXT, time_archived INTEGER)"))
+        assert(hc_fixture_exec(db, c"INSERT INTO session_v2 VALUES ('ses_ABCDEFGH','/x',' A ',NULL,NULL), ('ses_12345678','/x','B',NULL,NULL)"))
+        let rows: Vec<HcTab> = [HcTab { id:"ses_ABCDEFGH", title:"A" }, HcTab { id:"ses_12345678", title:"B" }]
+        assert(hc_verified_rows(db, "/x", rows))
+        assert(!hc_verified_rows(db, "/x' OR 1=1 --", rows))
+        assert(hc_fixture_exec(db, c"UPDATE session_v2 SET directory='/other' WHERE title='B'"))
+        assert(!hc_verified_rows(db, "/x", rows))
+        assert(hc_fixture_exec(db, c"UPDATE session_v2 SET directory='/x', parent_id='ses_ABCDEFGH' WHERE title='B'"))
+        assert(!hc_verified_rows(db, "/x", rows))
+        assert(hc_fixture_exec(db, c"UPDATE session_v2 SET parent_id=NULL, time_archived=1 WHERE title='B'"))
+        assert(!hc_verified_rows(db, "/x", rows))
+        assert(hc_fixture_exec(db, c"UPDATE session_v2 SET time_archived=NULL, title='C' WHERE title='B'"))
+        assert(!hc_verified_rows(db, "/x", rows))
+    }
+}
+
+
+test "journal recovery requires the same confirmed foreground identity" {
+    let p = Pane { id:"t9",agent:"codex",pid:30,born:1234,cwd:"/repo" }
+    let ok = "{\"address\":\"t9\",\"state\":\"live\",\"created_ms\":1234,\"pid\":30,\"foreground\":{\"name\":\"codex\",\"cwd\":\"/repo\",\"pid\":30},\"labels\":{}}"
+    assert(confirmed_reader(p,"one",ok))
+    for row in [ok.replace("t9","t7"),ok.replace("1234","1235"),ok.replace("/repo","/tmp"),ok.replace("codex","bash"),
+        ok.replace(",\"pid\":30}","}"),ok.replace("{}", "{\"resume.session\":\"different\"}"),ok.replace("live","gone")] {
+        assert(!confirmed_reader(p,"one",row))
+    }
+}

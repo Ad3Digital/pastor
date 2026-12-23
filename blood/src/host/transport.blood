@@ -1,0 +1,119 @@
+namespace pastor
+
+/// Limit the network surface twice. The TLS endpoint belongs to Tailscale.
+layer LocalSockets: std.sys.Net needs { std.sys.Net, std.os.Libc } {
+    fn accept_nonblocking(listener: std.os.Fd) -> std.os.Fd fails { std.sys.IoError } {
+        let client = std.sys.Net.accept_nonblocking(listener)?
+        let peer = std.os.peer_addr(client) ?? 0
+        if peer >> 24 != 127 {
+            std.sys.Net.close(move client) ?? ()
+            fail std.sys.io_of(std.os.EPERM, "peer")
+        }
+        move client
+    }
+    ..
+}
+
+fn wall_ms() -> u64 needs { std.sys.Clock } {
+    let t = std.sys.Clock.wall().ns
+    if t > 0 { (t / 1_000_000).to_u64() } else { 0 }
+}
+
+fn serve(port: u16)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, http.ConnHandler, std.sys.Stdio }
+    fails { std.sys.IoError } {
+    let listener = http.listen(port)?
+    defer { std.sys.Net.close(move listener) ?? () }
+    std.sys.Net.set_nonblocking(listener, true)?
+    let raw = listener.borrow().raw_fd()
+    let sockets = http.SocketTransport { listener: raw }
+    let config = http.Config { max_body: 8_388_608, idle_ms: 20_000, read_progress_ms: 5_000,
+        write_ms: 15_000, linger_ms: 200, max_requests: 100 }
+    let reactor = http.Reactor.open(config, raw, 48)?
+    defer reactor.close_sockets(sockets)
+    let date = http.DateCache.new()
+    let ms = std.sys.Clock.now() / 1_000_000
+    std.sys.Stdio.eprintln("Pastor Blood · http://127.0.0.1:$port")
+    while true {
+        reactor.wait(ms)?
+        let now = date.now()
+        reactor.dispatch_handler_service_sockets(sockets, now)?
+        ms = now.ms
+    }
+}
+
+fn extract(rx: [u8], s: std.bytes.Span) -> str {
+    std.text.from_utf8_slice(rx[s.off.to_u64()..s.off.to_u64()+s.len.to_u64()]) ?? ""
+}
+
+fn header_value(head: http.RequestHead, rx: [u8], name: str) -> str {
+    let .Ok(span) = try http.header(rx, head, name) else { return "" }
+    extract(rx, span)
+}
+
+fn device_authorized(c: Config, head: http.RequestHead, rx: [u8]) -> bool {
+    if c.readonly { return false }
+    if c.device_header == "" { return true }
+    let d = header_value(head, rx, c.device_header).trim()
+    d != "" && d != "unknown" && c.allowed.contains(d)
+}
+
+fn access(c: Config, head: http.RequestHead, rx: [u8]) -> u16 {
+    let method = head.method
+    if method != .Get && method != .Head && method != .Post { return 405 }
+    let target = extract(rx, head.target)
+    if !target.starts_with("/") || target.starts_with("//") || target.contains("\\") || target.contains("#") || head.upgrade { return 400 }
+    if head.chunked || head.expect_continue { return 400 }
+    if method != .Post && head.content_length > 0 { return 400 }
+    let seen: Set<str> = Set.new()
+    for line in extract(rx, head.headers).split("\r\n") {
+        let .Ok(at) = try line.find(":") else { continue }
+        let name = std.text.lower(line[..at])
+        if name == "authorization" || name == "host" || name == "origin" || name == "tailscale-user-login" ||
+            name == "content-type" || name == "sec-fetch-site" || name == c.device_header {
+            if !seen.insert(name.clone()) { return 400 }
+        }
+    }
+    if std.text.lower(header_value(head, rx, "host")) != c.host { return 403 }
+    if c.user != "" && std.text.lower(header_value(head, rx, "tailscale-user-login")) != c.user { return 403 }
+    let origin = header_value(head, rx, "origin")
+    if origin != "" && origin != c.origin { return 403 }
+    let site = header_value(head, rx, "sec-fetch-site")
+    if site != "" && site != "same-origin" && site != "none" {
+        let nav = (target=="/" || target=="/new") && method==.Get && header_value(head,rx,"sec-fetch-mode")=="navigate"
+        if !nav { return 403 }
+    }
+    if method == .Post {
+        if origin != c.origin || !device_authorized(c, head, rx) { return 403 }
+        let kind = std.text.lower(header_value(head, rx, "content-type"))
+        if kind != "application/json" && kind != "application/json; charset=utf-8" &&
+            !(target == "/api/upload" && kind == "application/octet-stream") { return 415 }
+        if head.content_length > 131072 && target != "/api/upload" { return 413 }
+    }
+    0
+}
+
+fn bearer(head: http.RequestHead, rx: [u8]) -> str {
+    let auth = header_value(head, rx, "authorization")
+    if auth.len() < 8 || !auth.is_char_boundary(7) || std.text.lower(auth[..7]) != "bearer " { return "" }
+    auth[7..].trim()
+}
+
+layer PastorApi(move config: Config, calls: std.sync.Shared<std.sync.Mutex<Calls>>): http.ConnHandler
+    needs { std.os.Libc, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Clock, std.sys.Fs, SystemCrypto, Fido, HcSqlite, LogSqlite, std.sys.Process } {
+    let state: std.sync.Shared<std.sync.Mutex<Memory>> = std.sync.Shared.new_mutex<Memory>(Memory {})
+
+    fn check_head(head: http.RequestHead, rx: [u8], date: [u8], mut tx: std.bytes.Bytes) -> bool {
+        let status = access(config, head, rx)
+        if status == 0 { return true }
+        write_response(mut tx, date, true, head.method == .Head, config.build, rejected(status, "Acesso recusado."))
+        false
+    }
+
+    fn handle(req: http.WireRequest, rx: [u8], date: [u8], close: bool, mut tx: std.bytes.Bytes) {
+        let reply = std.sync.Shared.with_mutex<Memory, Reply>(state, |mut memory: Memory| -> Reply {
+            route(mut memory, config, req, rx, calls)
+        })
+        write_response(mut tx, date, close, req.head.method == .Head, config.build, reply)
+    }
+}

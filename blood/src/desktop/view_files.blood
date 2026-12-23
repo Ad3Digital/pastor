@@ -1,0 +1,167 @@
+namespace pastor
+
+const DESK_PAGE_SIZE: u64 = 8192
+
+fn desk_pages(text: str) -> u64 {
+    if text == "" { 1 } else { 1 + (text.len()-1)/DESK_PAGE_SIZE }
+}
+
+// Adjacent pages meet at the same UTF-8 boundary. Prefer a nearby newline.
+fn desk_break(text: str, at: u64) -> u64 {
+    if at >= text.len() { return text.len() }
+    let end = at
+    while !text.is_char_boundary(end) { end -= 1 }
+    let i = end
+    while i > 0 && end-i < 224 {
+        if text.byte(i-1) == 10 { return i }
+        i -= 1
+    }
+    end
+}
+
+fn desk_page_text(text: str, index: u64) -> str {
+    let page = std.num.min(index,desk_pages(text)-1)
+    let a = desk_break(text,page*DESK_PAGE_SIZE)
+    let b = desk_break(text,(page+1)*DESK_PAGE_SIZE)
+    text[a..b].clone()
+}
+
+fn desk_size(size: u64) -> str {
+    if size < 1024 { return "${size} B" }
+    if size < 1_048_576 { return "${desk_decimal(size*10/1024)} KiB" }
+    "${desk_decimal(size/1_048_576*10+size%1_048_576*10/1_048_576)} MiB"
+}
+
+fn desk_change_color(status: str) -> u32 {
+    match status {
+        "A" | "?" => DESK_GREEN
+        "D" | "U" => DESK_DANGER
+        "R" | "C" => DESK_SKY
+        _ => DESK_AMBER
+    }
+}
+
+fn desk_change_label(status: str) -> str {
+    match status {
+        "A" => "Adicionado"
+        "?" => "Novo"
+        "D" => "Excluído"
+        "U" => "Conflito"
+        "R" => "Renomeado"
+        "C" => "Copiado"
+        "T" => "Tipo alterado"
+        _ => "Modificado"
+    }
+}
+
+priv fn desk_entry(t: DeskTheme, m: Model, mut v: ui.View<Signal>, row: TreeEntry, width: f32) {
+    let caption = if m.changes { row.path.clone() } else { row.name.clone() }
+    let title = desk_short(mut v,caption,width-151.0,15.0)
+    let style = desk_card(t,mut v,false)
+    let action = if row.dir { "folder" } else { "document" }
+    v.row("item-${row.path}",ui.Box {style,h:.Fixed(54.0),pad:ui.Insets.xy(13.0,0.0),align:.Center,gap:9.0}) {mut v =>
+        v.on_click(desk_click(action,row.path))
+        v.describe(0,caption)
+        desk_icon(mut v,if row.dir { "folder" } else { "document" },if row.dir { DESK_AMBER } else { t.soft })
+        desk_label(mut v,title,15.0,t.body,ui.FACE_MEDIUM)
+        v.space()
+        if row.status != "" {
+            let status = if width > 500.0 { desk_change_label(row.status) } else { row.status.clone() }
+            desk_badge(mut v,"status",status,desk_change_color(row.status),t.field)
+        } else if row.dir { desk_icon(mut v,"next",t.soft) }
+        else { desk_label(mut v,desk_size(row.size),12.0,t.soft,ui.FACE_MONO) }
+    }
+}
+
+fn desk_files(t: DeskTheme, m: Model, mut v: ui.View<Signal>, width: f32, wide: bool) {
+    let pad = if wide { 24.0f32 } else { 13.0f32 }
+    let body = width - 2.0*pad
+    let choosing = m.id == ""
+    v.col("files",ui.Box { h:.Fill }) {mut v =>
+        v.row("header",ui.Box {h:.Fixed(69.0),gap:10.0,align:.Center,pad:ui.Insets.xy(pad,0.0)}) {mut v =>
+            desk_button(t,mut v,DeskButton {name:"back",icon:"back",label:"Voltar",w:.Fixed(39.0),tone:"plain"})
+            desk_label(mut v,if m.changes { "Alterações" } else { "Arquivos" },21.0,t.strong,ui.FACE_BOLD)
+            v.space()
+            if !choosing {
+                desk_button(t,mut v,DeskButton {name:"changes",text:if m.changes { "Arquivos" } else { "Alterações" },
+                    icon:if width>=525.0 { if m.changes { "folder" } else { "tree" } } else { "" },
+                    selected:m.changes,w:.Fixed(if width>=525.0 { 138.0 } else { 103.0 }),size:13.0})
+            }
+            desk_button(t,mut v,DeskButton {name:"refresh",icon:"refresh",label:"Atualizar arquivos",w:.Fixed(37.0),tone:"plain"})
+        }
+        desk_rule(t,mut v,"line")
+        if !choosing {
+            let where = if current(m) is .Some(ch) { desk_project(ch) } else { "Projeto" }
+            let caption = if m.folder == "" { where.clone() } else { "${where} / ${m.folder}" }
+            let folder = desk_short(mut v,caption,body-55.0,14.0)
+            v.row("folder",ui.Box {h:.Fixed(46.0),align:.Center,gap:10.0,pad:ui.Insets.xy(pad,0.0)}) {mut v =>
+                if m.folder!="" { desk_button(t,mut v,DeskButton {name:"up",icon:"up",label:"Pasta anterior",w:.Fixed(35.0),h:35.0,tone:"plain"}) }
+                else { desk_icon(mut v,"folder",t.accent) }
+                desk_label(mut v,folder,14.0,t.soft,ui.FACE_MEDIUM)
+            }
+        }
+        v.scroll("tree-${m.id}-${m.changes}-${m.folder}",ui.Box {h:.Fill,pad:ui.Insets.xy(pad,14.0),gap:8.0}) {mut v =>
+            if !m.inbox.writable { desk_text(mut v,"private","O acesso aos arquivos não está habilitado.",15.0,t.soft,ui.FACE_MEDIUM) }
+            else if choosing {
+                let empty = m.inbox.channels.is_empty()
+                desk_label(mut v,if empty { "Nenhum projeto aberto." } else { "Escolha o projeto" },16.0,t.soft,ui.FACE_SEMIBOLD)
+                for ch in m.inbox.channels {
+                    let style = desk_card(t,mut v,false)
+                    let project = desk_short(mut v,desk_project(ch),body-112.0,16.0)
+                    let title = desk_short(mut v,desk_channel_title(m,ch),body-112.0,13.0)
+                    v.row(ch.id,ui.Box {style,h:.Fixed(70.0),align:.Center,gap:12.0,pad:ui.Insets.xy(13.0,0.0)}) {mut v =>
+                        v.on_click(desk_click("files_project",ch.id))
+                        v.describe(0,project)
+                        desk_avatar(t,mut v,ch.agent)
+                        v.col("identity",ui.Box {gap:5.0}) {mut v =>
+                            desk_label(mut v,project,16.0,t.strong,ui.FACE_SEMIBOLD)
+                            desk_label(mut v,title,13.0,t.soft,ui.FACE_MEDIUM)
+                        }
+                        desk_icon(mut v,"next",t.soft)
+                    }
+                }
+            } else {
+                if busy(m,"tree") || busy(m,"doc") { desk_label(mut v,"Lendo arquivos…",14.0,t.accent,ui.FACE_MEDIUM) }
+                if m.files.note != "" { desk_notice(t,mut v,m.files.note,m.files.truncated) }
+                else if m.files.items.is_empty() && !busy(m,"tree") { desk_label(mut v,"Nenhum arquivo disponível.",14.0,t.soft,ui.FACE_MEDIUM) }
+                for entry in m.files.items { desk_entry(t,m,mut v,entry,body) }
+            }
+        }
+    }
+}
+
+fn desk_document(t: DeskTheme, m: Model, mut v: ui.View<Signal>, width: f32) {
+    if m.doc.note != "" { desk_notice(t,mut v,m.doc.note,m.doc.truncated) }
+    let page = desk_page_text(m.doc.text,m.document_page)
+    if page == "" {
+        if m.doc.note == "" { desk_label(mut v,"Arquivo vazio.",14.0,t.soft,ui.FACE_MEDIUM) }
+        return
+    }
+    if m.doc.language == "diff" {
+        v.col("diff",ui.Box {gap:2.0}) {mut v =>
+            let lines = page.split("\n")
+            for i in 0..lines.len() {
+                let line = lines[i]
+                let color = if line.starts_with("+") { DESK_GREEN } else if line.starts_with("-") { DESK_DANGER }
+                    else if line.starts_with("@@") { DESK_SKY } else { t.body }
+                desk_text(mut v,"line-${i}",if line=="" { " " } else { line },if width<480.0 { 12.0 } else { 13.5 },color,ui.FACE_MONO)
+            }
+        }
+    } else {
+        let prose = m.doc.language == "markdown"
+        desk_text(mut v,"content",page,if prose { 16.0 } else if width < 480.0 { 12.5 } else { 14.0 },t.body,
+            if prose { ui.FACE_REGULAR } else { ui.FACE_MONO })
+    }
+}
+
+fn desk_pager(t: DeskTheme, m: Model, mut v: ui.View<Signal>) {
+    let pages = desk_pages(m.doc.text)
+    if pages <= 1 { return }
+    let page = std.num.min(m.document_page,pages-1)
+    desk_rule(t,mut v,"page-line")
+    v.row("pages",ui.Box {align:.Center,gap:14.0,pad:ui.Insets.xy(15.0,10.0)}) {mut v =>
+        desk_button(t,mut v,DeskButton { name:"page",key:"previous",text:"Anterior",value:if page==0 { "0" } else { "${page-1}" }, disabled:page==0 })
+        desk_label(mut v,"${page+1} / ${pages}",13.5,t.soft,ui.FACE_MONO)
+        desk_button(t,mut v,DeskButton { name:"page",key:"next",text:"Próxima",value:"${page+1}",disabled:page+1>=pages })
+    }
+}

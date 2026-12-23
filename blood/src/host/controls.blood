@@ -1,0 +1,58 @@
+namespace pastor
+
+fn safe_picker(agent: str, display: str) -> Picker {
+    let menu = picker(agent, display)
+    menu.title = redact(menu.title)
+    menu.note = cut(redact(menu.note), 32768)
+    for i in 0..menu.options.len() {
+        menu.options[i].title = redact(menu.options[i].title)
+        menu.options[i].detail = redact(menu.options[i].detail)
+    }
+    move menu
+}
+
+fn finish_choice(mut m: Memory, pane: Pane, original: str, a: Action) -> Reply
+    needs { std.os.Libc, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Clock, std.sys.Fs, SystemCrypto, HcSqlite } {
+    // Never replay a navigation sequence. Only a uniquely identified destination
+    // on the same live terminal can receive the final confirmation.
+    let deadline = std.sys.Clock.now() + 1_200_000_000
+    for _ in 0..16 {
+        std.sys.Clock.sleep(std.time.millis(48))
+        if std.sys.Clock.now() > deadline { break }
+        let .Ok(after) = hc_read_ansi(pane.id, 0) else { break }
+        if after == original { continue }
+        let end = confirm_choice(pane.agent, original, after, a.control)
+        if end.error != "" || end.wait || end.keys.len() != 1 { continue }
+        if end.keys[0] != "Enter" && end.keys[0] != "s" { break }
+        if active_pane(mut m, a.id, a.key, true).is_err() { break }
+        let .Ok(final) = hc_read_ansi(pane.id, 0) else { break }
+        if final != after || std.sys.Clock.now() > deadline { break }
+        let drafts = HcDrafts {}
+        return ack(hc_keys(mut drafts, pane.id, end.keys.view_of()))
+    }
+    rejected(409, "A seleção mudou. Confira a opção destacada antes de confirmar.")
+}
+
+fn apply_control(mut m: Memory, pane: Pane, grid: str, a: Action) -> Reply
+    needs { std.os.Libc, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Clock, std.sys.Fs, SystemCrypto, HcSqlite } {
+    if !synchronized_screen(a.key, grid, a.expected) {
+        return rejected(409, "A tela do agente mudou. Confira a seleção.")
+    }
+    let menu = picker(pane.agent, grid)
+    let op = a.control.action
+    if !a.confirm && (menu.kind == "approval" || op == "clear" || op == "compact" || op == "voice" || op == "voice_stop") {
+        return rejected(400, "Confirme a ação.")
+    }
+    let step = instruct(pane.agent, grid, a.control)
+    if step.error != "" { return rejected(409, step.error) }
+    if step.next == "usage" { return success() }
+    if step.wait && step.next != "confirm" { return rejected(409, "Confirmação não disponível.") }
+    let drafts = HcDrafts {}
+    if step.text != "" && step.keys.is_empty() && step.submit {
+        return ack(hc_send(mut drafts, pane.id, step.text, true))
+    }
+    if step.keys.is_empty() || step.text != "" { return rejected(409, "Ação não reconhecida.") }
+    let sent = hc_keys(mut drafts, pane.id, step.keys.view_of())
+    if sent.is_err() || !step.wait { return ack(sent) }
+    finish_choice(mut m, pane, grid, a)
+}

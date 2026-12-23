@@ -1,0 +1,123 @@
+/// File requests carry a relative name only. Start at the working directory
+/// from the live pane, walk each component with openat(O_NOFOLLOW) and verify
+/// the kernel's path for the open handle before returning names or bytes.
+namespace pastor
+
+const TREE_NO_ROOT: str = "O terminal não tem uma pasta de projeto disponível."
+const TREE_MISSING: str = "Arquivo ou pasta indisponível."
+const TREE_LIMIT: u64 = 1_048_576
+const TREE_ENTRIES: u64 = 2000
+
+struct TreeRoot {
+    base: str
+    private_paths: Vec<str>
+}
+
+fn tree_private_name(name: str) -> bool {
+    let key = std.text.ascii_lower_str(name)
+    if key.contains(".enc.yaml.") || key.contains(".enc.yml.") || key.ends_with(".enc.yaml~") || key.ends_with(".enc.yml~") { return true }
+    if key == ".git" || key == ".ssh" || key == ".gnupg" || key == ".aws" || key == ".kube" ||
+        key == ".docker" || key == ".password-store" || key == ".netrc" || key == ".npmrc" ||
+        key == ".pypirc" || key == ".git-credentials" || key == ".vault" || key == ".sops" ||
+        key == ".codex" || key == ".claude" || key == ".opencode" || key == ".herdr" ||
+        key == ".bash_history" || key == ".zsh_history" || key == "id_rsa" || key == "id_ecdsa" ||
+        key == "id_ed25519" || key == "id_dsa" { return true }
+    for secret in ["crew-trust.json", "pack-trust.json", "paired-devices.json", "pairing-pending.json",
+        "local-secret", "push-subscriptions.json", "standby-devices.json", "stt.json", ".env", ".envrc",
+        "secrets", "credentials", "auth.json", "tokens.json", "token.json", "passwords", "private-key"] {
+        if key == secret || key.starts_with("${secret}.") || key.starts_with("${secret}-") || key == "${secret}~" { return true }
+    }
+    for suffix in [".enc.yaml", ".enc.yml", ".sops.yaml", ".sops.yml", ".key", ".pem", ".p12", ".pfx",
+        ".kdbx", ".jks", ".keystore", ".age", ".gpg", ".sqlite", ".sqlite3", ".db", ".env"] {
+        if key.ends_with(suffix) { return true }
+    }
+    false
+}
+
+fn tree_valid_name(name: str) -> bool {
+    name != "" && name.len() <= 255 && name != "." && name != ".." && !name.contains("/") &&
+        !name.contains("\\") && hc_single_line(name) && !tree_private_name(name) && redact(name) == name
+}
+
+fn tree_relative(path: str) -> bool {
+    if path == "" { return true }
+    if path.len() > 4096 || path.starts_with("/") || path.ends_with("/") || path.contains("//") { return false }
+    for part in path.split("/") { if !tree_valid_name(part) { return false } }
+    true
+}
+
+fn tree_join(dir: str, name: str) -> str {
+    if dir == "" { name.clone() } else { "${dir}/${name}" }
+}
+
+fn tree_within(path: str, base: str) -> bool {
+    base != "" && (path == base || path.starts_with("${base}/"))
+}
+
+fn tree_narrow(path: str, home: str) -> bool {
+    if !path.starts_with("/") || !home.starts_with("/") || path.len() > 4096 ||
+        !path[1..path.len()].contains("/") || !tree_relative(path[1..path.len()]) ||
+        tree_within(home, path) { return false }
+    for blocked in ["/proc", "/dev", "/sys", "/boot", "/etc", "/run", "/var/log", "/var/lib"] {
+        if tree_within(path, blocked) { return false }
+    }
+    true
+}
+
+fn tree_allowed(root: TreeRoot, full: str) -> bool {
+    if full.len() > 4096 || !tree_within(full, root.base) { return false }
+    let folded = std.text.ascii_lower_str(full)
+    for path in root.private_paths { if tree_within(folded, path) { return false } }
+    true
+}
+
+fn tree_root(p: Pane) -> Option<TreeRoot> needs { std.sys.Fs, std.sys.Env } {
+    let end = p.cwd.len()
+    while end > 1 && p.cwd.byte(end-1) == 47 { end -= 1 }
+    let base = p.cwd[0..end].clone()
+    let home = std.sys.Env.var("HOME") ?? ""
+    if !tree_narrow(base, home) { return .None }
+    let .Ok(real_home) = try std.sys.Fs.resolve(home) else { return .None }
+    if !tree_narrow(base, real_home) || (std.sys.Fs.resolve(base) ?? "") != base { return .None }
+    let config = std.sys.Env.var("XDG_CONFIG_HOME") ?? "${home}/.config"
+    let data = std.sys.Env.var("XDG_DATA_HOME") ?? "${home}/.local/share"
+    let state = std.sys.Env.var("XDG_STATE_HOME") ?? "${home}/.local/state"
+    let denied: Vec<str> = []
+    for path in [state_root(), std.sys.Env.var("PASTOR_CONFIG_DIR") ?? "${config}/pastor",
+        std.sys.Env.var("PASTOR_IMPORT_DIR") ?? "", "${state}/pastor", "${state}/pastor-next",
+        "${state}/pastor-blood-native", "${config}/pastor-blood-native", "${data}/opencode", "${state}/opencode",
+        "${config}/opencode", "${config}/herdr", "${data}/herdr"] {
+        if path == "" { continue }
+        let real = std.sys.Fs.resolve(path) ?? path.clone()
+        denied.push(std.text.ascii_lower_str(path))
+        if real != path { denied.push(std.text.ascii_lower_str(real)) }
+    }
+    let scope = TreeRoot { base, private_paths: move denied }
+    if !tree_allowed(scope, scope.base) { return .None }
+    .Some(move scope)
+}
+
+fn tree_dir(path: str) -> std.os.DirFd needs { std.os.Libc } fails { std.os.Errno } {
+    if path.len() <= 1 || !path.starts_with("/") { fail std.os.Errno { code:std.os.EINVAL } }
+    let dir = std.os.DirFd.open_dir_nofollow("/")?
+    for part in path[1..path.len()].clone().split("/") {
+        let result = try dir.open_dir_at_nofollow(part)
+        dir.close_quiet()
+        dir = match result {
+            .Ok(child) => move child
+            .Err(err) => fail err
+        }
+    }
+    move dir
+}
+
+fn tree_named(fd: i32, expected: str) -> bool needs { std.sys.Fs } {
+    (std.sys.Fs.read_link("/proc/self/fd/${fd}") ?? "") == expected
+}
+
+fn tree_leaf(dir: std.os.DirFd, name: str) -> Option<std.sys.Stat> needs { std.os.Libc } {
+    let .Ok(stat) = try dir.fstatat(name, std.os.AT_SYMLINK_NOFOLLOW) else { return .None }
+    let item = std.sys.stat_meta(stat)
+    if (item.kind is .File && std.sys.stat_nlink(stat) == 1) || item.kind is .Dir { return .Some(item) }
+    .None
+}

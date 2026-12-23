@@ -1,0 +1,583 @@
+namespace pastor
+
+priv fn sample_client() -> Model {
+    let one = Channel {id:"t1", key:"pane-one", title:"Desenvolvimento", agent:"agy", space:"g1",tab:"a1", born:1}
+    let two = Channel {id:"t2", key:"pane-two", title:"Novo modelo", agent:"opencode",space:"g2",tab:"a2",born:2}
+    Model {token:"fixture",seed:"0123456789abcdef",connected:true,boot:false,now:100000,
+        inbox:Inbox {station:"teste",writable:true,channels:[one,two],device:"local"}}
+}
+
+priv fn sample_chat() -> Model {
+    let m = sample_client()
+    let _ = room(mut m,"t1",true)
+    m.pending.clear()
+    m.effects.clear()
+    m.feed = Feed {id:"t1",key:"pane-one",expected:"verified",ready:true,writable:true}
+    m
+}
+
+test "draft stays with the tab even on late storage and HTTP responses" {
+    let m = sample_client()
+    assert(room(mut m,"t1",true))
+    let old_req = m.next
+    input(mut m,"draft","Uma pergunta")
+    assert(room(mut m,"t2",true))
+    let new_req = m.next
+    reply(mut m,Signal {kind:"response",id:old_req,status:403,value:r#"{"error":"device expired"}"#})
+    assert(!m.pairing && busy(m,"read") && m.next == new_req)
+    storage_reply(mut m,Signal {kind:"stored",name:draft_slot("pane-one"),value:r#"{"text":"outra"}"#})
+    assert(m.draft.text == "")
+    input(mut m,"draft","Outra ideia")
+    assert(room(mut m,"t1",true))
+    assert(m.draft.text == "Uma pergunta")
+}
+
+test "terminal input is transient and never saved as the chat draft" {
+    let m = sample_chat()
+    input(mut m,"draft","Texto de conversa")
+    switch_terminal(mut m)
+    assert(m.terminal && m.draft.text == "")
+    m.effects.clear()
+    input(mut m,"draft","texto local")
+    assert(m.effects.is_empty())
+    switch_terminal(mut m)
+    assert(!m.terminal && m.draft.text == "Texto de conversa")
+}
+
+test "a cleared imported draft cannot reappear, OpenCode needs tab identity" {
+    let m = sample_chat()
+    storage_reply(mut m,Signal {kind:"stored",name:"pastor:draft:default:t1",value:r#"{"text":"Recuperada","at":12}"#})
+    assert(m.draft.text=="Recuperada")
+    input(mut m,"draft","")
+    let last = m.effects[m.effects.len()-1].clone()
+    assert(last.kind=="save")
+    let n = sample_chat()
+    storage_reply(mut n,Signal {kind:"stored",name:last.name.clone(),value:last.value.clone()})
+    assert(n.draft.loaded && n.draft.text=="" && n.effects.is_empty())
+    assert(room(mut m,"t2",true))
+    storage_reply(mut m,Signal {kind:"stored",name:"pastor:draft:default:t2",value:r#"{"text":"Não trazer","at":12}"#})
+    assert(m.draft.text=="")
+}
+
+test "a previous name needs the exact old scope and a clear is permanent" {
+    let m = sample_client()
+    let name = r#"[null,null,"g1","a1","t1","agy"]"#
+    m.older_names.insert(name.clone(),"Histórico")
+    m.older_names.insert(r#"[null,null,"g2","a1","t2","opencode"]"#,"Aba errada")
+    import_names(mut m)
+    assert(channel_name(m,m.inbox.channels[0])=="Histórico")
+    assert(channel_name(m,m.inbox.channels[1])=="Novo modelo")
+    assert(room(mut m,"t1",true))
+    m.alias = ""
+    save_alias(mut m)
+    m.older_names.insert(name.clone(),"Histórico")
+    import_names(mut m)
+    assert(channel_name(m,m.inbox.channels[0])=="Desenvolvimento")
+}
+
+test "empty composer focuses without writing and pending send preserves later edits" {
+    let m = sample_chat()
+    submit(mut m)
+    assert(m.effects.len()==1 && m.effects[0].kind=="focus")
+    input(mut m,"draft","Pergunta um")
+    submit(mut m)
+    let number = m.next
+    assert(locked(m) && m.action.value=="Pergunta um")
+    input(mut m,"draft","Pergunta dois")
+    submit(mut m)
+    assert(m.next==number)
+    reply(mut m,Signal {kind:"response",id:number,status:200,value:r#"{"ok":true}"#})
+    assert(m.draft.text=="Pergunta dois" && !locked(m))
+}
+
+test "automatic update waits for a safe inbox and fires once" {
+    let m = sample_chat()
+    m.build = "original"
+    read_feed(mut m,false)
+    let raw = std.json.encode(m.feed)
+    reply(mut m,Signal {kind:"response",id:m.next,status:200,build:"fresh",value:raw})
+    m.now += 5_000
+    m.effects.clear()
+    schedule(mut m)
+    for e in m.effects { assert(e.kind!="reload") }
+    home_screen(mut m,"inbox")
+    m.panel = "settings"
+    schedule(mut m)
+    for e in m.effects { assert(e.kind!="reload") }
+    m.panel = ""
+    schedule(mut m)
+    schedule(mut m)
+    let updates = 0u64
+    for e in m.effects { if e.kind=="reload" { updates+=1 } }
+    assert(updates==1)
+}
+
+test "the list of choices opens once and does not falsely time out after selection" {
+    let m = sample_chat()
+    input(mut m,"draft","/models")
+    submit(mut m)
+    assert(m.action.op=="control" && m.action.control.action=="models")
+    reply(mut m,Signal {kind:"response",id:m.next,status:200,value:r#"{"ok":true}"#})
+    let normal = m.feed.clone()
+    let changed = normal.clone()
+    changed.expected = "models"
+    changed.menu = Picker {kind:"models",options:[Pick {key:"one",title:"Escolha",selected:true}]}
+    reply(mut m,Signal {kind:"response",id:m.next,status:200,value:std.json.encode(changed)})
+    assert(m.panel=="models" && m.quick_pending=="")
+    click(mut m,"use","")
+    assert(m.action.control.action=="choose")
+    reply(mut m,Signal {kind:"response",id:m.next,status:200,value:r#"{"ok":true}"#})
+    reply(mut m,Signal {kind:"response",id:m.next,status:200,value:std.json.encode(normal)})
+    assert(m.panel=="" && m.quick_pending=="")
+    m.now+=7_000
+    schedule(mut m)
+    assert(m.toast=="")
+}
+
+test "a stale approval or send cannot use a different pane" {
+    let m = sample_chat()
+    choose_action(mut m,"clear","")
+    assert(m.panel=="confirm")
+    m.key="pane-two"
+    confirmed(mut m)
+    assert(!busy(m,"write") && m.error!="")
+    m.key="pane-one"
+    m.inbox.writable=false
+    input(mut m,"draft","Nova pergunta")
+    submit(mut m)
+    assert(!busy(m,"write") && m.draft.text!="")
+}
+
+test "a profile is one explicit launch with no implicit prompt or borrowed arguments" {
+    let m = sample_chat()
+    m.inbox.launchers.push(Pick {key:"codex",title:"Codex"})
+    m.inbox.directory.profiles.push(Profile {key:"p",title:"Teste",agent:"opencode",role:"work",model:"local/model2"})
+    open_new(mut m,true)
+    click(mut m,"profile","p")
+    assert(m.profile=="p" && m.launcher=="opencode")
+    click(mut m,"launcher","codex")
+    assert(m.profile=="" && m.launcher=="codex")
+    click(mut m,"profile","p")
+    let renamed = m.clone()
+    renamed.inbox.directory.profiles.clear()
+    create_room(mut renamed)
+    assert(!busy(renamed,"write") && renamed.error!="")
+    create_room(mut m)
+    assert(busy(m,"write") && m.action.id=="t1" && m.action.profile=="p" && m.action.value=="")
+}
+
+test "a long multibyte message can be edited and cannot silently lose text on send" {
+    let m = sample_chat()
+    let input_text = "Á"
+    for _ in 0..16 { input_text.push(input_text.clone()) }
+    input(mut m,"draft",input_text)
+    submit(mut m)
+    assert(!busy(m,"write") && m.draft.text==input_text && m.error!="")
+}
+
+priv fn pages_of(base: u64) -> History {
+    let batch=History {more:base>0,offset:base}
+    for i in base..base+80 {
+        batch.events.push(Event{role:"assistant",ts:"",text:"$i"})
+    }
+    move batch
+}
+
+test "deep history holds two pages, can advance, ignores late refresh and resets per room" {
+    let m=sample_chat()
+    accept_history(mut m,pages_of(800))
+    read_feed(mut m,false)
+    let late=m.next
+    click(mut m,"older","")
+    assert(busy(m,"older") && !busy(m,"read"))
+    assert(m.next>late)
+    let data=std.json.encode(Feed{id:m.id.clone(),key:m.key.clone(),history:.Some(pages_of(720))})
+    reply(mut m,Signal {id:m.next,kind:"response",status:200,value:data})
+    assert(m.history.events.len()==160 && m.pages.inner==800 && !reading_past(m))
+    for i in 0..9 {
+        page_arrived(mut m,pages_of(640-80*i),"earlier")
+        assert(m.history.events.len()<=160)
+    }
+    assert(!m.history.more && reading_past(m))
+    assert(m.history.events[0].text=="0" && m.pages.back.len()==10)
+    accept_history(mut m,pages_of(812))
+    assert(m.history.events[0].text=="0")
+    for i in 1..10 {
+        assert(m.pages.back[m.pages.back.len()-1]==80*(i+1))
+        page_arrived(mut m,pages_of(i*80),"later")
+        assert(m.history.events[0].text=="${80*i}")
+    }
+    click(mut m,"latest","")
+    assert(busy(m,"older"))
+    let tip=std.json.encode(Feed{id:m.id.clone(),key:m.key.clone(),history:.Some(pages_of(812))})
+    reply(mut m,Signal {id:m.next,kind:"response",status:200,value:tip})
+    assert(!reading_past(m) && m.history.events[79].text=="891" && m.feed.stamp=="")
+    page_arrived(mut m,pages_of(732),"earlier")
+    page_arrived(mut m,pages_of(652),"earlier")
+    assert(reading_past(m) && room(mut m,"t2",true))
+    assert(!reading_past(m) && m.history.events.is_empty())
+}
+
+test "non advancing cursor and large journal do not duplicate or accumulate content" {
+    let m=sample_chat()
+    accept_history(mut m,pages_of(160))
+    page_arrived(mut m,pages_of(160),"earlier")
+    assert(m.error!="" && m.history.events.len()==80)
+    let block=""
+    for _ in 0..1024 { block.push("0123456789") }
+    for i in 0..80 { m.history.events[i].result=block.clone() }
+    let batch=pages_of(80)
+    for i in 0..80 { batch.events[i].result=block.clone() }
+    page_arrived(mut m,move batch,"earlier")
+    assert(reading_past(m) && m.history.events.len()==80 && m.history.offset==80)
+}
+
+test "a host draft leaves mobile text untouched and still permits model picker" {
+    let m=sample_chat()
+    assert(room(mut m,"t2",true))
+    m.feed=Feed {id:m.id.clone(),key:m.key.clone(),expected:"verified",ready:false,writable:true,draft_at_host:true}
+    input(mut m,"draft","mensagem local")
+    submit(mut m)
+    assert(m.draft.text=="mensagem local" && m.error.contains("computador") && !busy(m,"write"))
+    click(mut m,"command","models")
+    assert(m.action.control.action=="models" && busy(m,"write") && m.draft.text=="mensagem local")
+}
+
+priv fn review_sample() -> Model {
+    let m=sample_chat()
+    m.inbox.channels[0].workspace="scope"
+    m.inbox.channels[1].workspace="scope"
+    m.history.events=[
+        Event {role:"assistant",text:"O início da conversa",ts:""},
+        Event {role:"user",text:"conteúdo do operador",ts:""},
+        Event {role:"assistant",text:"Mensagem pública\nConfira o resultado.",ts:""},
+        Event {role:"assistant",tool:"edit",text:"arquivo-privado",result:"saída-privada",ts:""},
+        Event {role:"summary",text:"nota reservada",ts:""}
+    ]
+    m.inbox.directory.profiles=[Profile {key:"review-on-1",agent:"codex",role:"review",model:"spec",title:"Astra"}]
+    click(mut m,"review","")
+    move m
+}
+
+test "a review quotes exactly the public response, never running a prompt or changing another draft" {
+    let m=review_sample()
+    let text=m.review.text.clone()
+    assert(m.panel=="review" && text.contains("> Mensagem pública\n> Confira o resultado."))
+    for secret in ["início","operador","arquivo-privado","saída-privada","nota reservada"] { assert(!text.contains(secret)) }
+    click(mut m,"review_target","pane-two")
+    assert(m.panel=="review_draft" && m.id=="t2" && !busy(m,"write") && !review_can_insert(m))
+    storage_reply(mut m,Signal {kind:"stored",name:draft_slot(m.key),value:r#"{"text":"do dispositivo"}"#})
+    assert(!review_can_insert(m))
+    click(mut m,"review_insert","")
+    assert(m.draft.text=="do dispositivo" && !busy(m,"write"))
+    click(mut m,"dismiss","")
+    assert(m.review.text=="" && m.draft.text=="do dispositivo")
+    let n=review_sample()
+    input(mut n,"draft","rascunho A")
+    click(mut n,"review_target","pane-two")
+    storage_reply(mut n,Signal {kind:"stored",name:draft_slot(n.key),value:r#"{"text":""}"#})
+    assert(review_can_insert(n))
+    click(mut n,"review_insert","")
+    assert(n.draft.text==text && n.panel=="" && n.review.text=="" && !busy(n,"write"))
+    assert(room(mut n,"t1",true) && n.draft.text=="rascunho A")
+}
+
+test "wrong project and stale agent keys are never review targets" {
+    let m=review_sample()
+    m.inbox.channels[1].workspace="wrong"
+    click(mut m,"review_target","pane-two")
+    assert(m.id=="t1" && !busy(m,"write") && m.error!="")
+    m.inbox.channels[1].workspace="scope"
+    click(mut m,"review_target","pane-two")
+    m.draft.loaded=true
+    assert(review_can_insert(m))
+    m.inbox.channels[1].key="changed"
+    click(mut m,"review_insert","")
+    assert(m.draft.text=="" && !busy(m,"write"))
+}
+
+test "a review launch carries only the profile and checks the new terminal before forming a draft" {
+    let m=review_sample()
+    click(mut m,"review_new","review-on-1")
+    assert(m.action.op=="launch" && m.action.profile=="review-on-1" && m.action.value=="Revisão")
+    assert(busy(m,"write") && !std.json.encode(m.effects).contains("Mensagem pública"))
+    reply(mut m,Signal{kind:"response",id:m.next,status:200,value:r#"{"id":"t3","born":7,"changed":true}"#})
+    let target=Channel {id:"t3",key:"start",agent:"shell",born:7,title:"Revisão"}
+    m.inbox.channels.push(target)
+    let rows=std.json.encode(m.inbox)
+    accept_inbox(mut m,rows)
+    assert(m.id=="t3" && m.panel=="" && m.review.target=="t3")
+    m.inbox.channels[2].agent="codex"
+    m.inbox.channels[2].workspace="scope"
+    m.inbox.channels[2].key="arrived"
+    let ready=std.json.encode(m.inbox)
+    accept_inbox(mut m,ready)
+    assert(m.panel=="review_draft" && m.review.revision=="arrived" && !busy(m,"write"))
+}
+
+priv fn voice_sample() -> Model {
+    let m=sample_chat()
+    m.inbox.channels[0].agent="codex"
+    m.inbox.phone_voice=true
+    m.rtc=true
+    click(mut m,"command","voice")
+    assert(m.panel=="call" && !in_call(m) && !busy(m,"live"))
+    click(mut m,"call","start")
+    assert(in_call(m) && !m.call.posted)
+    move m
+}
+
+test "closing the phone stops capture, ignores stale offers and keeps the hangup request alive" {
+    let m=voice_sample()
+    let seed=m.call.nonce.clone()
+    handle(mut m,Signal{kind:"media",seed:seed.clone(),name:"denied"})
+    assert(!in_call(m) && m.error.contains("microfone") && !busy(m,"hangup"))
+    handle(mut m,Signal{kind:"media",seed:seed.clone(),name:"offer",value:"late"})
+    assert(!busy(m,"live"))
+    click(mut m,"command","voice")
+    click(mut m,"call","start")
+    handle(mut m,Signal{kind:"media",seed:seed.clone(),name:"offer",value:"late"})
+    assert(in_call(m) && !busy(m,"live"))
+    let ok=m.call.nonce.clone()
+    handle(mut m,Signal{kind:"media",seed:ok,name:"offer",value:"real"})
+    assert(busy(m,"live") && m.call.posted)
+    let pending=m.next
+    handle(mut m,Signal{kind:"hidden"})
+    assert(busy(m,"hangup") && m.paused && !in_call(m))
+    let count=m.effects.len()
+    assert(m.effects[count-1].keepalive && m.effects[count-1].body.contains("stop"))
+    reply(mut m,Signal{kind:"response",id:pending,status:200,value:r#"{"phase":"answer","sdp":"stale"}"#})
+    assert(!in_call(m) && m.effects.len()==count)
+}
+
+test "a changed voice request cannot inherit explicit consent from the previous request" {
+    let m=voice_sample()
+    m.call.linked=true
+    m.call.posted=true
+    m.call.live=VoiceReply {phase:"confirm",item:"first",prompt:"Pedido original"}
+    send_phone(mut m,"pulse")
+    click(mut m,"call","send")
+    assert(m.call_intent=="send" && m.call_item=="first")
+    reply(mut m,Signal{kind:"response",id:m.next,status:200,value:r#"{"phase":"confirm","item":"second","prompt":"Outro pedido"}"#})
+    assert(m.call_intent=="" && m.call_item=="" && !busy(m,"live"))
+    click(mut m,"call","send")
+    click(mut m,"call","send")
+    assert(busy(m,"live") && m.pending.len()==1 && m.call_intent=="")
+}
+
+test "private search follows earlier pages, highlights one match, and discards cancelled replies" {
+    let m=sample_chat()
+    accept_history(mut m,pages_of(400))
+    input(mut m,"search","arquivo-alvo")
+    click(mut m,"find_past","")
+    let first=m.next
+    assert(m.scan.active && busy(m,"older"))
+    for e in m.effects { assert(!e.path.contains("arquivo-alvo") && !e.body.contains("arquivo-alvo")) }
+    let previous=std.json.encode(Feed{id:m.id.clone(),key:m.key.clone(),history:.Some(pages_of(320))})
+    reply(mut m,Signal{kind:"response",id:first,status:200,value:previous})
+    assert(m.scan.active && m.next>first && m.scan.count==1)
+    let goal=pages_of(240)
+    goal.events[12].tool="read"
+    goal.events[12].result="O arquivo-alvo foi lido"
+    let hit=std.json.encode(Feed{id:m.id.clone(),key:m.key.clone(),history:.Some(move goal)})
+    reply(mut m,Signal{kind:"response",id:m.next,status:200,value:hit})
+    assert(!m.scan.active && match_count(m)==1 && m.scan.count==2 && !busy(m,"older"))
+    click(mut m,"context","12")
+    assert(!filtered(m) && m.open_tool=="12" && m.highlight=="12")
+    let e=m.effects[m.effects.len()-1]
+    assert(e.kind=="scroll" && e.value=="context" && e.name=="12")
+    input(mut m,"search","alterado")
+    click(mut m,"find_past","")
+    let late=m.next
+    click(mut m,"stop_find","")
+    assert(!busy(m,"older") && !m.scan.active)
+    let older=std.json.encode(Feed{id:m.id.clone(),key:m.key.clone(),history:.Some(pages_of(160))})
+    reply(mut m,Signal{kind:"response",id:late,status:200,value:older})
+    assert(m.history.offset==240)
+}
+
+test "old, paused, completed and parallel tools are distinct from live activity" {
+    let m=sample_chat()
+    let a=Event {role:"assistant",ts:"",text:"src/main.blood",tool:"edit_file",status:"pending"}
+    let b=Event {role:"assistant",ts:"",text:"notes.txt",tool:"read_file",status:"done"}
+    let h=History {events:[a.clone(),b],offset:41,more:true}
+    let f=m.feed.clone()
+    f.status="working"
+    f.history=.Some(h)
+    accept_feed(mut m,std.json.encode(f),"")
+    assert(live_work(m) && m.work.cls=="edit" && m.work.subject=="main.blood")
+    m.pages.back.push(0)
+    m.history=History {events:[a.clone()]}
+    let r=Event {role:"assistant",ts:"",text:"src/novo.txt",tool:"read_file",status:"running"}
+    f.history=.Some(History {events:[r]})
+    accept_feed(mut m,std.json.encode(f),"")
+    assert(m.history.events[0].text=="src/main.blood")
+    assert(live_work(m) && m.work.cls=="read" && m.work.subject=="novo.txt")
+    f.history=.None
+    accept_feed(mut m,std.json.encode(f),"")
+    assert(live_work(m) && m.work.cls=="read")
+    f.status="waiting"
+    accept_feed(mut m,std.json.encode(f),"")
+    assert(!live_work(m) && m.work.subject=="")
+    f.history=.Some(History {events:[a,Event {role:"assistant",ts:"",text:"Concluí."}]})
+    f.status="working"
+    accept_feed(mut m,std.json.encode(f),"")
+    assert(live_work(m) && activity_caption(m.work)=="Trabalhando")
+}
+
+test "task transfer is a copy of the typed text, separated from reviewer profiles and hidden data" {
+    let m=review_sample()
+    click(mut m,"dismiss","")
+    let task="Revise a barra de tarefas e teste o teclado no celular."
+    input(mut m,"draft",task)
+    m.inbox.directory.profiles.push(Profile {key:"execution",agent:"opencode",role:"work",model:"local/demo",title:"Local"})
+    m.effects.clear()
+    click(mut m,"delegate","")
+    assert(m.review.role=="work" && m.review.text==task && m.panel=="review")
+    click(mut m,"review_new","review-on-1")
+    assert(!busy(m,"write") && m.panel=="review")
+    click(mut m,"review_new","execution")
+    assert(busy(m,"write") && m.action.value=="Tarefa" && m.action.profile=="execution")
+    assert(!std.json.encode(m.effects).contains(task) && m.draft.text==task)
+    let other=review_sample()
+    click(mut other,"dismiss","")
+    input(mut other,"draft",task)
+    click(mut other,"delegate","")
+    click(mut other,"review_target","pane-two")
+    other.draft.loaded=true
+    click(mut other,"review_insert","")
+    assert(other.draft.text==task && !busy(other,"write"))
+    assert(room(mut other,"t1",true) && other.draft.text==task)
+}
+
+test "task transfer never interprets shortcuts, forwards attachments, or exposes credentials" {
+    let m=review_sample()
+    click(mut m,"dismiss","")
+    for txt in ["","/status"," !ls","/models","Bearer sample-token","A\u{202e}B"] {
+        input(mut m,"draft",txt)
+        click(mut m,"delegate","")
+        assert(m.review.text=="" && !busy(m,"write") && m.draft.text==txt)
+    }
+    input(mut m,"draft","Anexei um documento.")
+    m.draft.file="attachment"
+    click(mut m,"delegate","")
+    assert(m.review.text=="" && m.draft.file=="attachment" && !busy(m,"write"))
+    m.draft.file=""
+    m.inbox.writable=false
+    click(mut m,"delegate","")
+    assert(m.review.text=="" && !busy(m,"write"))
+}
+
+test "launch confirmation compares the live OpenCode display and preserves a cancelled message" {
+    let m=sample_chat()
+    m.inbox.channels[0].agent="opencode"
+    m.feed.requested="local/model2"
+    m.feed.usage.model="Other Model"
+    input(mut m,"draft","Confira o arquivo.")
+    click(mut m,"send","")
+    assert(m.panel=="confirm" && !busy(m,"write") && m.confirm_note.contains("local/model2") && m.confirm_note.contains("Other Model"))
+    click(mut m,"no","")
+    assert(m.draft.text=="Confira o arquivo." && !busy(m,"write"))
+    click(mut m,"send","")
+    m.feed.expected="changed"
+    click(mut m,"yes","")
+    assert(!busy(m,"write") && m.draft.text=="Confira o arquivo.")
+    click(mut m,"send","")
+    click(mut m,"yes","")
+    assert(busy(m,"write") && m.action.confirm && m.action.op=="send" && m.action.value=="Confira o arquivo.")
+}
+
+test "successful action runs are reversible across search and live updates" {
+    let m=sample_chat()
+    let h=History {events:[Event {role:"user",ts:"",text:"Pedido"}]}
+    for i in 0..11 {
+        let state=if i==6 { "error" } else { "done" }
+        h.events.push(Event {role:"assistant",ts:"",text:"arquivo-$i",id:"$i",status:state,tool:"read_file"})
+    }
+    h.events.push(Event {role:"assistant",ts:"",text:"Agora",tool:"bash",status:"pending"})
+    h.events.push(Event {role:"assistant",ts:"",text:"Resultado"})
+    accept_history(mut m,move h)
+    let rows=transcript_rows(m)
+    assert(rows.len()==6 && rows[1].count==6 && rows[2].index==7 && rows[3].count==4)
+    assert(rows[4].index==12 && rows[5].index==13)
+    click(mut m,"tool_group","1")
+    click(mut m,"tool_group","8")
+    assert(transcript_rows(m).len()==16)
+    click(mut m,"tool","3")
+    click(mut m,"tool_group","1")
+    assert(m.open_tool=="" && transcript_rows(m).len()==10)
+    input(mut m,"search","arquivo-2")
+    let one=transcript_rows(m)
+    assert(one.len()==1 && one[0].index==3)
+    show_context(mut m,"3")
+    assert(m.highlight=="3" && m.open_tool=="3" && transcript_rows(m).len()==16)
+    let next=History {events:m.history.events.slice(1,14)}
+    accept_history(mut m,move next)
+    assert(m.open_tool=="2" && transcript_rows(m).len()==15)
+    m.history.offset=60
+    m.history.more=true
+    page_arrived(mut m,History {events:[Event {ts:"",text:"antes",role:"user"}]},"earlier")
+    assert(m.open_tool=="3" && transcript_rows(m).len()==16)
+    home_screen(mut m,"inbox")
+    assert(m.expanded_tools.is_empty())
+    for status in ["error","denied","pending","working","failed",""] {
+        assert(!can_group(Event {role:"assistant",ts:"",text:"Agora",tool:"bash",status:status.clone()}))
+    }
+}
+
+test "an existing picker is reachable without covering the chat or repeating a shortcut" {
+    let m=sample_chat()
+    let feed=m.feed.clone()
+    m.feed=Feed {}
+    feed.menu=Picker {kind:"models",title:"Modelos"}
+    feed.expected="existing picker"
+    accept_feed(mut m,std.json.encode(feed),"")
+    assert(m.panel=="")
+    click(mut m,"command","models")
+    assert(m.panel=="models" && !busy(m,"write"))
+    click(mut m,"dismiss","")
+    feed.expected="refreshed picker"
+    accept_feed(mut m,std.json.encode(feed),"")
+    assert(m.panel=="")
+    feed.menu.kind="approval"
+    accept_feed(mut m,std.json.encode(feed),"")
+    assert(m.panel=="models")
+}
+
+test "first OpenCode delivery reacquires a new identity before loading history" {
+    let m=sample_chat()
+    m.inbox.channels[0].agent="opencode"
+    input(mut m,"draft","Confira as cores.")
+    click(mut m,"send","")
+    assert(busy(m,"write"))
+    reply(mut m,Signal {kind:"response",id:m.next,status:200,value:r#"{"ok":true,"changed":true}"#})
+    assert(m.draft.text=="" && !m.feed.ready && m.feed.expected=="")
+    assert(!busy(m,"read") && !busy(m,"write") && m.opening_until>m.now)
+    m.now+=500
+    schedule(mut m)
+    assert(busy(m,"list") && !busy(m,"read"))
+    let list=m.inbox.clone()
+    reply(mut m,Signal {kind:"response",id:m.next,status:200,value:std.json.encode(list)})
+    assert(!busy(m,"read") && !busy(m,"list") && m.list_at<m.opening_until)
+    m.now+=1000
+    schedule(mut m)
+    assert(busy(m,"list") && !busy(m,"read"))
+    list.channels[0].key="session-created"
+    reply(mut m,Signal {kind:"response",id:m.next,status:200,value:std.json.encode(list)})
+    assert(m.key=="session-created" && m.opening_until==0 && busy(m,"read") && !busy(m,"write"))
+    assert(m.effects[m.effects.len()-1].path.contains("key=session-created") && m.error=="")
+}
+
+test "an unidentified new pane resumes reads without repeating the first message" {
+    let m=sample_chat()
+    m.inbox.channels[0].agent="opencode"
+    input(mut m,"draft","Teste")
+    click(mut m,"send","")
+    reply(mut m,Signal {kind:"response",id:m.next,status:200,value:r#"{"changed":true}"#})
+    m.effects.clear()
+    m.now+=4000
+    schedule(mut m)
+    assert(busy(m,"read") && !busy(m,"write") && m.draft.text=="")
+    for e in m.effects { assert(e.name!="POST") }
+    assert(room(mut m,"t2",true) && m.opening_until==0)
+}

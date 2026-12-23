@@ -1,0 +1,82 @@
+/// Search only the same redacted events the user can already read. Neither
+/// the search phrase nor the filter leaves the device. Follow cursors one at
+/// a time and stop at the next matching range, with a bounded network budget.
+namespace pastor
+
+struct Scan {
+    active: bool = false
+    count: u64 = 0
+    bytes: u64 = 0
+}
+
+fn filtered(m: Model) -> bool { m.filter!="all" || m.search.trim()!="" }
+
+fn event_matches(e: Event, filter: str, query: str) -> bool {
+    if filter=="tools" && e.tool=="" || filter=="messages" && e.tool!="" { return false }
+    if query=="" { return true }
+    std.text.lower(e.text).contains(query) || std.text.lower(e.tool).contains(query) ||
+        std.text.lower(e.result).contains(query) || std.text.lower(e.role).contains(query)
+}
+
+fn match_count(m: Model) -> u64 {
+    let q=std.text.lower(m.search.trim())
+    let count=0u64
+    for event in m.history.events { if event_matches(event,m.filter,q) { count+=1 } }
+    count
+}
+
+fn seek_label(m: Model) -> str {
+    if m.scan.active { return "Parar busca · ${m.scan.count} páginas" }
+    if filtered(m) { "Buscar nas anteriores" } else { "Mensagens anteriores" }
+}
+
+fn seek_action(m: Model) -> str {
+    if m.scan.active { "stop_find" } else if filtered(m) { "find_past" } else { "older" }
+}
+
+fn find_previous(mut m: Model, continuation: bool) {
+    if m.screen!="chat" || m.terminal || !filtered(m) || !m.history.more || busy(m,"older") || !m.online { return }
+    if !continuation { m.scan=Scan {} }
+    m.panel=""
+    page_request(mut m,"find")
+    m.scan.active=busy(m,"older")
+}
+
+fn find_next_batch(mut m: Model) {
+    m.scan.count+=1
+    m.scan.bytes+=page_weight(m.history)
+    m.scan.active=false
+    if match_count(m)>0 {
+        toast(mut m,"Encontrei um trecho anterior.")
+        return
+    }
+    if !m.history.more { toast(mut m,"Você chegou ao início do histórico."); return }
+    if m.scan.bytes>=8_388_608 || m.scan.count>=40 {
+        toast(mut m,"Toque em Buscar nas anteriores para continuar.")
+        return
+    }
+    find_previous(mut m,true)
+}
+
+fn stop_finding(mut m: Model) {
+    if m.scan.active { forget_reads(mut m); m.read_at=0; m.dirty=true }
+    m.scan=Scan {}
+}
+
+fn show_context(mut m: Model, name: str) {
+    if m.screen!="chat" || m.terminal || !filtered(m) { return }
+    let i=std.num.parse_u64(name) ?? m.history.events.len()
+    if i>=m.history.events.len() { return }
+    let e=m.history.events[i]
+    if !event_matches(e,m.filter,std.text.lower(m.search.trim())) { return }
+    let tool=e.tool!=""
+    stop_finding(mut m)
+    m.search=""
+    m.filter="all"
+    m.panel=""
+    m.open_tool=if tool { "$i" } else { "" }
+    m.highlight="$i"
+    m.highlight_until=m.now+4200
+    m.keep_latest=false
+    push(mut m,Effect {kind:"scroll",value:"context",name:"$i"})
+}

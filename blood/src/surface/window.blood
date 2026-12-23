@@ -1,0 +1,130 @@
+/// Retained desktop view, hosted by the official Blood ui.web adapter. Events
+/// from browser services and widget signals use the same client controller.
+namespace pastor
+
+struct Browser {
+    model: Model
+    surface: ui.web.Surface<Signal>
+    outbound: Vec<Effect> = []
+    payload: str = ""
+}
+
+fn surface_event(mut model: Model, move signal: Signal, move cmds: ui.Cmds<Signal>) -> ui.Cmds<Signal> {
+    handle(mut model,signal)
+    cmds
+}
+
+@export("open_surface")
+pub fn open_surface(width: f32, height: f32, reduced: bool) -> u64 {
+    std.hot.box_new<Browser>(Browser {
+        model:Model {reduced}
+        surface:ui.web.Surface.open_with_capacity<Signal>(512,width,height,reduced)
+    })
+}
+
+@export("close_surface")
+pub fn close_surface(handle: u64) -> bool {
+    std.hot.try_box_drop<Browser>(handle)
+}
+
+fn surface_gap(scene: ui.Scene<Signal>, id: ui.Id) -> f32 {
+    for range in scene.routing.displayed.scrolls {
+        if range.key == id.bits { return std.num.max(0.0f32,range.most-scene.scroll_of(id)) }
+    }
+    0.0
+}
+
+// Focus and scroll are scene operations. Delay them until their destination
+// has been laid out and preserve the old distance from the bottom on prepend.
+fn surface_after_layout(mut s: Browser, gap: f32, now: u64, resized: bool) -> bool {
+    let focus = ui.Id.none()
+    // When the on-screen keyboard reduces the viewport, keep the last
+    // message above the composer only if the reader was already near it.
+    let feed = if resized && gap<=72.0 && s.model.screen=="chat" { desk_feed_id(s.model) } else { ui.Id.none() }
+    let retain = 0.0f32
+    let top = false
+    let locate = false
+    let batch = take_effects(mut s.model)
+    for e in batch {
+        if e.kind == "focus" { focus=desk_focus_id(s.model,e.name) }
+        else if e.kind == "scroll" {
+            if e.value=="follow" && gap>72.0 { continue }
+            feed = desk_feed_id(s.model)
+            top = e.value=="start"
+            locate = e.value=="context"
+            retain = if e.value=="anchor" { gap } else { 0.0 }
+        } else if e.kind!="reset" {
+            s.outbound.push(e.clone())
+        }
+    }
+    let changed = false
+    if !focus.is_none() {
+        s.surface.win.input_with(mut s.model,.Focus {id:focus},draw,surface_event)
+        changed=true
+    }
+    for i in 0..s.surface.win.routing.displayed.scrolls.len() {
+        let range = s.surface.win.routing.displayed.scrolls[i]
+        let target = ui.Id {bits:range.key}
+        let offset = s.surface.win.scroll_of(target)
+        if target!=feed && offset<=range.most { continue }
+        let dy = if target==feed && locate { desk_reveal_delta(s.surface.win,s.model) } else if target==feed && top { 0.0-offset } else if target==feed { range.most-retain-offset } else { 0.0f32 }
+        if s.surface.win.eph.scroll_by(target,dy,range.most,now) { changed=true }
+    }
+    changed
+}
+
+@export("step_surface")
+pub fn step_surface(handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i32, mut header: [u32]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<Browser>(handle) else { return 0 }
+    defer { std.hot.box_put<Browser>(handle, move s) }
+    let gap = surface_gap(s.surface.win,desk_feed_id(s.model))
+    let frame = s.surface.step_with(mut s.model,now_ns,kind,mods,a,b,draw,surface_event)
+    if !frame.quit && surface_after_layout(mut s,gap,now_ns,kind==ui.engine.EV_RESIZE) {
+        s.surface.win.invalidate()
+        frame=s.surface.step_with(mut s.model,now_ns,0,0,0,0,draw,surface_event)
+    }
+    s.model.dirty = false
+    ui.web.write_header(frame,mut header)
+}
+
+@export("edit_surface")
+pub fn edit_surface(handle: u64, id: u64, time_ns: u64, basis: u64, command: u32, anchor: u32, caret: u32, data: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<Browser>(handle) else { return false }
+    defer { std.hot.box_put<Browser>(handle, move s) }
+    s.surface.edit_with(mut s.model,id,time_ns,basis,command,anchor,caret,data,draw,surface_event)
+}
+
+/// Service result. Return 1 for a new frame, 2 when no paint is needed.
+@export("pastor_dispatch")
+pub fn pastor_dispatch(box_id: u64, data: [u8]) -> u32 {
+    if data.len() > 16_777_216 { return 0 }
+    let .Ok(text) = try std.text.from_utf8_slice(data) else { return 0 }
+    let .Ok(signal) = try std.json.decode<Signal>(text) else { return 0 }
+    let .Some(s) = std.hot.try_box_take<Browser>(box_id) else { return 0 }
+    defer { std.hot.box_put<Browser>(box_id,move s) }
+    handle(mut s.model,signal)
+    if s.model.dirty { s.surface.win.invalidate() }
+    if s.model.dirty || !s.model.effects.is_empty() { 1 } else { 2 }
+}
+
+@export("pastor_pending")
+pub fn pastor_pending(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<Browser>(handle) else { return 0 }
+    defer { std.hot.box_put<Browser>(handle,move s) }
+    if !s.outbound.is_empty() && s.payload=="" {
+        s.payload = std.json.encode(s.outbound)
+        s.outbound.clear()
+    }
+    s.payload.len().to_u32()
+}
+
+@export("pastor_read")
+pub fn pastor_read(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<Browser>(handle) else { return 0 }
+    defer { std.hot.box_put<Browser>(handle,move s) }
+    let n = s.payload.len()
+    if n > out.len() { return 0 }
+    for i in 0..n { out[i]=s.payload.byte(i) }
+    s.payload=""
+    n.to_u32()
+}

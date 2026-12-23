@@ -1,0 +1,259 @@
+namespace pastor
+
+fn settings_panel(m: Model) -> str {
+    let red = button("theme","red","Vermelho Blood","<i class=swatch></i>Vermelho${if !m.blue {icon("check")} else {""}}",if m.blue { "color" } else { "color checked" })
+    let blue = button("theme","blue","Azul","<i class='swatch ocean'></i>Azul${if m.blue {icon("check")} else {""}}",if m.blue { "color checked" } else { "color" })
+    let body = "<h3>Aparência</h3><div class=split>$red$blue</div><h3>Este aparelho</h3>"
+    if !m.inbox.directory.stations.is_empty() { body.push(line_button("station","","Trocar de estação","stack",m.inbox.station)) }
+    body.push(line_button("devices","","Dispositivos","device",m.inbox.device))
+    if m.webauthn && m.inbox.writable {
+        body.push(line_button("passkey","register","Adicionar chave de acesso","check","Face ID, biometria ou PIN",false,locked(m)))
+    }
+    if m.native_view { body.push(line_button("native","","Blood Native UI","stack","Abrir a interface da janela nativa")) }
+    body.push(line_button("usage","","Uso e limites","meter"))
+    body.push(line_button("news","","Novidades","bell"))
+    body.push(line_button("refresh","","Sincronizar agora","refresh",m.inbox.station))
+    if m.upgrade != "" { body.push(line_button("reload","","Atualização disponível","down")) }
+    body.push(line_button("logout","","Desconectar aparelho","close"))
+    body.push("<small class=version>Pastor Blood · ${html(m.build)}</small>")
+    body
+}
+
+fn devices_panel(m: Model) -> str {
+    if busy(m,"devices") { return "<p>Carregando dispositivos…</p>" }
+    let body = ""
+    for d in m.devices.devices {
+        let name = html(d.label)
+        let status = if d.current { "Este aparelho" } else if d.expired { "Acesso vencido" } else {
+            let at = clock_label(d.seen,m.now,m.offset,true)
+            if at == "" { "Pareado" } else { "Último acesso às $at" }
+        }
+        let remove = if m.inbox.writable { small("revoke","Revogar acesso de ${d.label}","trash","tap destructive",d.label) } else { "" }
+        body.push("<div class=member>${icon("device")}<div class=blurb><b>$name</b><small>$status</small></div>$remove</div>")
+    }
+    body
+}
+
+fn menu_panel(m: Model) -> str {
+    let body = ""
+    if m.screen != "chat" { body.push(line_button("open",m.id,"Abrir conversa","chat")) }
+    if m.screen == "chat" {
+        body.push(line_button("search","","Procurar na conversa","find"))
+        if current(m) is .Some(ch) && can_delegate(m,ch) {
+            body.push(line_button("delegate","","Passar tarefa a outro agente","spaces","Usar meu rascunho"))
+        }
+        if current(m) is .Some(ch) && reviewable(m,ch) { body.push(line_button("review","","Revisar com outro agente","check","Última resposta desta página")) }
+        if m.native_view { body.push(line_button("native","","Abrir na Blood Native UI","stack")) }
+    }
+    body.push(line_button("rename","","Renomear neste aparelho","edit"))
+    if m.inbox.writable {
+        body.push(line_button("files",m.id,"Arquivos do projeto","folder"))
+        body.push(line_button("new_tab","","Nova aba no espaço","new"))
+    }
+    body.push(line_button("usage","","Ver uso e limites","meter"))
+    if m.inbox.writable { body.push(text_button("end","","Encerrar sessão","line destructive","trash")) }
+    body
+}
+
+fn quick_panel(m: Model) -> str {
+    let .Some(ch) = current(m) else { return "" }
+    let label = html(harness_name(ch.agent))
+    let out = "<div class=heading>${logo(ch.agent)}<b>$label</b><small>${html(m.feed.usage.model)}</small></div>"
+    if !m.terminal {
+        out.push("<div class=shortcuts>")
+        for item in quick_actions(ch.agent) {
+            let glyph = match item.key {
+                "models" => "stack"
+                "usage" => "meter"
+                "status" => "status"
+                "sessions" => "tabs"
+                "compact" => "compact"
+                "clear" => "trash"
+                "voice" | "voice_stop" => "phone"
+                _ => "terminal"
+            }
+            out.push(line_button("command",item.key,item.title,glyph,item.detail,false,!m.inbox.writable))
+        }
+        out.push("</div>")
+    }
+    if m.terminal || quick_actions(ch.agent).is_empty() {
+        out.push("<h3>Teclas do terminal</h3><div class=keys>")
+        for key in ["Escape","Enter","Tab","Up","Down","Left","Right","ctrl+c","ctrl+d","PageUp","PageDown","Backspace"] {
+            out.push(text_button("key",key,key,"key"))
+        }
+        out.push("</div>")
+    }
+    if !m.terminal { out.push(line_button("terminal","","Abrir terminal","terminal")) }
+    out
+}
+
+fn tabs_panel(m: Model) -> str {
+    let .Some(ch) = current(m) else { return "" }
+    let list = if !m.feed.tabs.is_empty() { m.feed.tabs.clone() } else { ch.tabs.clone() }
+    let body = search_field("tabs",m.tab_query,"Buscar nas abas")
+    let found = 0u64
+    for tab in list {
+        if !word_find(tab.title,m.tab_query) && m.tab_query.trim() != "${tab.index + 1}" { continue }
+        body.push(line_button("tab",tab.id,"${tab.index+1}   ${tab.title}","chat",if tab.active { "Aba atual" } else { "" },tab.active,tab.active || !m.inbox.writable))
+        found += 1
+    }
+    if found == 0 {
+        body.push(if list.is_empty() { "<p>O OpenCode não identificou as abas da janela atual. Confira o terminal.</p>" } else { "<p>Nenhuma aba com esse nome.</p>" })
+    }
+    body.push(line_button("command","sessions","Buscar outras conversas","find","/sessions"))
+    body.push(line_button("command","clear","Nova conversa","new","/new"))
+    body
+}
+
+fn picker_panel(m: Model) -> str {
+    let .Some(ch) = current(m) else { return "" }
+    let menu = m.feed.menu
+    let family = control_family(ch.agent)
+    let owner = "<div class=heading>${logo(ch.agent)}<b>${html(harness_name(ch.agent))}</b></div>"
+    let out = owner
+    if menu.note != "" { out.push("<pre class=review>${html(menu.note)}</pre>") }
+    if can_filter_picker(ch.agent,menu) {
+        let field = search_field("picker_query",m.picker_query,"Buscar modelo")
+        let find = text_button("query","","Buscar","primary","",locked(m) || !m.inbox.writable)
+        out.push("<div class=lookup>$field$find</div>")
+    }
+    if menu.search {
+        out.push(text_button("reset","","Limpar busca","tag","close",locked(m) || !m.inbox.writable))
+        if menu.options.is_empty() && menu.note == "" { out.push("<p class=notice>Nenhum modelo encontrado.</p>") }
+    }
+    let active = ""
+    let disabled = locked(m) || !m.inbox.writable
+    for option in menu.options {
+        if option.selected { active = option.title.clone() }
+        let name = if option.current { "${option.title} · atual" } else { option.title.clone() }
+        out.push(line_button("option",option.key,name,"",option.detail,option.selected,disabled || option.key == ""))
+    }
+    if !menu.efforts.is_empty() {
+        out.push("<h3>Esforço de raciocínio</h3><div class=keys>")
+        for item in menu.efforts {
+            out.push(text_button("effort",item.key,item.title,if item.selected { "key choice" } else { "key" },"",disabled || item.selected || item.key == ""))
+        }
+        out.push("</div>")
+    }
+    if menu.kind == "models" && family == "agy" && active != "" {
+        out.push(text_button("use","","Usar $active","line choice","check",disabled))
+    }
+    if menu.kind != "approval" { out.push(text_button("cancel_menu","","Cancelar","line","close",disabled)) }
+    out.push(line_button("terminal","","Abrir terminal","terminal"))
+    out
+}
+
+fn station_panel(m: Model) -> str {
+    let out = "<p>Em uso · <b>${html(m.inbox.station)}</b></p>"
+    for s in m.inbox.directory.stations {
+        let host = station_host(s.origin)
+        if host=="" { continue }
+        let link = html(s.origin)
+        out.push("<a href='$link/' rel='noreferrer noopener' class='line station'>${icon("stack")}<span>${html(s.title)}<small>${html(host)}</small></span>${icon("chevron")}</a>")
+    }
+    out.push("<p>Cada estação tem seu próprio pareamento. Rascunhos e conversas ficam na estação de origem.</p>")
+    out
+}
+
+fn new_panel(m: Model) -> str {
+    let out = "<label>Nome opcional${field("launch_name",m.launch_name,"Nome da conversa")}</label>"
+    if !m.inbox.directory.profiles.is_empty() {
+        out.push("<h3>Perfis em ${html(m.inbox.station)}</h3>")
+        for p in m.inbox.directory.profiles {
+            let choice = m.profile == p.key
+            let mark = if choice { icon("check") } else { "" }
+            let cell = "${logo(p.agent)}<span>${html(p.title)}<small>${html(profile_caption(p))}</small><small>${html(p.model)}</small></span>$mark"
+            out.push(button("profile",p.key,p.title,cell,if choice { "line choice" } else { "line" }))
+        }
+        out.push("<h3>Com o modelo padrão</h3>")
+    } else { out.push("<h3>Agente em ${html(m.inbox.station)}</h3>") }
+    for item in m.inbox.launchers {
+        let chosen = m.profile == "" && m.launcher == item.key
+        let mark = if chosen { icon("check") } else { "" }
+        let cell = "${logo(item.key)}<strong>${html(item.title)}</strong>$mark"
+        out.push(button("launcher",item.key,item.title,cell,if chosen { "line choice" } else { "line" }))
+    }
+    let picked = profile_choice(m.inbox.directory.profiles,m.profile)
+    let text = if picked is .Some(profile) { "Iniciar · ${profile.title}" } else { "Iniciar" }
+    out.push(text_button("create","",text,"primary large start","new",locked(m) || m.launcher == "" || (m.profile!="" && picked.is_none())))
+    out
+}
+
+fn search_panel(m: Model) -> str {
+    let out = search_field("search",m.search,"Procurar em mensagens e ferramentas")
+    out.push("<div class=keys>")
+    for item in ["all","messages","tools"] {
+        let label = if item == "all" { "Tudo" } else if item == "messages" { "Mensagens" } else { "Ferramentas" }
+        out.push(text_button("filter",item,label,if m.filter == item { "choice key" } else { "key" }))
+    }
+    out.push("</div>")
+    let total=match_count(m)
+    let label=if !filtered(m) { "Ver conversa" } else if total==1 { "Ver 1 resultado" } else { "Ver $total resultados" }
+    out.push(text_button("dismiss","",label,"primary large","find"))
+    if filtered(m) && m.history.more { out.push(text_button("find_past","","Buscar nas anteriores","line","up")) }
+    out
+}
+
+fn panel_title(m: Model) -> str {
+    match m.panel {
+        "call" => call_label(m)
+        "settings" => "Opções"
+        "news" => "Novidades do Pastor"
+        "station" => "Estações"
+        "devices" => "Dispositivos pareados"
+        "quick" => "Rápido"
+        "tabs" => "Abas do OpenCode"
+        "usage" => "Uso e limites"
+        "models" => if m.feed.menu.title != "" { m.feed.menu.title.clone() } else { "Escolher opção" }
+        "menu" => "Conversa"
+        "review" => transfer_title(m)
+        "review_draft" => "Conferir rascunho"
+        "rename" => "Renomear conversa"
+        "new" => if m.previous == "tab" { "Nova aba" } else { "Nova conversa" }
+        "search" => "Buscar na conversa"
+        "confirm" => m.confirm_title.clone()
+        "document" => m.doc.path.clone()
+        _ => ""
+    }
+}
+
+fn panel(m: Model) -> str {
+    if m.panel == "" { return "" }
+    let title = panel_title(m)
+    let body = match m.panel {
+        "call" => call_panel(m)
+        "settings" => settings_panel(m)
+        "news" => news_panel(m)
+        "station" => station_panel(m)
+        "devices" => devices_panel(m)
+        "menu" => menu_panel(m)
+        "review" | "review_draft" => review_panel(m)
+        "rename" => "<label>Nome${field("alias",m.alias,"Nome da conversa")}</label>${text_button("save_name","","Salvar nome","primary large","check")}"
+        "quick" => quick_panel(m)
+        "tabs" => tabs_panel(m)
+        "usage" => usage_card(m)
+        "models" => picker_panel(m)
+        "search" => search_panel(m)
+        "new" => new_panel(m)
+        "confirm" => "<pre class=review>${html(m.confirm_note)}</pre><div class=split>${text_button("no","","Cancelar","line","close")}${text_button("yes","",if m.action.op=="send" { "Enviar" } else { "Confirmar" },"primary","check")}</div>"
+        "document" => document_panel(m)
+        _ => ""
+    }
+    let label = html(title)
+    let size = if m.panel == "document" { "sheet document" } else { "sheet" }
+    let close = if m.panel == "confirm" { "no" } else { "dismiss" }
+    let tab = if m.panel == "models" { m.feed.menu.kind.clone() } else { "" }
+    let header = "<header><h2>$label</h2>${small(close,"Fechar","close")}</header>"
+    let content = scrollable(body,"sheet-${m.panel}-$tab","sheet-body")
+    "<section class=modal data-key='sheet-${m.panel}'><button class=veil data-action='$close' tabindex=-1 aria-label='Fechar painel'></button><div class='$size' role=dialog aria-modal=true aria-label='$label'>$header$content</div></section>"
+}
+
+fn news_panel(m: Model) -> str {
+    let out="<div class=release>"
+    for item in release_items() {
+        out.push("<section>${icon(item.key)}<div><b>${html(item.title)}</b><p>${html(item.detail)}</p></div></section>")
+    }
+    out.push("</div>${text_button("dismiss","","Entendi","primary large")}")
+    if m.build!="" { out.push("<small class=version>Pastor Blood · ${html(m.build)}</small>") }
+    out
+}

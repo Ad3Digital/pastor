@@ -1,0 +1,69 @@
+/// Semantic DOM projection. Every text value or attribute obtained from the
+/// computer is escaped in Blood. Only static UI elements supply markup.
+namespace pastor
+
+fn button(action: str, value: str, label: str, inner: str, cls: str, disabled: bool = false) -> str {
+    let lock = if disabled { " disabled" } else { "" }
+    "<button type=button class='$cls' data-action='$action' data-value='${html(value)}' aria-label='${html(label)}'$lock>$inner</button>"
+}
+
+fn small(action: str, label: str, glyph: str, cls: str = "tap", value: str = "") -> str {
+    button(action,value,label,icon(glyph),cls)
+}
+
+fn text_button(action: str, value: str, label: str, cls: str, glyph: str = "", disabled: bool = false) -> str {
+    button(action,value,label,"${icon(glyph)}<span>${html(label)}</span>",cls,disabled)
+}
+
+fn line_button(action: str, value: str, label: str, glyph: str, detail: str = "", selected: bool = false, disabled: bool = false) -> str {
+    let cls = if selected { "line choice" } else { "line" }
+    let indicator = if selected { "check" } else { "chevron" }
+    let note = if detail == "" { "" } else { "<small>${html(detail)}</small>" }
+    let main = "${icon(glyph)}<span>${html(label)}$note</span>${icon(indicator)}"
+    button(action,value,label,main,cls,disabled)
+}
+
+fn field(name: str, content: str, label: str, mode: str = "text") -> str {
+    let opts = match name {
+        "picker_query" => "data-submit=query autocomplete=off autocorrect=off autocapitalize=off maxlength=38 enterkeyhint=search"
+        "code" => "data-submit=pair autocomplete=one-time-code autocapitalize=characters maxlength=32"
+        "label" => "data-submit=pair autocomplete=off maxlength=48"
+        "launch_name" => "autocomplete=off maxlength=48"
+        "alias" => "data-submit=save_name autocomplete=off maxlength=120"
+        _ => "autocomplete=off maxlength=256 autocapitalize=off"
+    }
+    "<input data-field='$name' type='$mode' value='${html(content)}' placeholder='${html(label)}' aria-label='${html(label)}' $opts>"
+}
+
+fn search_field(key: str, value: str, label: str) -> str {
+    "<div class=search>${icon("find")}${field(key,value,label,"search")}</div>"
+}
+
+fn mark(blue: bool) -> str {
+    let src = if blue { "/mark-blue.svg" } else { "/mark.svg" }
+    "<img class=mark src='$src' width=38 height=38 alt=''><strong>Pastor</strong><span class=edition>BLOOD</span>"
+}
+
+fn word_find(haystack: str, needle: str) -> bool {
+    needle == "" || std.text.lower(haystack).contains(std.text.lower(needle.trim()))
+}
+
+fn dot_state(status: str) -> str {
+    let word = if status == "working" { "Trabalhando" } else if status == "waiting" { "Precisa de você" } else { "Disponível" }
+    let class_name = if status == "working" { "running" } else if status == "waiting" { "asking" } else { "available" }
+    "<span class='state $class_name' role=img aria-label='$word'></span>"
+}
+
+fn scrollable(body: str, name: str, cls: str = "") -> str {
+    let follow = if cls == "messages" || cls == "console" { " data-follow" } else { "" }
+    "<section class='scroll $cls'$follow data-scroll='${html(name)}'>$body</section>"
+}
+
+fn empty_note(title: str, text: str, glyph: str = "chat") -> str {
+    "<div class=empty>${icon(glyph)}<h2>${html(title)}</h2><p>${html(text)}</p></div>"
+}
+
+fn top_title(title: str, note: str, glyph: str, extra: str = "") -> str {
+    let sub = if note == "" { "" } else { "<small>${html(note)}</small>" }
+    "<header class='top section-top'>${small("back","Voltar","back","round tap")}${icon(glyph)}<div class=title><h1>${html(title)}</h1>$sub</div>$extra</header>"
+}

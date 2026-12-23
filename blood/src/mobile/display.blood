@@ -1,0 +1,33 @@
+namespace pastor
+
+fn upgrade_notice(m: Model) -> str {
+    if m.upgrade=="" {
+        if !m.news || m.screen!="inbox" { return "" }
+        let open=text_button("news","","Novidades","tag")
+        let close=small("ack_news","Ocultar novidades","close","tap")
+        return "<aside class='update installed' data-key=installed role=status><strong>Pastor atualizado</strong>$open$close</aside>"
+    }
+    let block = locked(m) || (m.terminal && m.draft.text!="")
+    let action = text_button("reload","","Atualizar","tag","",block)
+    "<aside class=update data-key=update role=status>Atualização disponível$action</aside>"
+}
+
+fn banner(m: Model) -> str {
+    let out = ""
+    if m.error != "" {
+        out.push("<aside role=alert class=error><span>${html(m.error)}</span>")
+        if !m.online { out.push(small("refresh","Tentar de novo","refresh")) }
+        out.push("${small("clear_error","Fechar aviso","close")}</aside>")
+    }
+    out
+}
+
+fn display(m: Model) -> str {
+    let theme = if m.blue { "blue" } else { "red" }
+    let body = if m.pairing { pairing_view(m) } else if m.boot {
+        "<div class=launch><div class=brand>${mark(m.blue)}</div><p>Conectando ao computador…</p></div>"
+    } else if m.screen == "files" { files_view(m) } else if m.screen == "chat" { threads(m) } else { inbox_view(m) }
+    let hidden = if m.panel == "" { "" } else { " inert" }
+    let alert = if m.toast == "" { "" } else { "<div class=toast role=status>${html(m.toast)}</div>" }
+    "<div class='app $theme'><div class=screen$hidden>$body</div>${panel(m)}<div class=alert-stack>${banner(m)}</div>$alert</div>"
+}

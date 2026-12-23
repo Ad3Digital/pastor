@@ -25,6 +25,7 @@ install. Check the result with `pastor version`. The phone app updates itself wi
 - **Pastor opens a searchable inbox on your phone.** Pinned agents, requests, unread replies, active work and shells share one list. The workspace filters have their own tab, and New stays in the footer clear of the last conversation.
 - **Turn on browser alerts from the bell and test them on this phone.** An iPhone home-screen guide, local test and translated in-app notices cover installed and ordinary tabs. Permission requests require a tap. Apple receives visible alerts only.
 - **Phones show conversation titles, usage limits and per-agent speed.** Tap the five-hour and weekly meters for reset times. Codex and Claude offer Send now for supported queues. Unconfirmed replies stay on the phone, and Codex instructions and interruptions stay out of user messages.
+- **Pastor Blood brings agent handoffs to your phone.** The optional [Linux preview](blood/README.en.md) runs a native Blood server, opens chats in the browser or a Blood Native UI window, and lets you choose a second agent to review a reply. It installs alongside the stable edition.
 
 ### Changed
 

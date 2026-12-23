@@ -1,0 +1,86 @@
+namespace pastor
+
+fn route(mut memory: Memory, c: Config, req: http.WireRequest, rx: [u8], calls: std.sync.Shared<std.sync.Mutex<Calls>>) -> Reply
+    needs { std.os.Libc, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Clock, std.sys.Fs, SystemCrypto, Fido, HcSqlite, LogSqlite, std.sys.Process } {
+    let head = req.head
+    let target = extract(rx, head.target)
+    let parts = target.split("?")
+    let path = parts[0]
+    let post = head.method == .Post
+    if !path.starts_with("/api/") {
+        if post { return rejected(405, "Método inválido.") }
+        return get_static(c, path, header_value(head, rx, "accept-encoding").contains("gzip"))
+    }
+    let now = wall_ms()
+    if path == "/api/health" && !post {
+        return response(200, "{\"ok\":true,\"runtime\":\"blood\",\"now\":$now}")
+    }
+    // Pair, revoke, and read/modify/write of lastSeenAt must also serialize
+    // with administrative CLI invocations in other processes.
+    let .Ok(lock) = try std.os.lock_file("${c.root}/.pairing.lock") else {
+        return rejected(503, "Registro de dispositivos ocupado. Tente novamente.")
+    }
+    defer std.sys.Fs.close_quiet(move lock)
+    if path == "/api/pair" && post {
+        let .Ok(input) = try std.json.decode<PairRequest>(extract(rx, req.body)) else { return rejected(400, "Dados inválidos.") }
+        return match enroll(c.root, input, now) {
+            .Ok(issued) => json_reply(issued)
+            .Err(problem) => rejected(403, problem)
+        }
+    }
+    let .Some(reg) = read_registry(c.root) else { return rejected(503, "pairing unavailable") }
+    if post && path == "/api/passkey/login/begin" { return begin_key(mut memory,c,"login","",now) }
+    if post && path == "/api/passkey/login" { return finish_key(mut memory,c,reg,"login","",extract(rx,req.body),now) }
+    let token = bearer(head, rx)
+    let .Some(i) = find_token(reg, token) else { return rejected(403, "device not paired") }
+    if !live_device(reg.devices[i], now) { return rejected(403, "device expired") }
+    let parent = reg.devices[i].companion
+    if parent != "" {
+        let active = false
+        for d in reg.devices {
+            if d.companion == "" && d.digest == parent && live_device(d,now) { active = true; break }
+        }
+        if !active { return rejected(403, "device expired") }
+    }
+    let name = reg.devices[i].label.clone()
+    if reg.devices[i].seen < now && now - reg.devices[i].seen >= 60_000 {
+        reg.devices[i].seen = now
+        let _ = persist_registry(c.root, reg)
+    }
+    if post && path.starts_with("/api/passkey/register") {
+        let d = reg.devices[i]
+        if d.expires.is_some() || d.companion != "" { return rejected(403,"Apenas o aparelho principal pode adicionar uma chave.") }
+        if path == "/api/passkey/register/begin" { return begin_key(mut memory,c,"register",d.digest,now) }
+        if path == "/api/passkey/register" { return finish_key(mut memory,c,reg,"register",d.digest,extract(rx,req.body),now) }
+    }
+    let write = device_authorized(c, head, rx)
+    if path=="/api/live" && post && c.voice && write {
+        let .Ok(a)=try std.json.decode<VoiceCommand>(extract(rx,req.body)) else { return rejected(400,"Pedido de voz inválido.") }
+        return live_phone(mut memory,calls,reg.devices[i].digest,a)
+    }
+    if path == "/api/files" && !post {
+        if !write { return rejected(403, "Sem permissão para acessar os arquivos.") }
+        let query = if parts.len() == 2 { parts[1].clone() } else { "" }
+        return browse_project(mut memory, query)
+    }
+    if path == "/api/action" && post {
+        let .Ok(input) = try std.json.decode<Action>(extract(rx, req.body)) else { return rejected(400, "Dados inválidos.") }
+        return perform(mut memory, c, name, input)
+    }
+    if path == "/api/upload" && post { return receive_upload(mut memory, c, name, req, rx) }
+    if path == "/api/snapshot" && !post { return inbox(mut memory, c, name, write) }
+    if path.starts_with("/api/pane/") && !post {
+        let query = if parts.len() == 2 { parts[1].clone() } else { "" }
+        return view_feed(mut memory, path[10..], query, write)
+    }
+    if path == "/api/devices" && !post {
+        let entries = std.json.encode(public_list(reg, name, now))
+        return response(200, "{\"devices\":$entries,\"current\":${std.json.encode(name)},\"enforced\":true}")
+    }
+    if path == "/api/devices/revoke" && post {
+        let .Ok(input) = try std.json.decode<PairRequest>(extract(rx, req.body)) else { return rejected(400, "Nome inválido.") }
+        if revoke(c.root, input.label) { return success() }
+        return rejected(409, "Não foi possível remover o dispositivo.")
+    }
+    rejected(404, "Rota desconhecida.")
+}

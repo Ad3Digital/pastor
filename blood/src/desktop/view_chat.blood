@@ -1,0 +1,185 @@
+namespace pastor
+
+priv fn desk_chat_header(t: DeskTheme, m: Model, mut v: ui.View<Signal>, ch: Channel, width: f32, wide: bool) {
+    let roomy = width > 635.0
+    let show_icon = width > 368.0
+    let status = if m.feed.key == m.key { m.feed.status } else { ch.status }
+    let title_w = width - (if roomy { 326.0f32 } else if wide { 211.0f32 } else if show_icon { 250.0f32 } else { 205.0f32 })
+    let header = desk_short(mut v,desk_channel_title(m,ch),title_w,if roomy { 19.0 } else { 15.5 })
+    let sub = if roomy { "${desk_project(ch)}  ·  ${harness_name(ch.agent)}  ·  ${desk_state(status)}" } else { desk_project(ch) }
+    let subtitle = desk_short(mut v,sub,title_w-14.0,12.5)
+    v.row("header", ui.Box { h:.Fixed(if roomy { 70.0 } else { 62.0 }), gap:if roomy { 10.0 } else { 5.0 },
+        align:.Center,pad:ui.Insets.xy(if roomy { 22.0 } else { 9.0 },0.0) }) { mut v =>
+        if !wide { desk_button(t,mut v,DeskButton {name:"back",icon:"back",label:"Voltar às conversas",w:.Fixed(37.0),h:40.0,tone:"plain"}) }
+        if show_icon { desk_avatar(t,mut v,ch.agent) }
+        v.col("identity",ui.Box {gap:4.0}) {mut v =>
+            desk_label(mut v,header,if roomy { 19.0 } else { 15.5 },t.strong,ui.FACE_SEMIBOLD)
+            v.row("meta",ui.Box {gap:7.0,align:.Center}) {mut v =>
+                desk_dot(mut v,desk_status_color(status))
+                desk_label(mut v,subtitle,12.5,t.soft,ui.FACE_MEDIUM)
+            }
+        }
+        if !m.terminal {
+            desk_button(t,mut v,DeskButton { name:if m.panel == "search" { "dismiss" } else { "search" }, icon:"search",
+                label:"Buscar mensagens",w:.Fixed(36.0),h:38.0,tone:"plain",selected:m.panel=="search" || m.search!="" || m.filter!="all" })
+        }
+        if ch.agent != "shell" {
+            let mode = if m.terminal { "Conversa" } else { "Terminal" }
+            desk_button(t,mut v,DeskButton { name:"terminal",icon:if m.terminal { "chat" } else { "terminal" },
+                text:if roomy { mode.clone() } else { "" }, label:mode,w:.Fixed(if roomy { 112.0 } else { 38.0 }),h:39.0,
+                tone:if roomy { "" } else { "plain" },selected:m.terminal })
+        }
+        desk_button(t,mut v,DeskButton { name:"menu",value:ch.id.clone(),icon:"more",label:"Opções da conversa",tone:"plain",w:.Fixed(36.0),h:38.0 })
+    }
+}
+
+fn desk_tabs(m: Model, ch: Channel) -> Vec<OpenTab> {
+    if m.feed.key == m.key && !m.feed.tabs.is_empty() { m.feed.tabs.clone() } else { ch.tabs.clone() }
+}
+
+fn desk_space_caption(m: Model, ch: Channel) -> str {
+    let tabs = Map.new<str,bool>()
+    let position = 0u64
+    for item in m.inbox.channels {
+        if item.space != ch.space || item.tab == "" || tabs.contains(item.tab) { continue }
+        tabs.insert(item.tab.clone(),true)
+        if item.tab == ch.tab { position = tabs.len() }
+    }
+    if position == 0 { return ch.group.clone() }
+    if ch.group == "" { "Aba ${position}" } else { "${ch.group}  ·  Aba ${position}" }
+}
+
+priv fn desk_tab_strip(t: DeskTheme, m: Model, mut v: ui.View<Signal>, ch: Channel, width: f32) {
+    let tabs = desk_tabs(m,ch)
+    let active = ""
+    for tab in tabs { if tab.active { active = tab.title.clone(); break } }
+    let name = if !tabs.is_empty() {
+        if active != "" { active.clone() } else { "Abas do OpenCode" }
+    } else { desk_space_caption(m,ch) }
+    let title = desk_short(mut v,name,width-173.0,13.0)
+    let fill = desk_fill(mut v,t.rail,0.0)
+    v.row("tabs",ui.Box { h:.Fixed(41.0), style:fill, align:.Center, gap:6.0, pad:ui.Insets.xy(14.0,0.0) }) { mut v =>
+        if !tabs.is_empty() {
+            v.row("select-tab",ui.Box {h:.Fill,align:.Center,gap:7.0}) {mut v =>
+                v.on_click(desk_click("tabs",""))
+                v.describe(0,"Ver ${tabs.len()} abas do OpenCode")
+                desk_icon(mut v,"spaces",t.accent)
+                desk_label(mut v,title,13.0,t.body,ui.FACE_MEDIUM)
+                desk_badge(mut v,"total","${tabs.len()}",t.accent,t.selected)
+                desk_icon(mut v,"down",t.soft)
+            }
+        } else {
+            if title != "" { desk_label(mut v,title,13.0,t.soft,ui.FACE_MEDIUM) }
+            v.space()
+        }
+        if !m.inbox.launchers.is_empty() && m.inbox.writable {
+            desk_button(t,mut v,DeskButton { name:"new_tab",icon:"plus",label:"Nova aba neste espaço",w:.Fixed(34.0),h:34.0,tone:"plain" })
+        }
+        desk_button(t,mut v,DeskButton { name:"latest",icon:"down",label:"Ir para o final",w:.Fixed(34.0),h:34.0,tone:"plain" })
+    }
+}
+
+fn desk_search_bar(t: DeskTheme, m: Model, mut v: ui.View<Signal>) {
+    v.col("find",ui.Box { gap:7.0, pad:ui.Insets.xy(14.0,9.0) }) {mut v =>
+        v.row("input",ui.Box {gap:8.0,align:.Center}) {mut v =>
+            desk_field(t,mut v,"search","Buscar nesta conversa",m.search)
+            if m.search != "" { desk_button(t,mut v,DeskButton {name:"clear_search",icon:"close",label:"Limpar busca",tone:"plain",w:.Fixed(38.0)}) }
+            desk_button(t,mut v,DeskButton {name:"dismiss",text:"Fechar",w:.Fixed(71.0),h:39.0})
+        }
+        v.row("filters",ui.Box {gap:6.0}) {mut v =>
+            for f in ["all","messages","tools"] {
+                desk_button(t,mut v,DeskButton { name:"filter",value:f.clone(),selected:m.filter==f,h:34.0,size:13.0,
+                    text:if f=="all" { "Tudo" } else if f=="messages" { "Mensagens" } else { "Ferramentas" } })
+            }
+        }
+    }
+}
+
+fn desk_terminal_keys(t: DeskTheme, m: Model, mut v: ui.View<Signal>, width: f32) {
+    v.row("keys",ui.Box {gap:5.0, pad:ui.Insets.xy(10.0,4.0)}) {mut v =>
+        for key in ["Escape","ctrl+c","Tab","Up","Down","Enter"] {
+            let label = if key=="Escape" { "Esc" } else if key=="ctrl+c" { if width<350.0 { "^C" } else { "Ctrl+C" } } else if key=="Up" || key=="Down" { "" } else { key.clone() }
+            let icon = if key=="Up" { "up" } else if key=="Down" { "down" } else { "" }
+            desk_button(t,mut v,DeskButton { name:"key", value:key.clone(), text:label, icon,
+                label:"Enviar tecla ${key}", h:36.0,size:if width < 435.0 { 12.0 } else { 13.5 },disabled:locked(m) || !m.online || m.feed.expected=="" })
+        }
+    }
+}
+
+fn desk_composer(t: DeskTheme, m: Model, mut v: ui.View<Signal>, ch: Channel, width: f32) {
+    let bg = desk_fill(mut v,t.rail,0.0)
+    let ready = m.connected && m.online && !locked(m)
+    let readonly = !m.inbox.writable || (m.feed.key == m.key && !m.feed.writable)
+    let waiting = m.feed.key == m.key && !m.feed.ready && !m.terminal
+    let has_menu = !m.terminal && m.feed.menu.kind != ""
+    let snug = width < 470.0
+    let state = if m.feed.key == m.key { m.feed.status } else { ch.status }
+    v.col("composer",ui.Box { style:bg, gap:7.0, pad:ui.Insets.xy(if snug { 11.0 } else { 18.0 },11.0) }) {mut v =>
+        if readonly {
+            desk_label(mut v,"Acesso somente para leitura",14.0,t.soft,ui.FACE_MEDIUM)
+        } else {
+            if m.terminal { desk_terminal_keys(t,m,mut v,width) }
+            if has_menu {
+                let caption = if m.feed.menu.title != "" { m.feed.menu.title.clone() } else { "Abrir opções do agente" }
+                let cut_title = desk_short(mut v,caption,width-68.0,14.0)
+                desk_button(t,mut v,DeskButton {name:"models",text:cut_title,icon:"up",tone:"link",h:35.0})
+            } else if m.feed.draft_at_host && !m.terminal && m.quick_pending=="" && !locked(m) {
+                desk_button(t,mut v,DeskButton {name:"terminal",text:"Rascunho no computador",icon:"terminal",tone:"link",h:35.0})
+            } else if waiting || state=="working" || m.quick_pending!="" || locked(m) {
+                let note = if busy(m,"upload") { "Anexando arquivo…" } else if locked(m) { "Aguardando confirmação…" }
+                    else if m.quick_pending != "" { "Abrindo opções…" } else if state=="working" { "Trabalhando…" }
+                    else { "Confira a solicitação no terminal." }
+                let live=live_work(m)
+                let tint=if live && m.work.cls=="read" { DESK_GREEN }
+                    else if live && m.work.cls=="trash" { DESK_DANGER }
+                    else if live && m.work.cls!="edit" { DESK_SKY } else { DESK_AMBER }
+                if live && m.work.subject!="" {
+                    note=desk_short(mut v,"${activity_caption(m.work)} · ${m.work.subject}",width-82.0,13.0)
+                }
+                if !m.online { note="Sem conexão" }
+                v.row("status",ui.Box { gap:8.0,align:.Center,pad:ui.Insets.xy(5.0,0.0) }) {mut v =>
+                    if live { desk_rotor(mut v,tint,!m.paused && !m.reduced && m.panel=="") }
+                    else { desk_dot(mut v,tint) }
+                    desk_label(mut v,note,13.0,tint,ui.FACE_MEDIUM)
+                }
+            }
+            if m.draft.file != "" {
+                let filename = desk_short(mut v,m.draft.label,width - 100.0,14.0)
+                v.row("attachment",ui.Box {align:.Center, gap:5.0}) {mut v =>
+                    desk_icon(mut v,"attachment",t.accent)
+                    desk_label(mut v,filename,14.0,t.soft,ui.FACE_MEDIUM)
+                    v.space()
+                    desk_button(t,mut v,DeskButton { name:"detach",icon:"close",label:"Remover anexo",w:.Fixed(34.0),h:34.0,tone:"plain" })
+                }
+            }
+            v.row("entry-${m.key}",ui.Box {gap:if snug { 5.0 } else { 8.0 },align:.Center}) { mut v =>
+                if !m.terminal && !quick_actions(ch.agent).is_empty() {
+                    desk_button(t,mut v,DeskButton { name:"quick", icon:"bolt",label:"Atalhos do agente",w:.Fixed(42.0),h:42.0, tone:"link",disabled:!ready })
+                }
+                desk_field(t,mut v,"draft",if m.terminal { "Escrever no terminal…" } else { "Digite uma resposta…" },m.draft.text)
+                let sendable = ready && (m.draft.text.trim()!="" || m.draft.file!="")
+                if sendable { v.on_key(.Enter,ui.Mods {},desk_click("send","")) }
+                if !m.terminal {
+                    desk_button(t,mut v,DeskButton { name:"file",icon:"attachment",label:"Anexar arquivo",w:.Fixed(36.0),h:40.0,tone:"plain",disabled:!ready })
+                }
+                desk_button(t,mut v,DeskButton { name:"send",label:"Enviar",icon:"send",w:.Fixed(44.0),h:44.0,tone:"primary",disabled:!sendable })
+            }
+        }
+    }
+}
+
+fn desk_chat(t: DeskTheme, m: Model, mut v: ui.View<Signal>, ch: Channel, width: f32, wide: bool) {
+    let style = desk_fill(mut v,t.base,0.0)
+    let tall = v.height() >= 510.0
+    v.col("chat",ui.Box {style,h:.Fill}) {mut v =>
+        desk_chat_header(t,m,mut v,ch,width,wide)
+        desk_rule(t,mut v,"title-line")
+        if tall && !m.terminal && m.panel != "search" { desk_metrics(t,mut v,desk_usage(m,ch),width) }
+        if m.panel == "search" && !m.terminal { desk_search_bar(t,m,mut v) }
+        else if tall { desk_tab_strip(t,m,mut v,ch,width) }
+        desk_rule(t,mut v,"feed-line")
+        desk_feed(t,m,mut v,ch,width)
+        desk_rule(t,mut v,"composer-line")
+        desk_composer(t,m,mut v,ch,width)
+    }
+}

@@ -1,0 +1,278 @@
+/// OpenCode draws menus over the transcript. Read only the columns between
+/// the heading and esc. The filled circle is the configured model. Keyboard
+/// focus requires bold text painted on a background inside a single row.
+namespace pastor
+
+struct ControlPaint {
+    bg: str = ""
+    bold: bool = false
+    dim: bool = false
+    mixed: bool = false
+}
+
+priv fn ctl_sgr(mut paint: ControlPaint, codes: str) {
+    let fields = codes.split(";")
+    let i = 0u64
+    while i < fields.len() {
+        let code = std.num.parse_u64(fields[i]) ?? 0
+        if code == 0 {
+            paint.bg = ""
+            paint.bold = false
+            paint.dim = false
+        } else if code == 1 { paint.bold = true }
+        else if code == 2 { paint.dim = true }
+        else if code == 22 { paint.bold = false; paint.dim = false }
+        else if code == 49 { paint.bg = "" }
+        else if (code >= 40 && code <= 47) || (code >= 100 && code <= 107) { paint.bg = fields[i].clone() }
+        else if code == 48 || code == 38 || code == 58 {
+            if i+1 >= fields.len() { paint.mixed = true; return }
+            let count = if fields[i+1] == "5" { 3u64 } else { 5u64 }
+            if i+count > fields.len() { paint.mixed = true; return }
+            if code == 48 { paint.bg = std.text.join(fields.slice(i,i+count),";") }
+            i += count
+            continue
+        }
+        i += 1
+    }
+}
+
+// Position is a byte offset in the already-rendered, unstyled row.
+fn ctl_paint(raw: str, start: u64, length: u64) -> ControlPaint {
+    let on = ControlPaint {}
+    let result = ControlPaint {}
+    let visible = 0u64
+    let i = 0u64
+    let read = false
+    while i < raw.len() && visible < start+length {
+        let b = raw.byte(i)
+        if b == 27 {
+            if i+1 >= raw.len() || raw.byte(i+1) != 91 { return ControlPaint { mixed:true } }
+            let from = i+2
+            i = from
+            while i < raw.len() && (std.text.is_ascii_digit(raw.byte(i)) || raw.byte(i) == 59) { i += 1 }
+            if i >= raw.len() || raw.byte(i) != 109 || i-from > 128 { return ControlPaint { mixed:true } }
+            ctl_sgr(mut on,raw[from..i].clone())
+            if on.mixed { return ControlPaint { mixed:true } }
+        } else {
+            if visible >= start && b > 32 {
+                if read && (on.bg != result.bg || on.bold != result.bold || on.dim != result.dim) { result.mixed = true }
+                result.bg = on.bg.clone()
+                result.bold = on.bold
+                result.dim = on.dim
+                read = true
+            }
+            visible += 1
+        }
+        i += 1
+    }
+    if !read || visible < start+length { result.mixed = true }
+    result
+}
+
+fn ctl_query(text: str) -> bool {
+    if text.len() == 0 || text.len() > 38 { return false }
+    for i in 0..text.len() {
+        if !std.text.is_ascii_alnum(text.byte(i)) { return false }
+    }
+    true
+}
+
+priv fn ctl_session_word(options: Vec<Pick>, target: u64) -> str {
+    let label = std.text.ascii_lower_str(options[target].title)
+    if label.starts_with("new session - ") { return "" }
+    let i = 0u64
+    while i < label.len() {
+        if !std.text.is_ascii_alnum(label.byte(i)) { i += 1; continue }
+        let from = i
+        while i < label.len() && std.text.is_ascii_alnum(label.byte(i)) { i += 1 }
+        if i-from < 3 || i-from > 18 { continue }
+        let word = label[from..i].clone()
+        let unique = for j in 0..options.len() {
+            if j != target && std.text.ascii_lower_str(options[j].title).contains(word) { break false }
+        } else { true }
+        if unique { return word }
+    }
+    ""
+}
+
+fn ctl_code_query(view: Picker, target: u64) -> str {
+    if target >= view.options.len() { return "" }
+    let label = view.options[target].title
+    if label.contains("••••") || label.contains("…") { return "" }
+    if view.kind == "sessions" { return ctl_session_word(view.options,target) }
+    for j in 0..view.options.len() {
+        if j != target && view.options[j].title == label { return "" }
+    }
+    let s = std.text.ascii_lower_str(label)
+    for tail in ["  free","  paid","  local"," free "] {
+        if (try s.find(tail)) is .Ok(pos) { s = s[0..pos].clone() }
+    }
+    let word = std.bytes.Bytes.new()
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if std.text.is_ascii_alnum(b) { word.push_byte(b) }
+        if word.len() == 30 { break }
+    }
+    if word.len() < 2 { return "" }
+    word.to_str() ?? ""
+}
+
+priv fn ctl_day(t: str) -> bool {
+    match t {
+        "Today" | "Yesterday" | "Earlier" | "Last 7 days" | "Last week" | "Last month" |
+        "This week" | "This month" | "Monday" | "Tuesday" | "Wednesday" | "Thursday" |
+        "Friday" | "Saturday" | "Sunday" => true
+        _ => t.len() == 10 && t.byte(4) == 45 && t.byte(7) == 45 && (std.num.parse_u64(t.replace("-","")) ?? 0) != 0
+    }
+}
+
+priv fn ctl_code_header(line: str) -> str {
+    for word in ["Select model","Select variant","Sessions","Status"] {
+        let pos = line.find(word) ?? line.len()
+        if pos == line.len() || (pos > 0 && !line[0..pos].ends_with("  ")) { continue }
+        let end = line.find_from("  esc",pos+word.len()) ?? line.len()
+        if end == line.len() || (end+5 < line.len() && !line[end+5..].starts_with("  ")) { continue }
+        let head = line[pos..end].trim()
+        if head == word || (word == "Sessions" && head.starts_with("Sessions for ") && head.len() < 160) {
+            return line[pos..end+5].clone()
+        }
+    }
+    ""
+}
+
+priv fn ctl_code_panel(rows: Vec<str>, start: u64, left: u64, right: u64) -> ControlMenu {
+    let body: Vec<str> = []
+    let gaps = 0u64
+    for i in start+1..rows.len() {
+        if i-start > 60 { break }
+        let value = ctl_crop(rows[i],left,right)
+        if value == "" {
+            gaps += 1
+            if gaps >= 2 && !body.is_empty() { break }
+            continue
+        }
+        if value.contains("┃") || value.contains("▀") || value.contains("▄") || value.contains("█") { break }
+        if value.contains("Permission required") || value.contains("Allow once") || value.contains("Approve?") { return ControlMenu {} }
+        gaps = 0
+        body.push(value)
+    }
+    if body.is_empty() || (!body[0].contains("MCP") && !body[0].contains("LSP")) { return ControlMenu {} }
+    ControlMenu { view:Picker { kind:"status", title:"Status", note:redact(std.text.join(body,"\n")) } }
+}
+
+fn ctl_code_menu(rows: Vec<str>, grid: str) -> ControlMenu {
+    let start = rows.len()
+    let header = ""
+    while start > 0 {
+        start -= 1
+        let row = rows[start]
+        if row.contains("△ Permission required") || row.contains("△ Always allow") ||
+           row.contains("⇆ select") || row.contains("esc to cancel") { return ControlMenu {} }
+        if !row.contains("  esc") { continue }
+        header = ctl_code_header(row)
+        if header != "" { break }
+        if row.contains("Rename") || row.contains("Delete") || row.contains("Commands") ||
+           row.contains("Select") { return ControlMenu {} }
+    }
+    if header == "" { return ControlMenu {} }
+    let at = rows[start].find(header) ?? rows[start].len()
+    let left = std.text.str_width(rows[start][0..at])
+    let right = left + std.text.str_width(header)
+    if header.starts_with("Status") {
+        if right-left < 23 { return ControlMenu {} }
+        return ctl_code_panel(rows,start,left,right)
+    }
+    let sessions = header.starts_with("Sessions")
+    let variant = header.starts_with("Select variant")
+    let models = !sessions && !variant
+    if start+4 >= rows.len() { return ControlMenu {} }
+    if models && (ctl_crop(rows[start+1],left,right) != "" ||
+       ctl_crop(rows[start+3],left,right) != "") { return ControlMenu {} }
+    let kind = if sessions { "sessions" } else if variant { "variant" } else { "models" }
+    let title = if sessions { "Conversas do OpenCode" } else if variant { "Escolher variante" } else { "Selecionar modelo" }
+    let query = ctl_crop(rows[start+2],left,right)
+    if !ctl_query(query) { return ControlMenu {} }
+    let filter = if query == "Search" { "" } else { std.text.ascii_lower_str(query) }
+    let view = Picker { kind:kind.clone(), title, search:filter != "" }
+    let raw = grid.lines()
+    let focus = 0u64
+    let marked = false
+    let gap = false
+    let grouped = false
+    let footer = ""
+    let layout = ""
+    for i in start+3..rows.len() {
+        if i-start > 58 || i >= raw.len() { return ControlMenu {} }
+        let value = ctl_crop(rows[i],left,right)
+        layout.push("\n")
+        layout.push(value)
+        let normalized = std.text.ascii_lower_str(ctl_words(value))
+        if variant && i > start+4 && value == "" { footer = "variant"; break }
+        if sessions && normalized.starts_with("delete ctrl+d rename ctrl+r") { footer = normalized; break }
+        if models && normalized.contains("ctrl+a") &&
+           (normalized.starts_with("view all integrations") || normalized.starts_with("connect ") ||
+            normalized.starts_with("add provider")) {
+            // A floating model panel can leave a composer below it. An
+            // unrelated prompt or a pasted menu in scrollback cannot own
+            // keystrokes. Require an actual OpenCode footer in that case.
+            if i+1 < rows.len() {
+                let behind: Vec<str> = []
+                for j in i+1..rows.len() { behind.push(rows[j].clone()) }
+                if left == 0 || !ctl_code_prompt(behind).ready { return ControlMenu {} }
+            }
+            footer = normalized
+            break
+        }
+        if value == "" { gap = true; continue }
+        let marker = ctl_crop(rows[i],left-std.num.min(left,2u64),right)
+        let current = marker.starts_with("●") || marker.starts_with("◉")
+        if models && view.note != "" { return ControlMenu {} }
+        if models && ctl_empty_models(value) {
+            if !view.search || !view.options.is_empty() || current { return ControlMenu {} }
+            view.note = CTL_EMPTY_MODELS
+            continue
+        }
+        if sessions {
+            if (gap && ctl_day(value)) || normalized == "no sessions found" || normalized == "no sessions available" {
+                gap = false
+                continue
+            }
+        } else if !variant {
+            if normalized == "recent" || normalized == "favorites" || normalized == "favorite" ||
+               normalized == "all models" || normalized == "provider" || normalized == "providers" {
+                grouped = true
+                gap = false
+                continue
+            }
+            if grouped && gap && !current && filter == "" { gap = false; continue }
+        }
+        gap = false
+        let label = value
+        if label.starts_with("●") || label.starts_with("◉") || label.starts_with("○") {
+            label = label[3..].clone().trim()
+        }
+        if label == "" || label.len() > 320 || ctl_unsafe(label) || label.contains("┃") ||
+           label.contains("  esc") || (current && marked) || (!sessions && ctl_protected(label)) ||
+           (variant && label.len() > 92) { return ControlMenu {} }
+        let pos = rows[i].find(label) ?? rows[i].len()
+        if pos == rows[i].len() || std.text.str_width(rows[i][0..pos]) < left { return ControlMenu {} }
+        let paint = ctl_paint(raw[i],pos,label.len())
+        let selected = !paint.mixed && paint.bold && paint.bg != ""
+        if selected { focus += 1 }
+        marked = marked || current
+        let key = if redact(label) != label || label.contains("…") { "" } else { "$kind-${view.options.len()+1}" }
+        view.options.push(Pick { key, title:redact(label), current, selected })
+    }
+    if footer == "" || focus > 1 || (view.options.is_empty() && !sessions && view.note == "") ||
+       view.options.len() > 48 || (variant && view.options.len() > 20) { return ControlMenu {} }
+    if focus == 0 {
+        for i in 0..view.options.len() {
+            let word = ctl_code_query(view,i)
+            if word == "" || (filter != "" && (!models || (filter == word && view.options.len() > 1))) {
+                view.options[i].key = ""
+            }
+        }
+        if sessions { view.note = "Abra pelo terminal as conversas sem nome ou com títulos iguais." }
+    }
+    ControlMenu { view, heading:ctl_words(header), footer, filter, layout, confirm:"Enter" }
+}

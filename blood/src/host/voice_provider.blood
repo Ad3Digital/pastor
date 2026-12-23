@@ -1,0 +1,51 @@
+/// Fixed hosts, verified HTTPS/WSS and no redirects. Only this code reads
+/// the account selected by CODEX_HOME, after an explicit offer. No tracing,
+/// URL overrides, environment secrets, persistent SDP or credential cache.
+namespace pastor
+
+const LIVE_API: str = "https://chatgpt.com/backend-api/codex/realtime/calls?intent=quicksilver&architecture=avas"
+const LIVE_SOCKET: str = "wss://api.openai.com/v1/live/"
+const LIVE_INSTRUCTIONS: str = "Você é a voz do Codex no Pastor. Fale em português do Brasil, brevemente, salvo pedido contrário. Delegue ao cliente cada tarefa sobre arquivos, código, terminal, pesquisa ou verificação. O usuário confirma o pedido no celular. Nunca anuncie uma execução antes de receber a resposta do agente. Não leia segredos em voz alta."
+
+struct ProviderSession {
+    headers: Vec<(str,str)> = []
+    call_id: str = ""
+    answer: str = ""
+}
+
+fn voice_headers(home: str) -> Vec<(str,str)> needs {std.sys.Fs, std.sys.Random} {
+    if !home.starts_with("/") || home=="/" { return [] }
+    let .Ok(raw) = try file_text("$home/auth.json",524288) else { return [] }
+    let account = std.json.Cursor.new(raw)
+    if !log_valid(account) { return [] }
+    let .Ok(tokens) = try account.field("tokens") else { return [] }
+    let access = val(tokens,"access_token")
+    if access.len()<16 || access.len()>16_384 { return [] }
+    for c in access.chars() { if c<33 || c>126 { return [] } }
+    let session = voice_uuid()
+    let realtime = voice_uuid()
+    if session=="" || realtime=="" { return [] }
+    let headers: Vec<(str,str)> = [("Authorization","Bearer $access"),("OpenAI-Alpha","quicksilver=v2"),
+        ("User-Agent","Pastor-Blood/1.0"),("originator","pastor-blood"),("version","1.0"),
+        ("x-session-id",realtime),("session-id",session.clone()),("thread-id",session)]
+    let id = val(tokens,"account_id")
+    if voice_token(id,150) { headers.push(("chatgpt-account-id",id)) }
+    move headers
+}
+
+fn signal_call(home: str, offer: str) -> Result<ProviderSession,str> needs {http.Client, std.sys.Fs, std.sys.Random} {
+    if !voice_sdp(offer) { return .Err("O navegador não forneceu áudio para a ligação.") }
+    let headers = voice_headers(home)
+    if headers.is_empty() { return .Err("A voz no celular requer o login do ChatGPT no Codex deste computador.") }
+    let session = "{\"model\":\"gpt-live-1-codex\",\"instructions\":${std.json.encode(LIVE_INSTRUCTIONS)},\"audio\":{\"output\":{\"voice\":\"sol\"}},\"delegation\":{\"type\":\"client\"}}"
+    let json = "{\"sdp\":${std.json.encode(offer)},\"session\":$session}"
+    let options = http.RequestOptions {headers:headers.clone(),max_response_bytes:.Some(65_536),
+        timeout:.Some(http.ClientTimeout {connect_ms:6000,total_ms:15000,headers_ms:12000,idle_ms:6000})}
+    let .Ok(reply) = try http.Client.post(LIVE_API,.Json {data:json},options) else { return .Err(LIVE_FAILED) }
+    if reply.status==401 { return .Err("O login do Codex venceu. Entre no computador antes de ligar.") }
+    if !reply.is_ok() { return .Err(LIVE_FAILED) }
+    let call_id = call_segment(reply.header("location") ?? "")
+    let answer = reply.text() ?? ""
+    if call_id=="" || !voice_sdp(answer) { return .Err(LIVE_FAILED) }
+    .Ok(ProviderSession {headers,call_id,answer})
+}

@@ -1,0 +1,66 @@
+namespace pastor
+
+fn tool_class(name: str) -> str {
+    let key = std.text.lower(name)
+    if key.contains("edit") || key.contains("patch") || key.contains("write") || key.contains("replace") { return "edit" }
+    if key.contains("read") || key.contains("view_file") || key.contains("open_file") { return "read" }
+    if key.contains("search") || key.contains("grep") || key.contains("find") || key.contains("list_dir") { return "find" }
+    if key.contains("shell") || key.contains("command") || key.contains("exec") || key == "bash" { return "terminal" }
+    if key.contains("delete") || key.contains("remove") { return "trash" }
+    if key.contains("fetch") || key.contains("web") { return "find" }
+    if key.contains("ask") || key.contains("request_user") { return "chat" }
+    "settings"
+}
+
+fn tool_name(cls: str, running: bool) -> str {
+    match cls {
+        "edit" => if running { "Editando" } else { "Edição" }
+        "read" => if running { "Lendo" } else { "Leitura" }
+        "find" => if running { "Buscando" } else { "Busca" }
+        "terminal" => if running { "Executando" } else { "Comando" }
+        "trash" => if running { "Removendo" } else { "Remoção" }
+        "chat" => "Pergunta"
+        _ => if running { "Usando ferramenta" } else { "Ferramenta" }
+    }
+}
+
+fn tool_subject(e: Event, cls: str) -> str {
+    let clean_text = e.text.trim()
+    if clean_text == "" { return cut(e.tool,64) }
+    if cls == "read" || cls == "edit" {
+        let path = clean_text.split("\n")[0].clone()
+        let parts = path.replace("\\","/").split("/")
+        let last = parts[parts.len()-1]
+        if last != "" { return cut(last,100) }
+    }
+    cut(clean_text,92)
+}
+
+/// The live head and transcript can show different pages. Keep only a short
+/// label from the head, never an unfinished command from a past page.
+struct Activity {
+    cls: str = "settings"
+    subject: str = ""
+}
+
+fn active_tool(data: History) -> Activity {
+    let i=data.events.len()
+    while i>0 {
+        i-=1
+        let e=data.events[i]
+        if e.tool=="" { break }
+        if e.status!="pending" && e.status!="working" && e.status!="running" { continue }
+        let cls=tool_class(e.tool)
+        return Activity {cls,subject:tool_subject(e,cls)}
+    }
+    Activity {}
+}
+
+fn live_work(m: Model) -> bool {
+    m.feed.status=="working" && m.feed.key==m.key && m.key!="" && !m.terminal &&
+        m.feed.menu.kind=="" && !m.feed.draft_at_host && m.quick_pending=="" && !locked(m) && m.online
+}
+
+fn activity_caption(work: Activity) -> str {
+    if work.subject!="" { tool_name(work.cls,true) } else { "Trabalhando" }
+}

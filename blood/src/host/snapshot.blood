@@ -1,0 +1,161 @@
+namespace pastor
+
+struct Summary {
+    stamp: str
+    topic: str
+    usage: Usage
+    at: u64
+}
+
+struct Memory {
+    voice: VoiceTurn = VoiceTurn {}
+    project_salt: str = ""
+    challenges: Vec<Ceremony> = []
+    modals: Map<str, ModalIdentity> = Map.new()
+    checked_launch: Map<str, u64> = Map.new()
+    channels: Map<str, Summary> = Map.new()
+    actions: Map<str, u64> = Map.new()
+    snaps: Vec<Pane> = []
+    refreshed: u64 = 0
+    launchers: Vec<Pick> = []
+    checked: u64 = 0
+}
+
+fn room_key(p: Pane) -> str needs { SystemCrypto } {
+    sha256(std.json.encode<Vec<str>>([p.id.clone(), "${p.born}", p.agent.clone(), p.session.clone(), "${p.pid}"]))
+}
+
+fn fresh_grid(key: str, display: str) -> str needs { SystemCrypto } {
+    sha256("$key\n$display")
+}
+
+fn active_panes(mut cache: Memory, fresh: bool) -> Result<Vec<Pane>, str>
+    needs { std.os.Libc, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Clock, std.sys.Fs, SystemCrypto, HcSqlite } {
+    let now = std.sys.Clock.now()
+    if !fresh && cache.refreshed > 0 && now >= cache.refreshed && now - cache.refreshed < 500_000_000 {
+        return .Ok(cache.snaps.clone())
+    }
+    let panes = match hc_list() {
+        .Ok(items) => items
+        .Err(msg) => return .Err(msg)
+    }
+    if panes.len() > 2048 { return .Err("Muitas sessões para exibir de uma vez.") }
+    cache.snaps = panes.clone()
+    cache.refreshed = now
+    .Ok(move panes)
+}
+
+fn active_pane(mut cache: Memory, id: str, key: str, fresh: bool) -> Result<Pane, str>
+    needs { std.os.Libc, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Clock, std.sys.Fs, SystemCrypto, HcSqlite } {
+    if !hc_address(id) || key.len() != 64 { return .Err("Identificador da sessão inválido.") }
+    let panes = match active_panes(mut cache, fresh) {
+        .Ok(items) => items
+        .Err(msg) => return .Err(msg)
+    }
+    for p in panes {
+        if p.id != id { continue }
+        if key != delivery_key(mut cache, p) { return .Err("A aba ativa mudou. Confira a conversa antes de continuar.") }
+        return .Ok(p.clone())
+    }
+    .Err("Esta sessão foi encerrada.")
+}
+
+fn launcher_choices() -> Vec<Pick> needs { std.sys.Env, std.sys.Fs } {
+    let out: Vec<Pick> = []
+    for agent in ["codex", "agy", "opencode", "claude", "omp", "pi", "grok", "muse", "hermes", "openclaw"] {
+        if std.sys.which(agent, .BinaryOnly).is_some() {
+            out.push(Pick { key: agent.clone(), title: harness_name(agent) })
+        }
+    }
+    out.push(Pick { key: "shell", title: "Terminal" })
+    move out
+}
+
+fn projected(p: Pane) -> Channel needs { SystemCrypto } {
+    let title = if p.title == "" { "${harness_name(p.agent)} · ${p.id}" } else { p.title.clone() }
+    Channel { id: p.id.clone(), key: room_key(p), agent: p.agent.clone(), title,
+        project: cut(redact(hc_base(p.cwd)), 120), group: p.group.clone(), space: p.space.clone(),
+        tab: p.tab.clone(), status: p.status.clone(), born: p.born, tabs: p.tabs.clone() }
+}
+
+fn inbox(mut cache: Memory, c: Config, viewer: str, writable: bool) -> Reply
+    needs { std.os.Libc, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Clock, std.sys.Fs, SystemCrypto, HcSqlite, LogSqlite } {
+    let panes = match active_panes(mut cache, false) {
+        .Ok(items) => items
+        .Err(msg) => return rejected(503, msg)
+    }
+    let now = wall_ms()
+    if cache.checked == 0 || now > cache.checked + 60_000 {
+        cache.launchers = launcher_choices()
+        cache.checked = now
+    }
+    let list = Inbox { phone_voice:c.voice && writable, station: c.station.clone(), writable, device: viewer.clone(), build: c.build.clone(),
+        launchers: cache.launchers.clone(), directory: load_directory(c,cache.launchers), now }
+    if cache.project_salt=="" { cache.project_salt=new_secret() }
+    let budget = 6u64
+    for p in panes {
+        let channel = projected(p)
+        if p.cwd!="" && cache.project_salt!="" && p.agent!="shell" {
+            channel.workspace=sha256("${cache.project_salt}\n${p.cwd}")
+        }
+        if p.agent == "opencode" { channel.key = delivery_key(mut cache, p) }
+        load_summary(mut cache, p, mut channel, now, mut budget)
+        if channel.key == "" { return rejected(503, "Sessão indisponível.") }
+        list.channels.push(move channel)
+    }
+    json_reply(list)
+}
+
+fn begin_action(mut cache: Memory, label: str, nonce: str) -> bool needs { SystemCrypto, std.sys.Clock } {
+    if nonce.len() < 12 || nonce.len() > 128 { return false }
+    let key = sha256(std.json.encode<Vec<str>>([label.clone(), nonce.clone()]))
+    let now = std.sys.Clock.now()
+    if cache.actions.len() > 256 {
+        let old: Vec<str> = []
+        for k in cache.actions.keys_view() {
+            if (cache.actions.get(k) ?? 0) < now { old.push(k.clone()) }
+        }
+        for k in old { let _ = cache.actions.remove(k) }
+    }
+    if key == "" || cache.actions.len() > 2048 || cache.actions.contains(key) { return false }
+    cache.actions.insert(key, now + 180_000_000_000)
+    cache.refreshed = 0
+    true
+}
+
+struct ModalIdentity {
+    base: str
+    key: str
+    until: u64
+}
+
+fn base_identity(p: Pane) -> str needs { SystemCrypto } {
+    sha256(std.json.encode<Vec<str>>([p.id.clone(), "${p.born}", "${p.pid}", p.space.clone(), p.tab.clone(),
+        p.agent.clone(), p.title.clone(), p.cwd.clone()]))
+}
+
+/// OpenCode's model picker can replace the strip that proves a session id.
+/// Keep only the public correlation key for the unchanged terminal and a
+/// recognized modal. Never infer a journal id, expose a different tab's
+/// history or manufacture a writeable prompt from this short-lived lease.
+fn delivery_key(mut m: Memory, p: Pane) -> str
+    needs { std.os.Libc, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Clock, SystemCrypto } {
+    let actual = room_key(p)
+    if p.agent != "opencode" || actual == "" { return actual }
+    let now = std.sys.Clock.now()
+    let base = base_identity(p)
+    if p.session != "" {
+        if m.modals.len() > 128 { m.modals.clear() }
+        m.modals.insert(p.id.clone(), ModalIdentity {base, key: actual.clone(), until: now + 90_000_000_000})
+        return actual
+    }
+    let .Some(last) = m.modals.lookup(p.id) else { return actual }
+    if base != "" && last.base == base && now < last.until && p.title != "" && p.tabs.is_empty() {
+        if hc_read_ansi(p.id, 0) is .Ok(screen) {
+            let kind = picker(p.agent, screen).kind
+            if kind == "models" || kind == "variant" || kind == "sessions" || kind == "status" { return last.key.clone() }
+        }
+    }
+    let _ = m.modals.remove(p.id)
+    actual
+}

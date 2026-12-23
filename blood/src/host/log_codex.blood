@@ -1,0 +1,87 @@
+namespace pastor
+
+// A Live request and its transcript travel together. The transcript is
+// context for the model, not another turn in the public conversation.
+priv fn log_live_input(t: str) -> str {
+    let start = "<realtime_delegation>"
+    let stop = "</realtime_delegation>"
+    if !t.starts_with(start) || !t.ends_with(stop) { return "" }
+    let body = t[start.len()..t.len()-stop.len()].trim()
+    if !body.starts_with("<input>") { return "" }
+    let .Ok(end) = try body.find("</input>") else { return "" }
+    let rest = body[end+8..].trim()
+    if rest != "" && (!rest.starts_with("<transcript_delta>") || !rest.ends_with("</transcript_delta>")) { return "" }
+    let input = body[7..end].trim()
+    if input.contains("<input>") || input.contains("realtime_delegation>") || input.contains("transcript_delta>") { return "" }
+    input
+}
+
+fn log_codex_public(item: std.json.Cursor) -> bool {
+    if log_private(item) { return false }
+    for key in ["channel","phase"] {
+        let value = val(item,key)
+        if value != "" && value != "commentary" && value != "final_answer" && value != "final" { return false }
+    }
+    true
+}
+
+fn log_codex_body(role: str, raw: str) -> str {
+    let body = if raw.contains("\x1b") { clean(raw) } else { raw.clone() }
+    let text = if role == "user" && body.trim().starts_with("<realtime_delegation>") {
+        log_live_input(body.trim())
+    } else { move body }
+    if text.contains("<") {
+        let lower = std.text.ascii_lower_str(text)
+        for tag in ["realtime_delegation","realtime_conversation","transcript_delta","codex_delegation",
+                    "analysis","think","reasoning","private","agent_message","subagent_notification"] {
+            if lower.contains("<$tag") || lower.contains("</$tag") { return "" }
+        }
+    }
+    if role == "user" { user_block(text) } else { move text }
+}
+
+priv fn log_codex_delegation(item: std.json.Cursor) -> str {
+    if (try item.field("target")).is_ok() && val(item,"target") != "client" { return "" }
+    log_codex_body("user",val(item,"input"))
+}
+
+fn log_codex_item(mut j: Journal, ts: str, item: std.json.Cursor) {
+    if !log_codex_public(item) { return }
+    let kind = val(item,"type")
+    let role = val(item,"role")
+    if kind == "realtime_delegation" {
+        if role == "" || role == "user" { speech(mut j,"user",ts,log_codex_delegation(item)) }
+        return
+    }
+    if kind == "custom_tool_call_output" {
+        if (try item.field("output")) is .Ok(output) {
+            while (output.next_elem() ?? .None) is .Some(part) {
+                if !log_codex_public(part) { return }
+            }
+        }
+    }
+    if kind != "message" { codex(mut j,ts,item); return }
+    if role != "user" && role != "assistant" { return }
+    let .Ok(parts) = try item.field("content") else { return }
+    if (try parts.as_str()) is .Ok(raw) {
+        speech(mut j,role,ts,log_codex_body(role,raw))
+        return
+    }
+    let pieces: Vec<str> = []
+    while (parts.next_elem() ?? .None) is .Some(part) {
+        if !log_codex_public(part) { continue }
+        let ty = val(part,"type")
+        if ty == "input_image" && role == "user" { pieces.push("[Imagem anexada]"); continue }
+        let text = if ty == "realtime_delegation" && role == "user" { log_codex_delegation(part) }
+                   else if ty == "text" || ty == "input_text" || ty == "output_text" || ty == "" {
+                       let raw = val(part,"text")
+                       let visible = log_codex_body(role,raw)
+                       // Never expose the middle part of a split or malformed
+                       // delegation after dropping the opening delimiter.
+                       if visible == "" && (raw.contains("<realtime_delegation") || raw.contains("<transcript_delta")) { return }
+                       visible
+                   } else { "" }
+        if text != "" { pieces.push(move text) }
+    }
+    speech(mut j,role,ts,std.text.join(pieces,"\n"))
+}

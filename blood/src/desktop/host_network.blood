@@ -1,0 +1,165 @@
+/// Every request owns a nonblocking loopback socket. The configured origin is
+/// HTTP authority metadata only. No DNS, redirects, retries or proxy headers.
+namespace pastor
+
+const DESK_BODY_LIMIT: u64 = 16_777_216
+const DESK_HEAD_LIMIT: u64 = 16_384
+
+struct DeskExchange {
+    id: u64
+    fd: std.os.Fd
+    dialing: bool
+    start: u64
+    budget: u64
+    tx: std.bytes.Bytes
+    sent: u64 = 0
+    rx: std.bytes.Bytes = std.bytes.Bytes.new()
+    need: u64 = 0
+}
+
+priv fn desk_single(s: str) -> bool {
+    if s == "" || s.len() > 512 { return false }
+    for c in s.chars() { if c < 33 || c > 126 { return false } }
+    true
+}
+
+fn desk_wire(ep: DeskEndpoint, e: Effect, file: [u8]) -> Option<std.bytes.Bytes> {
+    let upload = e.kind == "upload"
+    let post = e.name == "POST" || upload
+    if ep.host == "" || ep.host != authority(ep.origin, ep.port) ||
+        !e.path.starts_with("/api/") || e.path.len() > 8192 ||
+        e.path.contains("#") || e.path.contains("\\") { return .None }
+    let route = e.path[..(e.path.find("?") ?? e.path.len())]
+    if route.contains("//") || route.contains("/.") || route.contains("%") { return .None }
+    if !upload && (e.kind != "http" || (!post && e.name != "GET") ||
+        (!post && e.body != "") || e.body.len() > 131072 || file.len > 0) { return .None }
+    let head = "Origin: ${ep.origin}\r\n"
+    if e.token != "" {
+        if !desk_single(e.token) { return .None }
+        head.push("Authorization: Bearer ${e.token}\r\n")
+    }
+    if upload {
+        if e.path != "/api/upload" || file.len == 0 || file.len > DESK_FILE_LIMIT ||
+            !desk_single(e.value) || !desk_single(e.extra) { return .None }
+        head.push("Content-Type: application/octet-stream\r\nX-Pane: ${e.value}\r\nX-Session: ${e.extra}\r\n")
+    } else if post {
+        head.push("Content-Type: application/json\r\n")
+    }
+    let len = if upload { file.len } else { e.body.len() }
+    let .Ok(u) = try http.parse_url("${ep.origin}${e.path}") else { return .None }
+    // Keep an explicitly configured :443 in the Host header. The formatter
+    // suppresses the scheme's default port, even when explicitly supplied.
+    if ep.host.ends_with(":443") { u.scheme = .Http }
+    let method: http.Method = if post { .Post } else { .Get }
+    let .Ok(h) = try http.format_request_head(method, u, "application/json", head, len, false)
+        else { return .None }
+    let tx = std.bytes.Bytes.with_capacity(h.len() + len)
+    tx.push_str(h)
+    if upload { tx.push_bytes(file) } else { tx.push_str(e.body) }
+    .Some(move tx)
+}
+
+fn desk_start(mut jobs: Vec<DeskExchange>, ep: DeskEndpoint, e: Effect, file: [u8]) -> bool
+    needs { std.sys.Clock, std.sys.Net } {
+    if jobs.len_linear() >= 8 { return false }
+    let .Some(tx) = desk_wire(ep, e, file) else { return false }
+    let .Ok(sock) = try std.sys.Net.connect_start(std.sys.SocketAddr.localhost(ep.port)) else { return false }
+    let (fd, dialing) = match move sock {
+        .Connected { fd } => (move fd, false)
+        .InProgress { fd } => (move fd, true)
+    }
+    let budget = if e.kind == "http" && e.name == "GET" { 15_000_000_000u64 } else { 40_000_000_000u64 }
+    jobs.push_linear(DeskExchange { id:e.id, fd:move fd, dialing, start:std.sys.Clock.now(), budget, tx:move tx })
+    true
+}
+
+fn desk_disconnect(move job: DeskExchange) needs { std.sys.Net } {
+    let DeskExchange { fd, .. } = move job
+    std.sys.Net.close_quiet(move fd)
+}
+
+fn desk_unavailable(id: u64) -> Signal { Signal {kind:"response", id} }
+
+// This server always returns Content-Length. Wait for its exact frame, even
+// when a UTF-8 character or the header terminator crosses packet boundaries.
+fn desk_expected(rx: [u8]) -> Option<u64> {
+    if std.bytes.find(rx, 0, rx.len, "\r\n\r\n") == rx.len {
+        if rx.len >= DESK_HEAD_LIMIT { return .None }
+        return .Some(0)
+    }
+    let .Ok(head) = try http.parse_reply_head_span(rx, false) else { return .None }
+    if head.body_start > DESK_HEAD_LIMIT || head.status < 200 ||
+        (head.status >= 300 && head.status < 400) { return .None }
+    match head.framing {
+        .Empty => .Some(head.body_start)
+        .Sized {len} => if len <= DESK_BODY_LIMIT { .Some(head.body_start + len) } else { .None }
+        _ => .None
+    }
+}
+
+fn desk_reply(id: u64, rx: [u8]) -> Signal {
+    let result: Option<http.Reply> = try http.parse_reply_bounded(rx, false, DESK_BODY_LIMIT)
+    let .Some(r) = result else { return desk_unavailable(id) }
+    let .Ok(value) = try http.body_text(r) else { return desk_unavailable(id) }
+    let build = http.reply_header(r, "X-Pastor-Build") ?? ""
+    Signal {kind:"response", id, status:r.status.to_u64(), value, build}
+}
+
+fn desk_poll(mut job: DeskExchange) -> Option<Signal>
+    needs { std.os.Libc, std.sys.Clock, std.sys.Net } {
+    let elapsed = std.sys.Clock.now() - job.start
+    let fail = desk_unavailable(job.id)
+    if elapsed >= job.budget || (job.dialing && elapsed >= 2_000_000_000) { return .Some(fail) }
+    if job.dialing {
+        let fds = std.os.poll_batch_fd(job.fd.borrow(), std.os.POLLOUT)
+        let n = std.os.Libc.poll(mut fds, std.ffi.CNfds.from_u64(1), 0) ?? -1
+        if n == 0 { return .None }
+        if n < 0 || (try std.sys.Net.connect_finish(job.fd)).is_err() { return .Some(fail) }
+        job.dialing = false
+    }
+    if job.sent < job.tx.len() {
+        match (try std.sys.Net.send_from(job.fd, job.tx, job.sent)) {
+            .Ok(n) => {
+                if n == 0 { return .Some(fail) }
+                job.sent += n
+                if job.sent < job.tx.len() { return .None }
+                job.tx = std.bytes.Bytes.new()
+            }
+            .Err(e) => if e.kind is .WouldBlock { return .None } else { return .Some(fail) }
+        }
+    }
+    for _ in 0..8 {
+        match (try std.sys.Net.recv_upto(job.fd, mut job.rx, 65_536)) {
+            .Ok(n) => if n == 0 { return .Some(fail) }
+            .Err(e) => if e.kind is .WouldBlock { return .None } else { return .Some(fail) }
+        }
+        if job.need == 0 {
+            let .Some(n) = desk_expected(job.rx.view_of()) else { return .Some(fail) }
+            if n == 0 { continue }
+            job.need = n
+        }
+        if job.rx.len() > job.need { return .Some(fail) }
+        if job.rx.len() == job.need { return .Some(desk_reply(job.id, job.rx.view_of())) }
+    }
+    .None
+}
+
+fn desk_pump(mut jobs: Vec<DeskExchange>, m: Model) -> Vec<Signal>
+    needs { std.os.Libc, std.sys.Clock, std.sys.Net } {
+    let ready: Vec<Signal> = []
+    let old = std.mem.replace<Vec<DeskExchange>>(mut jobs, Vec.new_linear<DeskExchange>())
+    Vec.drain_with<DeskExchange>(move old, |move job: DeskExchange| {
+        // An earlier tab, refresh or logout can cancel a pending request before
+        // the first byte has gone out. A live socket must not outlast that id.
+        let active = for req in m.pending { if req.id == job.id { break true } } else { false }
+        if !active {
+            desk_disconnect(move job)
+        } else if desk_poll(mut job) is .Some(answer) {
+            desk_disconnect(move job)
+            ready.push(move answer)
+        } else {
+            jobs.push_linear(move job)
+        }
+    })
+    move ready
+}

@@ -1,0 +1,52 @@
+namespace pastor
+
+struct Config {
+    root: str
+    assets: str
+    host: str
+    origin: str
+    user: str = ""
+    device_header: str = ""
+    allowed: Vec<str> = []
+    readonly: bool = false
+    voice: bool = false
+    build: str = "blood-local"
+    station: str = "Local"
+    scope: str = ""
+}
+
+fn env(key: str) -> str needs { std.sys.Env } { std.sys.Env.var(key) ?? "" }
+
+fn configuration(port: u16) -> Option<Config> needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
+    let root = state_root()
+    let origin = std.sys.Env.var("PASTOR_ORIGIN") ?? "http://127.0.0.1:$port"
+    let host = authority(origin, port)
+    let assets = std.sys.Env.var("PASTOR_ASSETS") ?? "dist/www"
+    let build = (file_text("$assets/build.txt", 96) ?? "blood-local").trim()
+    if host == "" || !private_root(root) { return .None }
+    // This edition supports Tailscale identity, device header and bearer gates.
+    // Refuse other active policies at startup rather than silently dropping them.
+    if env("PASTOR_ACCESS_AUD") != "" || env("PASTOR_ACCESS_TEAM") != "" ||
+        env("PASTOR_TRUSTED_USER_OPTIONAL") == "1" { return .None }
+    let header_name = std.text.lower(env("PASTOR_DEVICE_HEADER").trim())
+    if header_name != "" {
+        for b in header_name.chars() {
+            if !((b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 45) { return .None }
+        }
+    }
+    let allowed: Vec<str> = []
+    for item in env("PASTOR_DEVICE_ALLOWLIST").split(",") {
+        if item.trim() != "" { allowed.push(item.trim()) }
+    }
+    .Some(Config { root, assets, host, origin, user: std.text.lower(env("PASTOR_TRUSTED_USER").trim()),
+        device_header: header_name, allowed: move allowed, readonly: env("PASTOR_READ_ONLY") == "1",
+        voice: env("PASTOR_CODEX_VOICE")=="1", scope: env("PASTOR_PAIR_SCOPE"), build, station: std.sys.Env.var("PASTOR_STATION") ?? "Local" })
+}
+
+test "strict origin and host match" {
+    assert(authority("https://device.example:8443", 18797) == "device.example:8443")
+    assert(authority("http://127.0.0.1:18797", 18797) == "127.0.0.1:18797")
+    for s in ["http://device", "https://example.com/", "https://bad@else", "https://*", "http://127.0.0.1:1", "https://a:70000"] {
+        assert(authority(s, 18797) == "")
+    }
+}

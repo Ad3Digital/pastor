@@ -1,0 +1,293 @@
+/// Only the rendered viewport may authorize a control. A transcript line with
+/// a prompt glyph, by itself, never proves that the composer has the keyboard.
+namespace pastor
+
+fn control_family(agent: str) -> str {
+    if agent.len() > 64 { return "" }
+    let name = std.text.ascii_lower_str(agent.trim())
+    if name == "" || name.starts_with("-") || name.starts_with(".") { return "" }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if !std.text.is_ascii_alnum(c) && c != 45 && c != 46 && c != 95 { return "" }
+    }
+    let base = name.split("-")[0].split(".")[0]
+    match base {
+        "antigravity" => "agy"
+        "agy" | "codex" | "claude" | "opencode" | "pi" | "omp" | "grok" | "muse" => base.clone()
+        _ => ""
+    }
+}
+
+fn ctl_rows(grid: str) -> Vec<str> {
+    if grid.is_empty() || grid.len() > 1_048_576 { return [] }
+    let count = 0u64
+    for i in 0..grid.len() {
+        let b = grid.byte(i)
+        if b == 10 {
+            count += 1
+            if count > 512 { return [] }
+        }
+        if b == 0 || b == 8 || b == 127 { return [] }
+    }
+    let rows: Vec<str> = []
+    for row in clean(grid).lines() {
+        if rows.len() == 512 || row.len() > 16_384 { return [] }
+        rows.push(std.text.trim_end(row))
+    }
+    while !rows.is_empty() && rows[rows.len()-1] == "" { let _ = rows.pop() ?? "" }
+    rows
+}
+
+fn ctl_words(line: str) -> str {
+    std.text.join(std.text.split_whitespace(line), " ")
+}
+
+fn ctl_rule(row: str) -> bool {
+    row.starts_with("────") && row.replace("─", "") == ""
+}
+
+fn ctl_unsafe(text: str) -> bool {
+    for c in text.chars() {
+        if (c < 32 && c != 10) || (c >= 127 && c <= 159) || (c >= 0x200b && c <= 0x200f) ||
+           (c >= 0x202a && c <= 0x202e) || (c >= 0x2060 && c <= 0x206f) || c == 0xfeff { return true }
+    }
+    false
+}
+
+// Use terminal cells, never bytes or character count, for floating panels.
+fn ctl_crop(text: str, left: u64, right: u64) -> str {
+    if left >= right || text.is_empty() { return "" }
+    let col = 0u64
+    let i = 0u64
+    let start = 0u64
+    while i < text.len() && col < right {
+        let next = std.text.next_grapheme(text, i)
+        let width = std.text.grapheme_width(text[i..next])
+        if col + width > right { break }
+        if col < left { start = next }
+        col += width
+        i = next
+    }
+    text[start..i].trim()
+}
+
+struct ControlPrompt {
+    ready: bool = false
+    draft: bool = false
+    footer: str = ""
+    model: str = ""
+    effort: str = ""
+}
+
+priv fn ctl_blocked(row: str) -> bool {
+    let s = std.text.ascii_lower_str(row)
+    s.contains("esc to interrupt") || s.contains("esc interrupt") || s.contains("esc to cancel") ||
+    s.contains("esc cancel") || s.contains("esc back") || s.contains("esc to stop") ||
+    s.contains("esc:cancel") || s.contains("esc to go back") || s.contains("⟦esc⟧") ||
+    s.contains("submit answer") || s.contains("enter to toggle") || s.contains("request user input") ||
+    s.contains("compacting conversation…") || s.contains("question pending (") || s.contains("alt+up to answer") ||
+    (s.contains("… (") && s.contains(" tokens")) ||
+    s.contains("enter confirm") || s.contains("enter select") || s.contains("to queue") ||
+    s.contains("permission required") || s.contains("password:") || s.contains("passphrase:") ||
+    s.contains("password for ") || s.contains("passphrase for ") || s.contains("senha para ") ||
+    s.contains("senha:") || s.contains("pin:") || s.contains("approve?") || s.contains("allow access?")
+}
+
+priv fn ctl_code_prompt(rows: Vec<str>) -> ControlPrompt {
+    let n = rows.len()
+    let closed = 0u64
+    for row in rows {
+        let t = row.trim()
+        if t.contains("  esc") || t.contains("△ Permission required") || t.contains("△ Always allow") ||
+           t.contains("⇆ select") || t.contains("esc to dismiss") || t.contains("ctrl+x leader") { return ControlPrompt {} }
+        if t.starts_with("┃") && t.ends_with("┃") && t.len() > 6 {
+            closed += 1
+            if closed >= 3 { return ControlPrompt {} }
+        } else { closed = 0 }
+    }
+    let rule = n
+    let footer = 0u64
+    while rule > 0 && footer <= 6 {
+        rule -= 1
+        let t = rows[rule].trim()
+        if t == "" { continue }
+        if t.starts_with("╹▀▀▀▀") && t[3..].clone().replace("▀", "") == "" { break }
+        if ctl_blocked(t) { return ControlPrompt {} }
+        footer += 1
+    }
+    if rule < 4 || rule+1 >= n || !rows[rule].trim().starts_with("╹▀▀▀▀") { return ControlPrompt {} }
+    // The session sidebar occupies the columns beyond the bottom rule.
+    // A project path there must not be mistaken for text in the prompt.
+    let left = std.text.str_width(rows[rule].split("╹")[0])
+    let right = std.text.str_width(rows[rule])
+    let hint = rows[rule+1].trim()
+    if !hint.ends_with("ctrl+p commands") && !hint.ends_with("tab agents") {
+        let cropped = ctl_crop(rows[rule+1],left,right)
+        if !cropped.ends_with("ctrl+p commands") && !cropped.ends_with("tab agents") { return ControlPrompt {} }
+    }
+    // On a welcome screen the version can be separated by many blank
+    // rows. A newer command line beneath the old composer must block it.
+    let tip = false
+    for i in rule+2..n {
+        let text = rows[i].trim()
+        if text == "" { continue }
+        let words = std.text.split_whitespace(text)
+        if i+1 == n && !words.is_empty() && ctl_version(words[words.len()-1]) { continue }
+        if text.starts_with("● Tip ") { tip = true; continue }
+        if tip && rows[i].starts_with("        ") { tip = false; continue }
+        return ControlPrompt {}
+    }
+    let model = rule - 1
+    while model > 0 && rule - model <= 2 && ctl_crop(rows[model],left,right) == "┃" { model -= 1 }
+    if model < 3 { return ControlPrompt {} }
+    let label = ctl_crop(rows[model],left,right)
+    if !label.starts_with("┃  ") || label.contains("△") { return ControlPrompt {} }
+    let fields = label[3..].clone().trim().split("·")
+    if fields.len() < 2 || fields.len() > 3 || fields[0].trim() == "" ||
+       fields[1].trim() == "" || fields[1].len() > 160 { return ControlPrompt {} }
+    if ctl_crop(rows[model-1],left,right) != "┃" { return ControlPrompt {} }
+    let top = model-1
+    let lines: Vec<str> = []
+    while top > 0 && model - top <= 102 {
+        let t = ctl_crop(rows[top-1],left,right)
+        if !t.starts_with("┃") { break }
+        if t[3..].clone().contains("┃") { return ControlPrompt {} }
+        let value = t[3..].clone().trim()
+        if value != "" { lines.push(value) }
+        top -= 1
+    }
+    if model-top < 3 || model-top > 102 || ctl_crop(rows[top],left,right) != "┃" { return ControlPrompt {} }
+    let content = ""
+    while !lines.is_empty() {
+        content.push(lines.pop() ?? "")
+        if !lines.is_empty() { content.push(" ") }
+    }
+    let empty = content == "" || content == "Ask anything…" ||
+        (content.starts_with("Ask anything… \"") && content.ends_with("\"") && content.split("\"").len() == 3)
+    ControlPrompt { ready:true, draft:!empty, model:fields[1].trim(),
+        effort: if fields.len() == 3 { fields[2].trim() } else { "" } }
+}
+
+priv fn ctl_codex_prompt(rows: Vec<str>, grid: str) -> ControlPrompt {
+    let n = rows.len()
+    let i = n
+    if rows[n-1].contains("? for shortcuts") || rows[n-1].contains("← for agents") { i -= 1 }
+    let end = i
+    while i > 0 && end-i < 5 && rows[i-1].starts_with("  ") && rows[i-1].contains(" · ") { i -= 1 }
+    if i == end || i == 0 { return ControlPrompt {} }
+    let first = i
+    let status = rows[i].trim()
+    for c in status.chars() {
+        if c >= 0x2800 && c <= 0x28ff { return ControlPrompt {} }
+    }
+    let wide = status.contains(" · Context ") || status.starts_with("Context ")
+    let path = status.contains(" · /") || status.contains(" · ~") || status.contains(":\\")
+    if !wide && !path { return ControlPrompt {} }
+    let framed = ctl_rule(rows[i-1])
+    if framed { i -= 1 }
+    let bottom = i
+    while i > 0 && rows[i-1] == "" { i -= 1 }
+    if i == 0 { return ControlPrompt {} }
+    let prompt = rows[i-1]
+    if prompt != "›" && !prompt.starts_with("› ") { return ControlPrompt {} }
+    if framed && (i < 2 || rows[i-2] != rows[bottom]) { return ControlPrompt {} }
+    let placeholder = prompt == "› Ask Codex to do anything"
+    if !framed && !wide && !grid.contains("\x1b[2m") { return ControlPrompt {} }
+    if placeholder && grid.contains("\x1b") {
+        let raw = grid.lines()
+        if i > raw.len() { return ControlPrompt {} }
+        let hint = ctl_paint(raw[i-1],4,prompt.len()-4)
+        if hint.mixed || !hint.dim { return ControlPrompt {} }
+    }
+    let footer = std.text.join(rows.slice(first,end), " · ")
+    ControlPrompt { ready:true, draft:prompt != "›" && !placeholder, footer:footer.trim() }
+}
+
+priv fn ctl_box_prompt(family: str, rows: Vec<str>, grid: str) -> ControlPrompt {
+    let n = rows.len()
+    let i = n
+    while i > 0 && n-i <= 8 && !ctl_rule(rows[i-1]) { i -= 1 }
+    if i < 3 || !ctl_rule(rows[i-1]) { return ControlPrompt {} }
+    let input = rows[i-2].replace(" ", " ").trim()
+    if !ctl_rule(rows[i-3]) && !(family == "claude" && rows[i-3].starts_with("────")) { return ControlPrompt {} }
+    let footer = std.text.join(rows.slice(i,n), " | ").trim()
+    if family == "agy" {
+        if input != ">" && !input.starts_with("> ") { return ControlPrompt {} }
+        if footer != "" && !footer.contains("ctx ") && !footer.contains("? for shortcuts") &&
+           !footer.contains(" · ") { return ControlPrompt {} }
+        for k in i..n {
+            let t = rows[k].trim()
+            if t != "" && !t.contains("ctx ") && !t.contains("? for shortcuts") && !t.contains(" · ") &&
+               !t.starts_with("5h ") && !t.starts_with("sem ") && !t.starts_with("semana ") { return ControlPrompt {} }
+        }
+        return ControlPrompt { ready:true, draft: input != ">", footer }
+    }
+    if family == "pi" {
+        let omo = footer.contains("OmO Native") && footer.contains("(auto)")
+        let tagged = footer.contains("│") && (footer.contains("%") || footer.contains(" · "))
+        return ControlPrompt { ready:tagged || footer.contains("%/") || omo,
+            draft:input != "" && !(omo && input == "❯") }
+    }
+    if !input.starts_with("❯") { return ControlPrompt {} }
+    for k in i..n {
+        let t = rows[k].trim()
+        if t != "" && !t.starts_with("[") && !t.contains(" · ") && !t.contains("for shortcuts") &&
+           !t.contains("for agents") && !t.contains("shift+tab") && !t.contains("/effort") { return ControlPrompt {} }
+    }
+    if input != "❯" && rows[i-2].starts_with("❯ ") && grid.contains("\x1b") {
+        let raw = grid.lines()
+        if i-2 < raw.len() {
+            let ghost = ctl_paint(raw[i-2],5,rows[i-2].len()-5)
+            if !ghost.mixed && ghost.dim { return ControlPrompt { ready:true, footer } }
+        }
+    }
+    ControlPrompt { ready:true, draft:input != "❯", footer }
+}
+
+fn ctl_prompt(family: str, rows: Vec<str>, grid: str) -> ControlPrompt {
+    let n = rows.len()
+    if n == 0 || family == "" { return ControlPrompt {} }
+    for i in (n-std.num.min(n,10u64))..n {
+        if ctl_blocked(rows[i]) { return ControlPrompt {} }
+        if (family == "pi" || family == "omp") && rows[i].contains(" Working") {
+            for c in rows[i].chars() {
+                if c >= 0x2800 && c <= 0x28ff { return ControlPrompt {} }
+            }
+        }
+    }
+    if family == "opencode" { return ctl_code_prompt(rows) }
+    if family == "codex" { return ctl_codex_prompt(rows,grid) }
+    if family == "grok" && n >= 4 && rows[n-1].contains("Ctrl+.:shortcuts") {
+        let i = n-1
+        while i > 0 && rows[i-1] == "" { i -= 1 }
+        if i >= 3 && rows[i-1].trim().starts_with("╰─") && rows[i-1].contains("Grok ") &&
+           rows[i-3].trim().starts_with("╭─") && ctl_words(rows[i-2]) == "│ ❯ │" {
+            return ControlPrompt { ready:true }
+        }
+    }
+    if family == "omp" && n >= 2 {
+        let h = rows[n-2].trim()
+        let end = ctl_words(rows[n-1])
+        if (h.starts_with("╭── π") || h.starts_with("π >")) && h.contains("▶") &&
+           (end == "╰─ ─╯" || end == "╰─") { return ControlPrompt { ready:true } }
+        if end.starts_with("π · ") && (ctl_words(rows[n-2]) == "❯ ⇧⇥ to change thinking effort" ||
+          (n >= 3 && ctl_rule(rows[n-2]) && ctl_words(rows[n-3]) == "❯ ⇧⇥ to change thinking effort")) {
+            return ControlPrompt { ready:true }
+        }
+        if n >= 4 && ctl_rule(rows[n-4]) && rows[n-3] == "❯" && h == "" &&
+            end.contains("%/") && end.contains(" · ") { return ControlPrompt { ready:true } }
+    }
+    if family == "muse" && n >= 4 && rows[n-4].starts_with("── Voice input") &&
+       rows[n-3] == "❯" && ctl_rule(rows[n-2]) && rows[n-1].contains("muse-") {
+        return ControlPrompt { ready:true }
+    }
+    match family {
+        "agy" | "claude" | "pi" => ctl_box_prompt(family,rows,grid)
+        _ => ControlPrompt {}
+    }
+}
+
+pub fn can_submit(agent: str, grid: str) -> bool {
+    let prompt = ctl_prompt(control_family(agent),ctl_rows(grid),grid)
+    prompt.ready && !prompt.draft
+}

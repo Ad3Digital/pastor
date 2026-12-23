@@ -1,0 +1,145 @@
+namespace pastor
+
+const OLD_NAMES: str = "pastor-blood:name:v1:"
+
+/// Import a deliberate alias only for an identical host scope, group, tab,
+/// pane, and program. Local keys are never sent to the server.
+fn import_names(mut m: Model) {
+    if m.older_names.is_empty() || m.inbox.channels.is_empty() { return }
+    let changed = false
+    for ch in m.inbox.channels {
+        if m.aliases.contains(ch.key) { continue }
+        let tail = std.json.encode<Vec<str>>([ch.space.clone(),ch.tab.clone(),ch.id.clone(),ch.agent.clone()])
+        let old = "[null,null,${tail[1..]}"
+        let alias = m.older_names.get(old) ?? ""
+        if ch.agent == "agy" && alias == "" {
+            let other = std.json.encode<Vec<str>>([ch.space.clone(),ch.tab.clone(),ch.id.clone(),"antigravity"])
+            alias = m.older_names.get("[null,null,${other[1..]}") ?? ""
+        }
+        if alias.trim() == "" || alias.len() > 300 || ctl_unsafe(alias) || alias.contains("\n") { continue }
+        m.aliases.insert(ch.key.clone(),alias.trim())
+        changed = true
+    }
+    if changed {
+        save(mut m,NAMES,std.json.encode(m.aliases))
+        m.dirty = true
+    }
+    m.older_names.clear()
+}
+
+fn draft_slot(key: str) -> str { "pastor-blood:draft:v2:$key" }
+
+fn store_draft(mut m: Model) {
+    if m.key == "" || m.terminal { return }
+    let key = m.key.clone()
+    m.drafts.insert(key.clone(),m.draft.clone())
+    // A saved empty draft is a tombstone. Do not re-import the previous
+    // client’s draft after the person sent or erased it on this device.
+    let data = std.json.encode<SavedDraft>(SavedDraft {text:m.draft.text.clone(), file:m.draft.file.clone(),
+            label:m.draft.label.clone(), at:m.now})
+    save(mut m, draft_slot(key), data)
+}
+
+@derive(std.Json)
+struct SavedDraft { text: str, file: str = "", label: str = "", at: u64 = 0 }
+
+fn request_draft(mut m: Model) {
+    if m.key == "" || m.terminal { m.draft = Draft {loaded:true}; return }
+    if m.drafts.lookup(m.key) is .Some(saved) { m.draft = saved.clone(); return }
+    m.draft = Draft {}
+    let name = draft_slot(m.key)
+    read_storage(mut m, name)
+}
+
+fn storage_reply(mut m: Model, s: Signal) {
+    if s.name == TOKEN {
+        if s.value == "" { m.boot = false; m.pairing = true; m.dirty = true; return }
+        m.token = s.value.clone()
+        if m.build!="" { read_storage(mut m,READ_RELEASE) }
+        list_rooms(mut m)
+    } else if s.name == READ_RELEASE && m.build!="" && m.token!="" {
+        m.news=s.value!=m.build
+        m.dirty=true
+    } else if s.name == THEME {
+        m.blue = s.value == "blue"
+        m.dirty = true
+    } else if s.name == NAMES {
+        m.aliases = std.json.decode<Map<str,str>>(s.value) ?? Map.new()
+        m.dirty = true
+    } else if s.name == OLD_NAMES {
+        m.older_names = std.json.decode<Map<str,str>>(s.value) ?? Map.new()
+        import_names(mut m)
+    } else if s.name == draft_slot(m.key) && !m.draft.loaded && m.key != "" {
+        if s.value == "" {
+            let old = "pastor:draft:default:${m.id}"
+            read_storage(mut m,old)
+        } else {
+            if (try std.json.decode<SavedDraft>(s.value)) is .Ok(d) {
+                m.draft = Draft {text:d.text.clone(), file:d.file.clone(), label:d.label.clone(), loaded:true}
+                m.dirty = true
+            }
+        }
+    } else if s.name == "pastor:draft:default:${m.id}" && !m.draft.loaded && m.key != "" {
+        m.draft.loaded = true
+        if m.panel=="review_draft" { m.dirty=true }
+        if (try std.json.decode<SavedDraft>(s.value)) is .Ok(old) {
+            let .Some(ch) = current(m) else { return }
+            if old.at >= ch.born && old.at <= m.now && m.now - old.at < 604_800_000 && ch.agent != "opencode" {
+                m.draft.text = old.text.clone()
+                store_draft(mut m)
+                toast(mut m,"Rascunho recuperado. Confira o texto antes de enviar.")
+            }
+        }
+    }
+}
+
+fn save_alias(mut m: Model) {
+    let name = m.alias.trim()
+    if name.len() > 300 || name.contains("\n") || name.contains("\r") {
+        warning(mut m,"Escolha um nome mais curto e sem quebras de linha.")
+        return
+    }
+    let key = m.key.clone()
+    if ctl_unsafe(name) { warning(mut m,"Nome com caracteres inválidos."); return }
+    m.aliases.insert(key, name)
+    let data = std.json.encode(m.aliases)
+    save(mut m, NAMES, data)
+    m.panel = ""
+    toast(mut m,"Nome atualizado neste aparelho.")
+}
+
+fn pairing_command(scope: str) -> str {
+    match scope {
+        "next" => "pastor-blood-native --next pair"
+        "main" => "pastor-blood-native pair"
+        "desktop" => "pastor-blood-native --desktop pair"
+        _ => "./dist/pastor pair"
+    }
+}
+
+fn begin(mut m: Model, s: Signal) {
+    m.scope=s.scope.clone()
+    m.seed = s.seed.clone()
+    m.build = s.build.clone()
+    m.offset = s.offset
+    m.route = s.value.clone()
+    m.reduced = s.name == "reduced"
+    m.rtc = s.features.contains("rtc")
+    m.webauthn = s.features.contains("credentials")
+    m.native_view = s.features.contains("native")
+    m.semantic_view = s.features.contains("semantic")
+    read_storage(mut m,THEME)
+    read_storage(mut m,NAMES)
+    push(mut m,Effect {kind:"prefix",name:OLD_NAMES})
+    read_storage(mut m,TOKEN)
+    m.dirty = true
+}
+
+fn logout(mut m: Model) {
+    let next = Model { seed:m.seed.clone(), now:m.now, offset:m.offset, blue:m.blue,
+        pairing:true, boot:false, next:m.next, build:m.build.clone(), scope:m.scope.clone(), reduced:m.reduced, webauthn:m.webauthn, native_view:m.native_view, semantic_view:m.semantic_view, rtc:m.rtc }
+    m = move next
+    save(mut m,TOKEN,"")
+    push(mut m,Effect {kind:"purge",name:"pastor-blood:draft:v2:"})
+    push(mut m, Effect {kind:"navigate", path:"/",name:"replace"})
+}

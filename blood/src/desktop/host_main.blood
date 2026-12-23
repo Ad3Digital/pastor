@@ -1,0 +1,142 @@
+namespace pastor
+
+struct DeskHost {
+    ep: DeskEndpoint
+    root: str
+    jobs: Vec<DeskExchange>
+    picker: Vec<DeskPicker>
+    file: DeskFile = DeskFile {}
+    view: DeskView = DeskView {}
+}
+
+fn desk_host(ep: DeskEndpoint, root: str) -> DeskHost {
+    DeskHost {ep:ep.clone(), root:root.clone(), jobs:Vec.new_linear<DeskExchange>(), picker:Vec.new_linear<DeskPicker>()}
+}
+
+fn desk_close(move host: DeskHost) needs { std.sys.Net, std.sys.Process } {
+    let DeskHost {jobs, picker, ..} = move host
+    Vec.drain_with<DeskExchange>(move jobs, desk_disconnect)
+    Vec.drain_with<DeskPicker>(move picker, desk_cancel_picker)
+}
+
+priv fn desk_signal(mut m: Model, move s: Signal) needs { std.sys.Clock } {
+    if s.kind == "viewport" {
+        if (s.name == "hidden") == m.paused { return }
+        s.kind = s.name.clone()
+    }
+    let now = std.sys.Clock.wall()
+    if now.ns > 0 { s.now = (now.ns / 1_000_000).to_u64() }
+    handle(mut m,s)
+}
+
+priv fn desk_error(mut m: Model, value: str) needs { std.sys.Clock } {
+    desk_signal(mut m,Signal {kind:"error",value:value.clone()})
+}
+
+priv fn desk_effects(mut h: DeskHost, mut m: Model, mut r: ui.app.Runner<ui.app.Main,Signal>)
+    needs { ui.WindowHost, std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Random,
+        std.sys.Clock, std.sys.Net, std.sys.Process } {
+    while !m.effects.is_empty() {
+        let pending = take_effects(mut m)
+        for e in pending {
+            match e.kind {
+                "read" => {
+                    let value = desk_load(h.root,e.name)
+                    desk_signal(mut m,Signal {kind:"stored",name:e.name.clone(),value})
+                }
+                "save" | "remove" => {
+                    if !desk_save(h.root,e.name,if e.kind == "remove" { "" } else { e.value.clone() }) {
+                        desk_error(mut m,"Não foi possível atualizar os dados privados deste aparelho.")
+                    }
+                }
+                "http" => {
+                    if !desk_start(mut h.jobs,h.ep,e,"") { desk_signal(mut m,desk_unavailable(e.id)) }
+                }
+                "upload" => {
+                    let id = h.file.id.clone()
+                    if id == "" || id != e.name || !desk_start(mut h.jobs,h.ep,e,h.file.bytes.view_of()) {
+                        desk_signal(mut m,desk_unavailable(e.id))
+                    }
+                    h.file = DeskFile {}
+                }
+                "file" => {
+                    if h.picker.is_empty_linear() {
+                        if move desk_picker(m.key) is .Some(child) { h.picker.push_linear(move child) }
+                        else { desk_error(mut m,"Instale Zenity ou KDialog para escolher arquivos.") }
+                    }
+                }
+                "copy" => {
+                    if ui.engine.host_clipboard_write(r.window_handle(ui.app.MAIN),e.value) {
+                        desk_signal(mut m,Signal {kind:"copied"})
+                    } else { desk_error(mut m,"Não foi possível copiar para a área de transferência.") }
+                }
+                "focus" => h.view.focus = e.name.clone()
+                "scroll" => desk_scroll(mut h.view,mut r,m,e.value)
+                // The model has already applied the theme and navigation.
+                // A native executable has no URL bar or live browser reload.
+                _ => {}
+            }
+        }
+    }
+    h.file = DeskFile {}
+}
+
+fn desk_turn(mut h: DeskHost, mut m: Model, mut r: ui.app.Runner<ui.app.Main,Signal>)
+    needs { ui.WindowHost, std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Random,
+        std.sys.Clock, std.sys.Net, std.sys.Process } {
+    if !h.jobs.is_empty_linear() {
+        let ready = desk_pump(mut h.jobs,m)
+        Vec.drain_with<Signal>(move ready, |move msg: Signal| { desk_signal(mut m,move msg) })
+    }
+    if !h.picker.is_empty_linear() {
+        if desk_poll_picker(mut h.picker,m.key,mut h.file) is .Some(s) { desk_signal(mut m,move s) }
+    }
+    desk_effects(mut h,mut m,mut r)
+    if m.dirty || !h.view.feed.is_none() || h.view.focus != "" {
+        m.dirty = false
+        r.invalidate_all()
+        r.wake_now()
+    }
+    r.set_idle_wait_ms(if !h.jobs.is_empty_linear() { 16 } else if !h.picker.is_empty_linear() { 80 } else { 500 })
+}
+
+priv fn desk_reduced() -> bool needs { std.sys.Env, std.sys.Process } {
+    if std.sys.Env.var("PASTOR_BLOOD_REDUCED_MOTION") is .Some(setting) { return setting == "1" }
+    let cmd = std.sys.command("/usr/bin/gsettings")
+    cmd.args = ["get","org.gnome.desktop.interface","enable-animations"]
+    cmd.timeout_ns = 250_000_000
+    let .Ok(output) = try std.sys.Process.run_status(cmd) else { return false }
+    output.stdout.trim() == "false"
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost } {
+        let .Some(ep) = desk_endpoint() else {
+            std.sys.Stdio.eprintln("Confira a porta e a origem do Pastor. A janela local não fornece credenciais de proxy.")
+            return 2
+        }
+        let root = desk_root(ep.origin)
+        if root == "" {
+            std.sys.Stdio.eprintln("O diretório de estado do Pastor deve ser privado (0700).")
+            return 2
+        }
+        let seed = desk_nonce()
+        if seed == "" { std.sys.Stdio.eprintln("Não foi possível iniciar uma sessão segura."); return 2 }
+        let h = desk_host(ep,root)
+        defer desk_close(move h)
+        let r = ui.app.Runner.open<ui.app.Main,Signal>()
+        defer r.close()
+        let m = Model {}
+        let offset = (std.sys.Clock.zone_offset(std.sys.Clock.wall()) ?? 0) / 60
+        let name = if desk_reduced() { "reduced" } else { "" }
+        desk_signal(mut m,Signal {kind:"boot",name,seed,value:"/",offset,scope:std.sys.Env.var("PASTOR_PAIR_SCOPE") ?? ""})
+        desk_turn(mut h,mut m,mut r)
+        while r.next(mut m,desk_shell, |_, state, mut v| { draw(state,mut v) },
+                |mut state,move s,mut _cmds| { desk_signal(mut state,move s) }) {
+            if r.open_error_count() > 0 { return 2 }
+            desk_after_draw(mut h.view,mut r,mut m)
+            desk_turn(mut h,mut m,mut r)
+        }
+        if r.open_error_count() == 0 { 0u8 } else { 2u8 }
+    }
+}

@@ -1,0 +1,94 @@
+namespace pastor
+
+fn permitted_profile(p: Profile) -> bool {
+    if !valid_label(p.title) || (p.role!="" && p.role!="work" && p.role!="review") { return false }
+    if p.agent!="codex" && p.agent!="opencode" && p.agent!="agy" && p.agent!="claude" &&
+        p.agent!="omp" && p.agent!="pi" { return false }
+    let model = p.model
+    if model=="" || model.len()>150 || redact(model)!=model || model.ends_with("/") || model.contains("//") || model.contains("..") { return false }
+    for i in 0..model.len() {
+        let c = model.byte(i)
+        if hc_alnum(c) { continue }
+        if i==0 || (c!=46 && c!=45 && c!=47 && c!=95) { return false }
+    }
+    if p.agent=="opencode" && !model.contains("/") { return false }
+    true
+}
+
+fn known_launcher(launchers: Vec<Pick>, agent: str) -> bool {
+    for choice in launchers { if choice.key==agent { return true } }
+    false
+}
+
+fn load_directory(c: Config, launchers: Vec<Pick>) -> Directory needs {std.sys.Fs, SystemCrypto} {
+    let .Ok(raw) = try file_text("${c.root}/profiles.json",65536) else { return Directory {} }
+    let .Ok(d) = try std.json.decode<Directory>(raw) else { return Directory {} }
+    let out = Directory {}
+    let seen: Set<str> = Set.new()
+    for item in d.profiles {
+        if out.profiles.len()>=20 { break }
+        if !permitted_profile(item) || !known_launcher(launchers,item.agent) { continue }
+        let profile = item.clone()
+        // The revision changes when a model changes. A stale button cannot
+        // start a different (possibly paid) model after a local config edit.
+        profile.key = ""
+        let revision = sha256(std.json.encode(profile))
+        if revision == "" || !seen.insert(revision.clone()) { continue }
+        profile.key = move revision
+        out.profiles.push(move profile)
+    }
+    for s in d.stations {
+        if out.stations.len()>=16 { break }
+        if s.origin == c.origin || station_host(s.origin)=="" || !valid_label(s.title) || !seen.insert(s.origin.clone()) { continue }
+        out.stations.push(s.clone())
+    }
+    move out
+}
+
+struct Program {
+    path: str = ""
+    agent: str = "shell"
+    model: str = ""
+}
+
+fn launch_spec(target: Program) -> Result<str,str> {
+    if target.agent=="shell" && target.path=="" && target.model=="" { return .Ok("") }
+    if !target.path.starts_with("/") || !hc_single_line(target.path) || target.path.len()>4096 ||
+        hc_base(target.path)!=target.agent { return .Err("Programa indisponível.") }
+    let args: Vec<str> = [target.path.clone()]
+    let extra = ""
+    if target.model!="" {
+        let p = Profile { agent:target.agent.clone(),model:target.model.clone(),title:"Perfil" }
+        if !permitted_profile(p) { return .Err("Modelo inválido.") }
+        if target.agent=="opencode" {
+            // In OpenCode 2 the interactive TUI has no --model option. Use
+            // its process-local settings and a separate server for this tab.
+            args.push("--standalone")
+            let config = "{\"model\":${std.json.encode(target.model)}}"
+            extra = ",\"env\":{\"OPENCODE_CONFIG_CONTENT\":${std.json.encode(config)}}"
+        } else {
+            args.push("--model")
+            args.push(target.model.clone())
+        }
+    }
+    .Ok(",\"argv\":${std.json.encode(args)}$extra")
+}
+
+test "launch profiles only select a known program and model, never arguments" {
+    let p = Profile {agent:"opencode",model:"local/model2",title:"Teste",role:"work"}
+    assert(permitted_profile(p))
+    for value in ["","--auto","a/../b","a/b c","a/$(pwd)","a/b;", "a/b\u{202e}","foo","../x","x/\n"] {
+        p.model = value.clone()
+        assert(!permitted_profile(p))
+    }
+    let target = Program {agent:"opencode",path:"/usr/bin/opencode",model:"local/model2"}
+    let .Ok(wire) = launch_spec(target) else { assert(false); return }
+    let data = "{\"keep\":false$wire}"
+    let obj = std.json.Cursor.new(data)
+    assert(hc_field(obj.field("env")?,"OPENCODE_CONFIG_CONTENT")=="{\"model\":\"local/model2\"}")
+    assert(wire.contains("--standalone") && !wire.contains("--model") && !wire.contains("--auto"))
+    target.agent = "codex"
+    assert(launch_spec(target) is .Err(_))
+    target.path = "/usr/bin/codex"
+    assert(launch_spec(target) is .Ok(spec) && spec.contains("--model") && !spec.contains("env"))
+}

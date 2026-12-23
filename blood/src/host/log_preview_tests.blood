@@ -1,0 +1,96 @@
+namespace pastor
+
+priv fn log_test_codex_grid(text: str) -> str {
+    "${text}\n────────────────\n› rascunho local\n────────────────\n  gpt-test · Context 70% left\n  ← for agents · ? for shortcuts"
+}
+
+priv fn log_test_code_grid(text: str) -> str {
+    " Tarefa A    +\n\n${text}\n\n  ┃\n  ┃  rascunho local\n  ┃\n  ┃  Build · Modelo Local · medium\n  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\n    shift+tab agents  ctrl+p commands\n\n2.0.29"
+}
+
+test "logs preview recognizes visible speakers and never publishes the composer or a cursor" {
+    let grid = log_test_codex_grid("um cabeçalho\n› \x1b[38;2;8;52;140mRevise a página\x1b[0m\n\n• Feito. ✨\n  outra linha")
+    let p = Pane {id:"t1",agent:"codex"}
+    let h = log_preview(p,grid)
+    assert(h.events.len() == 2 && h.events[0].text == "Revise a página" && h.events[1].text == "Feito. ✨")
+    assert(h.events[0].role == "user" && h.events[1].role == "assistant" && h.events[1].ts == "")
+    assert(h.notice.contains("Trecho visível") && !h.more && h.offset == 0 && h.topic == "")
+    assert(!std.json.encode(h).contains("rascunho"))
+    let pointer = grid.replace("  ← for agents","› ← for agents")
+    assert(!std.json.encode(log_preview(p,pointer)).contains("rascunho"))
+    let plain = "› Viu o gráfico?\n• Sim.\n› \n  gpt-test · Context 70% left"
+    assert(log_preview(p,plain).events.len() == 2)
+    let agy = "> Como ficou?\n✦ Pronto!\n────────────────\n> rascunho\n────────────────\nGemini | ctx 32% | 12 tok/s"
+    for agent in ["agy","antigravity"] {
+        let a = log_preview(Pane {id:"t1",agent:agent.clone()},agy)
+        assert(a.events.len() == 2 && a.events[0].text == "Como ficou?" && a.events[1].text == "Pronto!")
+    }
+    let claude = "❯ Pode testar?\n⏺ Testado.\n─────────\n❯ \n─────────\n  ← for agents"
+    let c = log_preview(Pane {id:"t1",agent:"claude"},claude)
+    assert(c.events.len() == 2 && c.events[0].text == "Pode testar?" && c.events[1].text == "Testado.")
+}
+
+test "logs preview OpenCode crops sidebar and takes no draft command or tool output" {
+    let p = Pane {id:"t2",agent:"opencode"}
+    let grid = log_test_code_grid("  ┃  Pergunta sobre o mês?                                       Diretório\n\n     Resposta do mês.                                            arquivo\n\n  ┃  # Shell command\n  ┃  echo hidden\n  ┃  hidden\n\n     hidden")
+    let h = log_preview(p,grid)
+    assert(h.events.len() == 2 && h.events[0].text == "Pergunta sobre o mês?")
+    assert(h.events[1].text == "Resposta do mês." && h.events[1].role == "assistant")
+    assert(!std.json.encode(h).contains("hidden"))
+    let other = log_test_code_grid("aba +\n     apenas a tela\n  ┃  Thinking about hidden\n\n     hidden")
+    assert(log_preview(p,other).events.is_empty())
+    assert(log_preview(p,"Select model                                    esc\n\nSearch\n\n● A\n  B\n$grid").events.is_empty())
+}
+
+test "logs preview rejects ambiguous sessions rulers menus and concealed controls" {
+    let p = Pane {id:"t1",agent:"codex"}
+    let grid = log_test_codex_grid("› Oi\n• Olá!")
+    for agent in ["shell","codex-extra","code","claude","agy","opencode","","unknown"] {
+        assert(log_preview(Pane {id:"t1",agent:agent.clone()},grid).events.is_empty())
+    }
+    assert(log_preview(Pane {id:"t1",agent:"codex",session:"bound"},grid).events.is_empty())
+    assert(log_preview(Pane {id:"",agent:"codex"},grid).events.is_empty())
+    // Even a single boundary of an arbitrary PEM block must hide the whole preview.
+    for screen in ["› Um prompt sem rodapé\n• Somente texto","› Oi\n• Tchau\n$$ command",
+                   "  Select Model and Effort\n\n› 1. Alpha\n  2. Bravo\n\n  enter select · esc back",
+                   "$grid\nPassword:", "$grid\n  enter select · esc back",
+                   "\x1b[8m$grid", "\x1b[0;08m$grid", "\x1b[1A$grid","\x1b]52;c;hidden\x07$grid",
+                   "-----BEGIN TEST DATA-----\n$grid", "$grid\n-----END TEST DATA-----", "\r$grid","\u{9b}8m$grid"] {
+        let h = log_preview(p,screen)
+        assert(h.events.is_empty() && h.notice == LOG_UNAVAILABLE)
+    }
+}
+
+test "logs preview isolates reasoning tool arguments commands and credentials" {
+    let p = Pane {id:"t1",agent:"codex"}
+    let lines: Vec<str> = [
+        "› Faça o teste", "• Ran cat hidden", "    hidden", "› Outra tarefa", "• Thinking: hidden",
+        "• hidden", "› senha: curto", "• hidden", "› /status", "• hidden",
+        "› token=hidden-value", "› Bearer 123", "› <private>hidden</private>", "› $$ cat hidden",
+        "› https://example.test/hidden", "› authorization: hidden", "› sk-0123456789abcdefghijklmnop",
+        "› <script>hidden</script>", "› re\u{202e}verse", "› Verifique", "• Tudo certo."
+    ]
+    let h = log_preview(p,log_test_codex_grid(std.text.join(lines,"\n")))
+    assert(h.events.len() == 4 && h.events[0].text == "Faça o teste" && h.events[1].text == "Outra tarefa")
+    assert(h.events[2].text == "Verifique" && h.events[3].text == "Tudo certo.")
+    assert(!std.json.encode(h).contains("hidden"))
+}
+
+test "logs preview keeps only recent excerpts and waits for a public Codex answer after tools" {
+    let p = Pane {id:"t1",agent:"codex"}
+    let query = "› Faça a conferência\n• Ran cat hidden\n  hidden\n• hidden\n─ Worked for 3s ───────\n• Pronto!"
+    let h = log_preview(p,log_test_codex_grid(query))
+    assert(h.events.len() == 2 && h.events[1].text == "Pronto!")
+    let thoughts = "Thinking for a moment…\n• hidden\n› Pode seguir?\n• Sim."
+    let visible = log_preview(p,log_test_codex_grid(thoughts))
+    assert(visible.events.len() == 2 && !std.json.encode(visible).contains("hidden"))
+    let long = ""
+    for i in 0..45 { long.push("› Etapa $i\n") }
+    let recent = log_preview(p,log_test_codex_grid(long))
+    assert(recent.events.len() == 32 && recent.events[0].text == "Etapa 13")
+    assert(recent.events[31].text == "Etapa 44" && !recent.more)
+    for unsafe in ["-----BE\x1b[1mGIN PRIVATE KEY-----",std.text.repeat("\x1b[0m",8193),std.text.repeat("x",16_385)] {
+        let grid = log_test_codex_grid("$unsafe\n› hidden")
+        assert(log_preview(p,grid).events.is_empty())
+    }
+}

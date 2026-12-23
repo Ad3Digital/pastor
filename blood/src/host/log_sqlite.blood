@@ -1,0 +1,206 @@
+namespace pastor
+
+extern service LogSqlite {
+    fn text(stmt: u64, col: i32) -> std.ffi.Ptr<u8> = "sqlite3_column_text"
+    fn bytes(stmt: u64, col: i32) -> i32 = "sqlite3_column_bytes"
+    fn number(stmt: u64, col: i32) -> i64 = "sqlite3_column_int64"
+    fn copy_column(@ptr mut out: [u8], src: std.ffi.Ptr<u8>, n: std.ffi.CSize) -> std.ffi.Ptr<u8> = "memcpy"
+}
+
+// SQLite owns the column until step/finalize. Copy exactly its reported byte
+// count (including embedded NULs) before the next call on this statement.
+priv fn log_column(stmt: u64, col: i32, cap: u64) -> str needs { LogSqlite } {
+    let ptr = LogSqlite.text(stmt, col)
+    if ptr.is_null() { return "" }
+    let n = LogSqlite.bytes(stmt, col)
+    if n <= 0 || n.to_u64() > cap { return "" }
+    let b = std.bytes.Bytes.zeroed(n.to_u64())
+    let dest = b.slice_mut(0, n.to_u64())
+    let _ = LogSqlite.copy_column(mut dest, ptr, std.ffi.CSize.from_u64(n.to_u64()))
+    b.to_str() ?? ""
+}
+
+struct LogSqlRow { pos: u64, ty: str, at: u64, data: str }
+
+priv fn log_denied(state: std.json.Cursor, msg: str) -> bool {
+    if (try state.field("metadata")) is .Ok(m) {
+        if m.bool_or("interrupted", false) ?? false { return true }
+    }
+    if (try state.field("error")) is .Ok(err) {
+        let kind = std.text.lower(val(err, "type"))
+        for term in ["permission", "abort", "interrupt", "declin", "reject", "dismiss"] {
+            if kind.contains(term) { return true }
+        }
+    }
+    let raw = std.text.lower(cut(msg, 512))
+    for term in ["rejected permission", "dismissed this question", "specified a rule which prevents", "execution aborted", "permission denied", "user declined"] {
+        if raw.contains(term) { return true }
+    }
+    false
+}
+
+priv fn log_error(c: std.json.Cursor) -> str {
+    if (try c.field("error")) is .Ok(e) {
+        if (try e.as_str()) is .Ok(text) { return text }
+        return val(e, "message")
+    }
+    ""
+}
+
+priv fn log_oc_tool(mut j: Journal, part: std.json.Cursor, ts: str) {
+    let .Ok(state) = try part.field("state") else { return }
+    let status = val(state, "status")
+    let item = Event {
+        role: "assistant", ts: ts.clone(), text: clean(log_arguments(state, "input"))
+        tool: clean(part.str_or("name", "tool") ?? "tool"), id: val(part, "id"), status: "pending"
+    }
+    if status == "completed" || status == "error" {
+        let body = if status == "error" { log_error(state) } else { "" }
+        if body == "" {
+            body = val(state, "output")
+            if body == "" && (try state.field("content")) is .Ok(parts) { body = block(parts) }
+        }
+        item.result = clean(body)
+        item.status = if status == "completed" { "done" } else if log_denied(state, body) { "denied" } else { "error" }
+    }
+    add(mut j, move item)
+}
+
+priv fn log_oc(mut f: LogFrame, item: LogSqlRow, root: std.json.Cursor) {
+    let role = if item.ty == "compaction" { "summary" } else { item.ty.clone() }
+    if item.ty == "model-switched" || item.ty == "compaction" {
+        log_reset_window(mut f.meter.usage)
+    }
+    if role == "assistant" || role == "model-switched" {
+        log_opencode_meter(mut f.meter, root, item.at)
+    }
+    if role == "model-switched" || (f.metadata && role != "user") { return }
+    let ts = log_iso(item.at)
+    let nonempty = false
+    if (try root.field("content")) is .Ok(parts) {
+        while (parts.next_elem() ?? .None) is .Some(part) {
+            nonempty = true
+            if (part.bool_or("synthetic", false) ?? true) || (part.bool_or("ignored", false) ?? true) { continue }
+            let kind = val(part, "type")
+            if kind == "text" { speech(mut f.journal, role, ts, val(part, "text")) }
+            if kind == "file" && val(part, "mime").starts_with("image/") { speech(mut f.journal, role, ts, "[Imagem anexada]") }
+            if kind == "tool" && role == "assistant" { log_oc_tool(mut f.journal, part, ts) }
+            if kind == "patch" && role == "assistant" {
+                let .Ok(files) = try { part.field("files")?.decode<Vec<str>>()? } else { continue }
+                let text = cut(redact(clean(std.text.join(files, ", "))), 200)
+                add(mut f.journal, Event { role: "assistant", ts: ts.clone(), text, tool: "patch", status: "done" })
+            }
+        }
+    }
+    if nonempty { return }
+    let body = val(root, if role == "summary" { "summary" } else { "text" })
+    if body != "" { speech(mut f.journal, role, ts, body) }
+    else if role == "assistant" { speech(mut f.journal, "note", ts, log_error(root)) }
+}
+
+priv fn log_hermes(mut f: LogFrame, item: LogSqlRow, root: std.json.Cursor) {
+    let ts = log_iso(item.at)
+    let body = val(root, "content")
+    if item.ty == "tool" {
+        result(mut f.journal, ts, val(root, "tool_call_id"), Answer { text: body, status: "done" })
+        return
+    }
+    speech(mut f.journal, item.ty, ts, body)
+    if item.ty != "assistant" { return }
+    let raw = val(root, "tool_calls")
+    let calls = std.json.Cursor.new(raw)
+    while (calls.next_elem() ?? .None) is .Some(call) {
+        let .Ok(fun) = try call.field("function") else { continue }
+        let name = fun.str_or("name", val(root, "tool_name")) ?? "tool"
+        tool(mut f.journal, ts, Call {name, id: val(call, "id")}, log_arguments(fun, "arguments"))
+    }
+}
+
+// Fixed projections. A bound key is the only possible selector. In particular,
+// no fallback to the nearest directory, newest session or matching title.
+priv fn log_query(agent: str) -> std.ffi.CStr {
+    if agent == "opencode" {
+        return c"SELECT m.seq, m.type, m.time_created, m.data, s.title FROM session_message m JOIN session_v2 s ON s.id=m.session_id WHERE m.session_id=?1 AND s.directory=?2 AND s.parent_id IS NULL AND s.time_archived IS NULL AND m.seq<=CAST(?3 AS INTEGER) AND m.type IN ('user','assistant','compaction','model-switched') ORDER BY m.seq DESC LIMIT ?4"
+    }
+    if agent == "hermes" {
+        return c"SELECT m.id, m.role, CAST(m.timestamp*1000 AS INTEGER), json_object('content',m.content,'tool_calls',m.tool_calls,'tool_call_id',m.tool_call_id,'tool_name',m.tool_name), '' FROM messages m JOIN sessions s ON s.id=m.session_id WHERE m.session_id=?1 AND m.id<=CAST(?3 AS INTEGER) AND (m.active=1 OR m.compacted=1) AND coalesce(m.display_kind,'')!='hidden' AND m.role IN ('user','assistant','tool') ORDER BY m.id DESC LIMIT ?4"
+    }
+    return c"SELECT a.active_position, CASE WHEN e.event_json IS NULL THEN 'zstd' ELSE 'plain' END, 0, coalesce(e.event_json,hex(e.event_zstd)), '' FROM session_nodes n JOIN session_transcript_active_events a ON a.session_id=n.current_session_id JOIN transcript_events e ON e.session_id=a.session_id AND e.seq=a.event_seq WHERE n.session_key=?1 AND (SELECT schema_version FROM schema_meta WHERE meta_key='primary')=24 AND a.active_position<=CAST(?3 AS INTEGER) ORDER BY a.active_position DESC LIMIT ?4"
+}
+
+priv fn log_decode_zstd(raw: str) -> str {
+    if raw == "" || raw.len() % 2 != 0 || raw.len() > LIMIT { return "" }
+    let bytes = std.bytes.Bytes.new()
+    if (try bytes.push_hex_decoded(raw)).is_err() { return "" }
+    let .Ok(data) = try std.compress.zstd.decompress(bytes.view_of(), LIMIT) else { return "" }
+    std.text.from_utf8(data) ?? ""
+}
+
+priv fn log_db_read(stmt: u64, p: Pane, count: u64, row_limit: u64) -> LogFrame needs { HcSqlite, LogSqlite } {
+    let frame = LogFrame { metadata: count == 0 }
+    let rows: Vec<LogSqlRow> = []
+    let bytes = 0u64
+    loop {
+        let rc = HcSqlite.step(stmt)
+        if rc == 101 { break }
+        if rc != 100 { return LogFrame {mismatch: true} }
+        if rows.len() >= row_limit { frame.earlier = true; break }
+        let pos = LogSqlite.number(stmt, 0)
+        let time = LogSqlite.number(stmt, 2)
+        if pos < 0 || pos.to_u64() > LOG_MAX_POS { return LogFrame { mismatch: true } }
+        if rows.is_empty() { frame.meter.title = log_column(stmt, 4, 512) }
+        let ty = log_column(stmt, 1, 32)
+        let raw = log_column(stmt, 3, LIMIT)
+        let data = if ty == "zstd" { log_decode_zstd(raw) } else { move raw }
+        if data == "" { frame.clipped = true; continue }
+        if bytes + data.len() > LIMIT { frame.earlier = true; break }
+        bytes += data.len()
+        let at = if time > 0 && time.to_u64() <= LOG_MAX_MS { time.to_u64() } else { 0u64 }
+        rows.push(LogSqlRow {pos: pos.to_u64(), at, ty, data})
+    }
+    while (try rows.pop()) is .Ok(item) {
+        if p.agent == "openclaw" {
+            log_row(mut frame, p, item.data, item.pos)
+            continue
+        }
+        let root = std.json.Cursor.new(item.data)
+        if !log_valid(root) { frame.journal.invalid += 1; continue }
+        if log_private(root) { continue }
+        if p.agent == "opencode" { log_oc(mut frame, item, root) }
+        else { log_hermes(mut frame, item, root) }
+        log_mark(mut frame, item.pos)
+    }
+    move frame
+}
+
+fn log_database(path: str, p: Pane, before: u64, count: u64) -> LogFrame needs { std.sys.Fs, HcSqlite, LogSqlite } {
+    let failed = LogFrame { mismatch: true }
+    let .Ok(file) = try std.sys.Fs.open(path, .ReadNonBlockNoFollow) else { return failed }
+    defer std.sys.Fs.close_quiet(move file)
+    let .Ok(m) = try std.sys.Fs.stat_fd(file) else { return failed }
+    if !(m.kind is .File) || m.len == 0 || !tree_named(file.borrow().raw_fd(), path) { return failed }
+    for ext in ["-wal", "-shm", "-journal"] {
+        let side = "${path}${ext}"
+        if (std.sys.Fs.exists(side) ?? true) && !log_regular(side) { return failed }
+    }
+    let anchor = if before == 0 { LOG_MAX_POS } else { (before - 1) / LOG_STRIDE }
+    let row_limit = if count == 0 { 24u64 } else { count * 2 + 32 }
+    provide { std.mem.Arena } {
+        let .Ok(name) = try std.ffi.CStr.from_str(path) else { return failed }
+        let db: u64 = 0
+        // SQLITE_OPEN_READONLY | SQLITE_OPEN_PRIVATECACHE | SQLITE_OPEN_NOFOLLOW
+        let rc = HcSqlite.open(name, mut db, 0x01040001, 0)
+        if db == 0 { return failed }
+        defer { let _ = HcSqlite.close(db) }
+        if rc != 0 || HcSqlite.timeout(db, 12) != 0 { return failed }
+        let stmt: u64 = 0
+        if HcSqlite.prepare(db, log_query(p.agent), -1, mut stmt, 0) != 0 || stmt == 0 { return failed }
+        defer { let _ = HcSqlite.finish(stmt) }
+        let args = [p.session.clone(), p.cwd.clone(), "${anchor}", "${row_limit + 1}"]
+        for i in 0..4 {
+            if i == 1 && p.agent != "opencode" { continue }
+            if args[i].len() > 4096 || HcSqlite.bind(stmt, (i + 1).to_i32(), args[i], args[i].len().to_i32(), -1) != 0 { return failed }
+        }
+        log_db_read(stmt, p, count, row_limit)
+    }
+}

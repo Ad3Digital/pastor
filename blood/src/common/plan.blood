@@ -1,0 +1,61 @@
+/// Selection describes a launch. It never contains a prompt, shell line or
+/// secret. A role is a label for the operator, not a change in permissions.
+namespace pastor
+
+@derive(std.Json)
+struct Profile {
+    title: str
+    agent: str
+    model: str
+    role: str = ""
+    key: str = ""
+}
+
+@derive(std.Json)
+struct Station {
+    title: str
+    origin: str
+}
+
+@derive(std.Json)
+struct Directory {
+    profiles: Vec<Profile> = []
+    stations: Vec<Station> = []
+}
+
+fn role_name(p: Profile) -> str {
+    match p.role {
+        "work" => "Executar"
+        "review" => "Revisar"
+        _ => "Perfil"
+    }
+}
+
+fn profile_caption(p: Profile) -> str { "${role_name(p)} · ${harness_name(p.agent)}" }
+
+fn profile_choice(members: Vec<Profile>, key: str) -> Option<Profile> {
+    if key == "" { return .None }
+    for p in members { if p.key == key { return .Some(p.clone()) } }
+    .None
+}
+
+/// Only hostnames and canonical ports. Links contain no user info, path,
+/// fragment or query. Each station is responsible for its own pairing.
+fn station_host(raw: str) -> str {
+    if !raw.starts_with("https://") { return "" }
+    let host = authority(raw,0)
+    if host == "" || host.ends_with(":443") { return "" }
+    let fields = host.split(":")
+    for part in fields[0].split(".") {
+        if part.is_empty() || part.len()>63 || part.starts_with("-") || part.ends_with("-") { return "" }
+    }
+    host
+}
+
+test "station choice cannot carry credentials, arbitrary paths or parameters" {
+    assert(station_host("https://other.example:8443") == "other.example:8443")
+    for name in ["https://one@two","https://invalid..test","https://a/","https://a#b","http://127.0.0.1:0",
+        "http://a","https://a:00","https://a:443","https://-other","https://example?token"] {
+        assert(station_host(name)=="")
+    }
+}

@@ -1,0 +1,110 @@
+namespace pastor
+
+// Antigravity records public requests, public replies, and ordered results in
+// separate JSONL rows. A private thought, system instruction or hidden tool is
+// never a message. Keep its place in the result queue until GENERIC arrives.
+fn agy_user(body: str) -> str {
+    let open = "<USER_REQUEST>"
+    let close = "</USER_REQUEST>"
+    let .Ok(begin) = try body.find(open) else { return body.trim().clone() }
+    let at = begin + open.len()
+    let .Ok(end) = try body.find_from(close, at) else { return "" }
+    body[at..end].trim().clone()
+}
+
+fn agy_arg(input: std.json.Cursor, field: str) -> str {
+    let raw = val(input, field)
+    if raw.starts_with("\"") {
+        if (try std.json.decode<str>(raw)) is .Ok(decoded) { return decoded }
+    }
+    raw
+}
+
+// Clamp at the same 200 UTF-16 units used by Pastor on the phone, without
+// cutting a multi-byte character. Collapse runs of whitespace before counting.
+fn agy_line(raw: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let spaces = false
+    let chars = 0u64
+    let pos = 0u64
+    while pos < raw.len() {
+        let b = raw.byte(pos)
+        if b <= 32 {
+            if chars > 0 { spaces = true }
+            pos += 1
+            continue
+        }
+        if spaces && chars < 200 {
+            out.push_byte(32)
+            chars += 1
+            spaces = false
+        }
+        let width = if b >= 240 { 2u64 } else { 1u64 }
+        if chars + width > 200 {
+            let head = out.to_str() ?? ""
+            return "${head}…"
+        }
+        chars += width
+        let begin = pos
+        pos += 1
+        while !raw.is_char_boundary(pos) { pos += 1 }
+        for k in begin..pos { out.push_byte(raw.byte(k)) }
+    }
+    out.to_str() ?? ""
+}
+
+fn agy_summary(args: std.json.Cursor) -> str {
+    for key in ["file_path", "CommandLine", "command", "pattern", "query", "url", "Path", "path", "toolSummary", "description", "task", "Prompt", "Action", "ServerName", "ToolName"] {
+        let text = agy_arg(args, key)
+        if text.trim() != "" { return agy_line(redact(text)) }
+    }
+    ""
+}
+
+fn agy_output(body: str) -> str {
+    let lines: Vec<str> = []
+    for line in body.split("\n") {
+        if !line.starts_with("Created At:") && !line.starts_with("Completed At:") { lines.push(line.clone()) }
+    }
+    std.text.join(lines, "\n").trim().clone()
+}
+
+fn agy(mut j: Journal, ty: str, root: std.json.Cursor) {
+    j.agent = "Antigravity"
+    let ts = val(root, "created_at")
+    if ty == "USER_INPUT" {
+        let user = agy_user(val(root, "content"))
+        if user == "" { return }
+        j.agy_ids.clear()
+        j.agy_front = 0
+        speech(mut j, "user", ts, user)
+        return
+    }
+    if ty == "GENERIC" {
+        if j.agy_front >= j.agy_ids.len() { return }
+        let id = j.agy_ids[j.agy_front].clone()
+        j.agy_front += 1
+        if id == "" { return }
+        let failed = val(root, "status") == "ERROR" || (root.i64_or("exit_code", 0) ?? 0) != 0
+        let output = agy_output(val(root, "content"))
+        result(mut j, ts, id, Answer {text: move output, status: if failed { "error" } else { "done" }})
+        return
+    }
+    // A planner describes the action before starting its tool calls.
+    speech(mut j, "assistant", ts, val(root, "content").trim())
+    let ix = root.i64_or("step_index", -1) ?? -1
+    let uid = if ix >= 0 { "agy-${ix}" } else { "agy-${ts}" }
+    if (try root.field("tool_calls")) is .Ok(calls) {
+        let i = 0u64
+        while (calls.next_elem() ?? .None) is .Some(c) {
+            if j.agy_ids.len() >= MAX_EVENTS { j.truncated = true; return }
+            let name = val(c, "name")
+            let id = "${uid}:t${i}"
+            i += 1
+            if name == "" || name == "update_steps" { j.agy_ids.push(""); continue }
+            let summary = if (try c.field("args")) is .Ok(args) { agy_summary(args) } else { "" }
+            j.agy_ids.push(id.clone())
+            tool(mut j, ts, Call {name, id}, summary)
+        }
+    }
+}

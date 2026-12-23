@@ -1,0 +1,189 @@
+namespace pastor
+
+fn desk_brand(t: DeskTheme, mut v: ui.View<Signal>, wide: bool) {
+    desk_mark(t, mut v)
+    desk_label(mut v, "Pastor", if wide { 23.0 } else { 21.0 }, t.strong, ui.FACE_BOLD)
+    desk_badge(mut v,"blood","BLOOD",t.accent,t.selected)
+}
+
+fn desk_channel_title(m: Model, ch: Channel) -> str {
+    let explicit = channel_name(m,ch).trim()
+    if explicit != "" { return explicit.clone() }
+    if ch.topic.trim() != "" { return ch.topic.clone() }
+    harness_name(ch.agent)
+}
+
+fn desk_project(ch: Channel) -> str {
+    if ch.project != "" { ch.project.clone() } else if ch.group != "" { ch.group.clone() } else { ch.id.clone() }
+}
+
+fn desk_channel_match(m: Model, ch: Channel) -> bool {
+    if m.waiting && ch.status != "waiting" { return false }
+    let find = std.text.lower(m.query.trim())
+    if find == "" { return true }
+    for text in [desk_channel_title(m,ch),ch.topic.clone(),ch.project.clone(),ch.group.clone(),harness_name(ch.agent),ch.id.clone()] {
+        if std.text.lower(text).contains(find) { return true }
+    }
+    false
+}
+
+fn desk_group(ch: Channel) -> str {
+    if ch.agent == "shell" { return "Terminais" }
+    if ch.status == "waiting" { return "Aguardando" }
+    if ch.status == "working" { return "Trabalhando" }
+    "Recentes"
+}
+
+fn desk_nav(t: DeskTheme, m: Model, mut v: ui.View<Signal>, width: f32) {
+    let slim = width < 334.0
+    v.row("navigation", ui.Box { h:.Fixed(67.0), pad:ui.Insets.xy(9.0,7.0), gap:4.0, align:.Center }) { mut v =>
+        for name in ["inbox", "spaces", "files"] {
+            let focused = m.screen == name || (name == "inbox" && m.screen == "chat")
+            let color = if focused { t.accent } else { t.soft }
+            let label = if name == "inbox" { "Conversas" } else if name == "spaces" { "Espaços" } else { "Arquivos" }
+            let icon = if name == "inbox" { "chat" } else if name == "spaces" { "spaces" } else { "tree" }
+            let style = v.style(ui.Style { hover_bg:.Some(desk_rgb(t.hover)), pressed_bg:.Some(desk_rgb(t.pressed)), radius:9.0 })
+            v.col(name, ui.Box { h:.Fill, align:.Center, justify:.Center, gap:4.0, style }) { mut v =>
+                let disabled = name == "files" && !m.inbox.writable
+                if !disabled { v.on_click(desk_click(name,"")) }
+                v.describe(if disabled { ui.DISABLED } else if focused { ui.SELECTED | ui.SELECTABLE } else { ui.SELECTABLE }, label)
+                desk_icon(mut v,icon,if disabled { t.muted } else { color })
+                if !slim { desk_label(mut v,label,11.5,color,ui.FACE_MEDIUM) }
+            }
+        }
+        if m.inbox.writable {
+            desk_button(t,mut v,DeskButton { name:"new", text:if slim { "" } else { "Novo" }, label:"Nova sessão", icon:"plus",
+                w:.Fixed(if slim { 48.0 } else { 87.0 }), h:44.0, tone:"primary", disabled:locked(m) })
+        }
+    }
+}
+
+fn desk_channel(t: DeskTheme, m: Model, mut v: ui.View<Signal>, ch: Channel, width: f32) {
+    let selected = m.id == ch.id && (m.screen == "chat" || m.screen == "files")
+    let style = desk_card(t,mut v,selected)
+    let full = desk_channel_title(m,ch)
+    let title_width = std.num.max(66.0f32,width-137.0)
+    let title = desk_short(mut v,full,title_width*1.75,15.0)
+    let project = desk_project(ch)
+    let harness = harness_name(ch.agent)
+    let subtitle = desk_short(mut v, if ch.agent == "shell" { project } else { "${harness}  ·  ${project}" },title_width+12.0,12.5)
+    let draft = if m.drafts.lookup(ch.key) is .Some(saved) { saved.text != "" || saved.file != "" } else { false }
+    v.row("channel-${ch.id}", ui.Box { h:.Fixed(78.0), style, align:.Center, pad:ui.Insets.xy(5.0,4.0) }) { mut v =>
+        let tile = v.style(ui.Style { radius:10.0, hover_bg:.Some(desk_rgb(t.hover)), pressed_bg:.Some(desk_rgb(t.pressed)) })
+        v.row("open", ui.Box { h:.Fill, gap:11.0, align:.Center, pad:ui.Insets.xy(8.0,4.0), style:tile }) { mut v =>
+            v.on_click(desk_click("open",ch.id))
+            v.describe(if selected { ui.SELECTED | ui.SELECTABLE } else { ui.SELECTABLE }, "${full} · ${desk_state(ch.status)}")
+            desk_avatar(t,mut v,ch.agent)
+            v.col("identity",ui.Box { gap:6.0 }) { mut v =>
+                desk_text(mut v,"title",title,15.0,t.strong,ui.FACE_SEMIBOLD)
+                if draft {
+                    desk_label(mut v,"Rascunho",12.5,t.accent,ui.FACE_MEDIUM)
+                } else { desk_label(mut v,subtitle,12.5,t.soft,ui.FACE_MEDIUM) }
+            }
+            if ch.agent != "shell" { desk_dot(mut v,desk_status_color(ch.status)) }
+        }
+        desk_button(t,mut v,DeskButton { name:"menu", value:ch.id.clone(), icon:"more", label:"Opções de ${full}", w:.Fixed(36.0), h:40.0, tone:"plain" })
+    }
+}
+
+priv fn desk_channel_groups(t: DeskTheme, m: Model, mut v: ui.View<Signal>, width: f32) -> u64 {
+    let spaces = m.screen == "spaces"
+    let all: Vec<str> = []
+    let indices = Map.new<str,u64>()
+    let groups: Vec<Vec<u64>> = []
+    let total = 0u64
+    if !spaces {
+        for name in ["Aguardando","Trabalhando","Recentes","Terminais"] {
+            indices.insert(name.clone(),all.len())
+            all.push(name.clone())
+            groups.push([])
+        }
+    }
+    for i in 0..m.inbox.channels.len() {
+        let ch = m.inbox.channels[i]
+        if !desk_channel_match(m,ch) { continue }
+        let group = if spaces { ch.space.clone() } else { desk_group(ch) }
+        let index = indices.get(group) ?? all.len()
+        if index == all.len() {
+            indices.insert(group.clone(),index)
+            all.push(group.clone())
+            groups.push([])
+        }
+        groups[index].push(i)
+    }
+    for g in 0..all.len() {
+        let group = all[g]
+        let matches = groups[g]
+        if matches.is_empty() { continue }
+        let first = m.inbox.channels[matches[0]]
+        let name = if !spaces { group.clone() } else if first.group != "" { first.group.clone() } else { "Sem espaço" }
+        let caption = desk_short(mut v,name,width-65.0,13.0)
+        total += matches.len()
+        v.row("head-${group}", ui.Box { gap:8.0, h:.Fixed(28.0), align:.Center, pad:ui.Insets.xy(6.0,0.0) }) { mut v =>
+            desk_label(mut v,caption,13.0,t.body,ui.FACE_SEMIBOLD)
+            desk_label(mut v,"(${matches.len()})",12.5,t.muted,ui.FACE_MEDIUM)
+        }
+        for i in matches { desk_channel(t,m,mut v,m.inbox.channels[i],width) }
+    }
+    total
+}
+
+fn desk_notice(t: DeskTheme, mut v: ui.View<Signal>, text: str, warning: bool) {
+    if text == "" { return }
+    let style = desk_fill(mut v, if warning { 0x382724u32 } else { t.selected }, 10.0)
+    v.row("notice",ui.Box { style, pad:ui.Insets.xy(12.0,9.0), align:.Center, gap:5.0 }) { mut v =>
+        desk_text(mut v,"message",cut(text,400),13.5,if warning { DESK_AMBER } else { t.body },ui.FACE_MEDIUM)
+    }
+}
+
+fn desk_sidebar(t: DeskTheme, m: Model, mut v: ui.View<Signal>, width: f32) {
+    let style = desk_fill(mut v, t.rail, 0.0)
+    let spaces = m.screen == "spaces"
+    let inset = 14.0f32
+    v.col("rail", ui.Box { style, w:.Fixed(width), h:.Fill }) { mut v =>
+        v.row("brand", ui.Box { h:.Fixed(70.0), align:.Center, pad:ui.Insets.xy(inset,0.0), gap:8.0 }) { mut v =>
+            desk_brand(t,mut v,width>=340.0)
+            v.space()
+            if width >= 330.0 {
+                desk_button(t,mut v,DeskButton { name:"refresh", label:"Atualizar lista", icon:"refresh", w:.Fixed(37.0), h:37.0, tone:"plain" })
+            }
+            desk_button(t,mut v,DeskButton { name:"settings", label:"Opções", icon:"gear", w:.Fixed(41.0), h:41.0 })
+        }
+        desk_rule(t,mut v,"top")
+        if !m.online || !m.connected || m.inbox.station != "" || !m.inbox.writable {
+            let bg = desk_fill(mut v,t.panel,0.0)
+            let name = if !m.online { "Sem rede" } else if !m.connected { "Reconectando…" } else { m.inbox.station.clone() }
+            let station = desk_short(mut v,name,width-130.0,13.0)
+            v.row("station",ui.Box { h:.Fixed(34.0), gap:8.0, pad:ui.Insets.xy(inset+4.0,0.0), align:.Center, style:bg }) { mut v =>
+                desk_dot(mut v,if m.connected && m.online { DESK_GREEN } else { DESK_AMBER })
+                desk_label(mut v,station,12.5,t.soft,ui.FACE_MEDIUM)
+                v.space()
+                if !m.inbox.writable { desk_label(mut v,"Só leitura",12.0,DESK_AMBER,ui.FACE_MEDIUM) }
+                else { desk_label(mut v,if m.inbox.channels.len()==1 { "1 sessão" } else { "${m.inbox.channels.len()} sessões" },12.0,t.muted,ui.FACE_MEDIUM) }
+            }
+        }
+        v.row("title",ui.Box { h:.Fixed(56.0), align:.Center, gap:9.0, pad:ui.Insets.xy(inset+2.0,0.0) }) { mut v =>
+            desk_icon(mut v,if spaces { "spaces" } else { "chat" },t.accent)
+            desk_label(mut v,if spaces { "Espaços" } else { "Conversas" },21.0,t.strong,ui.FACE_BOLD)
+            v.space()
+            desk_button(t,mut v,DeskButton { name:"waiting", icon:"filter", text:if width < 310.0 { "" } else { "Pendentes" },
+                label:"Filtrar pendentes", w:.Fixed(if width < 310.0 { 38.0 } else { 108.0 }), h:36.0, size:12.5, selected:m.waiting, tone:"plain" })
+        }
+        v.row("find",ui.Box { gap:5.0, align:.Center, pad:ui.Insets.xy(inset,0.0) }) { mut v =>
+            desk_field(t,mut v,"query","Buscar conversa ou projeto",m.query)
+            if m.query != "" { desk_button(t,mut v,DeskButton { name:"clear_search", icon:"close", label:"Limpar busca", tone:"plain", w:.Fixed(36.0) }) }
+        }
+        v.scroll("channels",ui.Box { h:.Fill, pad:ui.Insets.xy(inset,14.0), gap:8.0 }) { mut v =>
+            if m.upgrade != "" { desk_button(t,mut v,DeskButton { name:"reload", text:"Atualizar o Pastor", tone:"link" }) }
+            else if m.news && m.screen=="inbox" { desk_button(t,mut v,DeskButton {name:"news",text:"Pastor atualizado · Novidades",size:13.0,tone:"link"}) }
+            let total = desk_channel_groups(t,m,mut v,width - 2.0*inset)
+            if total == 0 {
+                let empty = if m.query != "" { "Nenhuma conversa corresponde à busca." } else if m.waiting { "Nenhuma conversa pendente." }
+                    else if busy(m,"list") || m.boot { "Buscando conversas…" } else { "Nenhuma sessão ativa." }
+                desk_text(mut v,"empty",empty,15.0,t.soft,ui.FACE_REGULAR)
+            }
+        }
+        desk_rule(t,mut v,"bottom")
+        desk_nav(t,m,mut v,width)
+    }
+}

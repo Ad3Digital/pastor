@@ -1,0 +1,35 @@
+/// A line may cross a read boundary, including inside a UTF-8 code point.
+/// Keep at most one unfinished line across calls and never parse it twice.
+namespace pastor
+
+pub const MAX_STREAM: u64 = 268435456
+
+pub struct Stream {
+    log: Journal = Journal {}
+    fragment: std.bytes.Bytes = std.bytes.Bytes.new()
+    bytes: u64 = 0
+    failed: bool = false
+}
+
+fn flush_line(mut stream: Stream) {
+    let .Ok(text) = try stream.fragment.to_str() else { stream.failed = true; return }
+    append_rows(mut stream.log, text)
+    stream.fragment.clear()
+}
+
+pub fn feed(mut stream: Stream, bytes: [u8]) {
+    if bytes.len() > MAX_STREAM - stream.bytes { stream.failed = true; return }
+    stream.bytes += bytes.len()
+    let start = bytes.len()
+    while start > 0 && bytes[start - 1] != 10 { start -= 1 }
+    if start > 0 {
+        stream.fragment.push_bytes(bytes[..start])
+        flush_line(mut stream)
+    }
+    if stream.fragment.len() + bytes.len() - start > LIMIT { stream.failed = true; return }
+    stream.fragment.push_bytes(bytes[start..])
+}
+
+pub fn finish(mut stream: Stream) {
+    if !stream.fragment.is_empty() { flush_line(mut stream) }
+}

@@ -1,0 +1,207 @@
+namespace pastor
+
+/// Oh My Pi has two distinct selectors. Only /switch explicitly promises
+/// session scope. Over-context entries also compact the transcript on Enter.
+fn ctl_omp_switch(rows: Vec<str>) -> ControlMenu {
+    let n = rows.len()
+    if n < 14 || !rows[n-1].starts_with("╰─") || !rows[n-1].ends_with("╯") { return ControlMenu {} }
+    let footer = ctl_words(rows[n-2])
+    if footer != "│ ↑/↓ models · ⏎ use for this session · type to search · @ quick roles · ⎋ close · Alt+P task model │" {
+        return ControlMenu {}
+    }
+    let top = n-14
+    while top > 0 && n-top <= 69 && !rows[top].starts_with("╭─ Switch Model ─") { top -= 1 }
+    if !rows[top].starts_with("╭─ Switch Model ─") || !rows[top].ends_with("╮") || n-top > 69 ||
+       ctl_words(rows[top+1]) != "│ Session-only switch — role models stay unchanged │" ||
+       !rows[top+2].starts_with("│  🔍 >") || !rows[top+2].ends_with("│") ||
+       ctl_words(rows[top+3]) != "│ │" || ctl_words(rows[n-5]) != "│ │" ||
+       !rows[n-4].starts_with("│   ") || !rows[n-4].contains(" ctx · ") || !rows[n-3].starts_with("│") {
+        return ControlMenu {}
+    }
+    let view = Picker { kind:"models", title:"Selecionar modelo", note:"A escolha vale apenas para esta conversa." }
+    let seen = false
+    let marked = false
+    let blank = false
+    let divider = false
+    let available = false
+    for i in top+4..n-5 {
+        let t = rows[i]
+        if !t.starts_with("│ ") || !t.ends_with("│") || t.len() < 7 { return ControlMenu {} }
+        if ctl_words(t) == "│ │" { blank = true; continue }
+        if blank { return ControlMenu {} }
+        let selected = t.starts_with("│ ❯ ")
+        if (selected && seen) || (!selected && !t.starts_with("│   ")) { return ControlMenu {} }
+        let skip = if selected { 8u64 } else { 6u64 }
+        if t.len() < skip+3 { return ControlMenu {} }
+        let body = t[skip..t.len()-3].clone().trim()
+        if body.ends_with("█") || body.ends_with("│") { body = body[0..body.len()-3].clone().trim() }
+        if ctl_rule(body) {
+            if divider || selected { return ControlMenu {} }
+            divider = true
+            continue
+        }
+        if body == "" || ctl_unsafe(body) || body.contains("│") || redact(body) != body { return ControlMenu {} }
+        let fields = std.text.splitn(body," ",2)
+        let title = fields[0]
+        if !title.contains("/") || title.starts_with("/") || title.ends_with("/") || title.len() > 256 { return ControlMenu {} }
+        let detail = if fields.len() == 2 { ctl_words(fields[1]) } else { "" }
+        let over = body.contains("⦸") || body.contains("context>")
+        let current = detail == "●" || detail.starts_with("● ")
+        if current && marked { return ControlMenu {} }
+        if selected {
+            let tail = ctl_words(rows[n-3])
+            if over != tail.contains("⦸ context ") || current != tail.contains("● current") { return ControlMenu {} }
+        }
+        marked = marked || current
+        seen = seen || selected
+        let disabled = current || over || body.contains("…")
+        let key = if disabled { "" } else { "models-${view.options.len()+1}" }
+        if !disabled { available = true }
+        view.options.push(Pick { key, title:title.clone(), detail, current, selected })
+    }
+    if !seen || !available || view.options.len() > 48 { return ControlMenu {} }
+    ControlMenu { view, heading:rows[top+2].clone(), footer, confirm:"Enter" }
+}
+
+priv fn ctl_version(label: str) -> bool {
+    let values = label.split(".")
+    if values.len() < 2 { return false }
+    for v in values {
+        if v == "" { return false }
+        for i in 0..v.len() { if !std.text.is_ascii_digit(v.byte(i)) { return false } }
+    }
+    true
+}
+
+priv fn ctl_window(value: str) -> bool {
+    if value.len() < 2 || (!value.ends_with("k") && !value.ends_with("m")) { return false }
+    for i in 0..value.len()-1 { if !std.text.is_ascii_digit(value.byte(i)) { return false } }
+    true
+}
+
+// Grok opens a second and then a third picker. Each requires a new explicit
+// selection. A slash completion for a different command cannot enter this path.
+fn ctl_grok_menu(rows: Vec<str>) -> ControlMenu {
+    let n = rows.len()
+    if n < 7 || !rows[n-1].trim().starts_with("Enter:send ") || !rows[n-1].contains("Ctrl+.:shortcuts") {
+        return ControlMenu {}
+    }
+    let bottom = n-1
+    while bottom > 0 && rows[bottom-1] == "" { bottom -= 1 }
+    if bottom < 6 || !rows[bottom-1].trim().starts_with("╰─") || !rows[bottom-1].contains("Grok ") ||
+       !rows[bottom-3].trim().starts_with("╭─") || !ctl_rule(rows[bottom-4].trim()) { return ControlMenu {} }
+    let command = ctl_words(rows[bottom-2])
+    let parts = command.split(" ")
+    if parts.len() < 4 || parts[0] != "│" || parts[1] != "❯" || parts[2] != "/model" ||
+       parts[parts.len()-1] != "│" { return ControlMenu {} }
+    let view = Picker { kind:"models", title:"Selecionar modelo" }
+    if command != "│ ❯ /model │" && command != "│ ❯ /model <model> [window] [effort] │" {
+        if parts.len() < 6 || parts[3] != "Grok" || !ctl_version(parts[4]) { return ControlMenu {} }
+        let expected = if parts[5] == "Fast" { 7u64 } else { 6u64 }
+        if parts.len() == expected {
+            view.kind = "variant"
+            view.title = "Janela de contexto"
+        } else if parts.len() == expected+1 && ctl_window(parts[expected-1]) {
+            view.kind = "effort"
+            view.title = "Esforço de raciocínio"
+        } else { return ControlMenu {} }
+    }
+    let start = bottom-4
+    while start > 0 && bottom-start <= 52 && !rows[start-1].trim().starts_with("──") { start -= 1 }
+    if start == 0 || start >= bottom-4 { return ControlMenu {} }
+    let top = rows[start-1].trim()
+    let count = bottom-4-start
+    if !top.ends_with("$count─") || top.replace("─","") != "$count" { return ControlMenu {} }
+    let pointed = false
+    let active = false
+    for i in start..bottom-4 {
+        let row = ctl_words(rows[i])
+        let selected = row.starts_with("❯ ")
+        if selected && pointed { return ControlMenu {} }
+        if selected { row = row[4..].clone() }
+        let words = row.split(" ")
+        if row == "" || ctl_unsafe(row) || ctl_protected(row) || redact(row) != row { return ControlMenu {} }
+        let size = 1u64
+        if view.kind == "models" {
+            if words.len() < 2 || words[0] != "Grok" || !ctl_version(words[1]) { return ControlMenu {} }
+            size = if words.len() > 2 && words[2] == "Fast" { 3 } else { 2 }
+        } else if view.kind == "variant" {
+            if !ctl_window(words[0]) { return ControlMenu {} }
+        } else if row == "Extra High" || row.starts_with("Extra High ") { size = 2 }
+        else if words[0] != "High" && words[0] != "Medium" && words[0] != "Low" { return ControlMenu {} }
+        let title = std.text.join(words.slice(0,size)," ")
+        for item in view.options { if item.title == title { return ControlMenu {} } }
+        let current = words.len() > size && (words[size] == "(active)" || words[size] == "(current)")
+        if current && active { return ControlMenu {} }
+        if current { size += 1 }
+        active = active || current
+        pointed = pointed || selected
+        let detail = std.text.join(words.slice(size,words.len())," ")
+        let key = "${view.kind}-${view.options.len()+1}"
+        view.options.push(Pick { key, title, detail, selected, current })
+    }
+    if !pointed { return ControlMenu {} }
+    ControlMenu { view, heading:command, footer:rows[n-1].clone(), confirm:"Enter" }
+}
+
+// Claude's /effort marker is positioned by column. Short terminals wrap
+// each label in its own column. Confirm only when the session key is printed.
+fn ctl_claude_effort(rows: Vec<str>) -> ControlMenu {
+    let n = rows.len()
+    if n < 6 { return ControlMenu {} }
+    let at = n
+    while at > 0 && n-at < 3 {
+        at -= 1
+        if rows[at].contains("←/→") { break }
+    }
+    let footer = ctl_words(std.text.join(rows.slice(at,n)," "))
+    if footer != "←/→ to adjust · Enter to confirm · s for this session only · Esc to cancel" { return ControlMenu {} }
+    let start = at
+    while start > 0 && at-start < 20 && rows[start].trim() != "Effort" { start -= 1 }
+    if start == 0 || rows[start].trim() != "Effort" ||
+       (!ctl_rule(rows[start-1]) && !rows[start-1].starts_with("▔▔▔▔")) { return ControlMenu {} }
+    let marker = 0u64
+    for i in start+1..at {
+        if rows[i].contains("▲") {
+            if marker != 0 || rows[i].split("▲").len() != 2 { return ControlMenu {} }
+            marker = i
+        }
+    }
+    if marker == 0 || marker+1 >= at || !rows[marker].contains("─") { return ControlMenu {} }
+    let target = std.text.str_width(rows[marker].split("▲")[0])*2
+    let head = marker+1
+    while head < at && (rows[head].contains("─") || rows[head] == "") { head += 1 }
+    if head >= at { return ControlMenu {} }
+    let labels = rows[head].split("Tab to toggle")[0]
+    let wrapped = head > marker+1
+    if wrapped && head+1 >= at { return ControlMenu {} }
+    let expected = ["low","medium","high","xhigh","max","ultracode"]
+    let view = Picker { kind:"effort", title:"Esforço de raciocínio", note:"A escolha vale apenas para esta conversa." }
+    let best = std.u64.MAX
+    let second = std.u64.MAX
+    let selected = 0u64
+    let pos = 0u64
+    for label in std.text.split_whitespace(labels) {
+        let idx = view.options.len()
+        if idx >= expected.len || !std.text.is_ascii(label) { return ControlMenu {} }
+        let begin = labels.find_from(label,pos) ?? labels.len()
+        if begin == labels.len() { return ControlMenu {} }
+        let col = std.text.str_width(labels[0..begin])
+        pos = begin+label.len()
+        let name = label.clone()
+        if wrapped && name != expected[idx] {
+            if name.len() >= expected[idx].len() { return ControlMenu {} }
+            name.push(ctl_crop(rows[head+1],col,col+expected[idx].len()-name.len()))
+        }
+        if name != expected[idx] { return ControlMenu {} }
+        let center = col*2 + label.len()
+        let gap = if center > target { center-target } else { target-center }
+        if gap < best { second = best; best = gap; selected = idx }
+        else if gap < second { second = gap }
+        view.options.push(Pick { key:"effort-${idx+1}", title:name })
+    }
+    if view.options.len() < 5 || best > 6 || second < best+2 { return ControlMenu {} }
+    view.options[selected].selected = true
+    let identity = rows[marker].replace("▲","─")
+    ControlMenu { view, heading:identity, footer, confirm:"s" }
+}

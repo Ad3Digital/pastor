@@ -1,0 +1,153 @@
+/// Herdr-core submits a paste and Enter together. Holds stay in the caller's
+/// memory. Never share HcDrafts between devices or persist them to disk.
+namespace pastor
+
+const HC_HELD_NS: u64 = 120_000_000_000
+const HC_INPUT_LIMIT: u64 = 1_048_576
+const HC_KEY_ERROR: str = "Tecla incompatível com o Herdr."
+const HC_INPUT_ERROR: str = "Texto inválido ou grande demais para o Herdr."
+
+struct HcDraft { id: str, born: u64, text: str, at: u64 }
+struct HcDrafts { items: Vec<HcDraft> = [] }
+
+fn hc_take(mut drafts: HcDrafts, id: str, now: u64) -> Option<HcDraft> {
+    drafts.items.retain { held => held.at <= now && now - held.at <= HC_HELD_NS }
+    for i in 0..drafts.items.len() {
+        if drafts.items[i].id == id {
+            let .Ok(item) = try drafts.items.swap_remove(i) else { return .None }
+            return .Some(move item)
+        }
+    }
+    .None
+}
+
+fn hc_key(spelling: str) -> str {
+    if spelling == "" || spelling.len() > 48 { return "" }
+    let parts = spelling.split("+")
+    if parts.is_empty() || parts.len() > 5 { return "" }
+    let last = parts.len() - 1
+    let tail = parts[last]
+    let name = std.text.lower(tail)
+    let key = if tail == " " { "space" }
+        else if tail.len() == 1 && (hc_alnum(tail.byte(0)) || "',-./;=[\\]\x60".contains(tail)) { tail.clone() }
+        else { match name {
+            "up" | "down" | "left" | "right" | "tab" | "enter" | "escape" | "space"
+            | "backspace" | "delete" | "insert" | "home" | "end" | "pageup" | "pagedown"
+            | "f1" | "f2" | "f3" | "f4" | "f5" | "f6" | "f7" | "f8" | "f9" | "f10" | "f11" | "f12" => name.clone()
+            _ => return ""
+        } }
+    let mods: u8 = 0
+    for i in 0..last {
+        let bit: u8 = match std.text.lower(parts[i]) {
+            "ctrl" => 1
+            "alt" => 2
+            "shift" => 4
+            "meta" => 8
+            _ => return ""
+        }
+        if (mods & bit) != 0 { return "" }
+        mods = mods | bit
+    }
+    let out = std.bytes.Bytes.new()
+    if (mods & 1) != 0 { out.push_str("ctrl+") }
+    if (mods & 2) != 0 { out.push_str("alt+") }
+    if (mods & 4) != 0 { out.push_str("shift+") }
+    if (mods & 8) != 0 { out.push_str("meta+") }
+    out.push_str(key)
+    out.to_str() ?? ""
+}
+
+fn hc_translate(keys: [str]) -> Result<Vec<str>, str> {
+    if keys.len > 256 { return .Err(HC_KEY_ERROR) }
+    let translated: Vec<str> = []
+    for key in keys {
+        let next = hc_key(key)
+        if next == "" { return .Err(HC_KEY_ERROR) }
+        translated.push(next)
+    }
+    .Ok(move translated)
+}
+
+fn hc_terminal_params(id: str) -> str {
+    "{\"terminal\":${std.json.encode(id)}}"
+}
+
+fn hc_get(id: str) -> Result<str, str>
+    needs { std.os.Libc, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Clock } {
+    if !hc_address(id) { return .Err(HC_MISSING) }
+    let json = match hc_rpc("terminal.get", hc_terminal_params(id), HC_READ_MS) {
+        .Ok(value) => value
+        .Err(reason) => return .Err(reason)
+    }
+    let root = std.json.Cursor.new(json)
+    let row = root.field("terminal") ?? root
+    if hc_field(row, "address") != id || hc_field(row, "state") != "live" { return .Err(HC_MISSING) }
+    let .Ok(raw) = try row.raw() else { return .Err(HC_MALFORMED) }
+    let .Ok(data) = try std.text.from_utf8_slice(raw) else { return .Err(HC_MALFORMED) }
+    .Ok(data)
+}
+
+fn hc_write(method: str, params: str) -> Result<bool, str>
+    needs { std.os.Libc, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Clock } {
+    match hc_rpc(method, params, HC_WRITE_MS) {
+        .Ok(_) => .Ok(true)
+        .Err(reason) => .Err(reason)
+    }
+}
+
+fn hc_send(mut drafts: HcDrafts, id: str, text: str, submit: bool) -> Result<bool, str>
+    needs { std.os.Libc, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Clock } {
+    if !hc_address(id) { return .Err(HC_MISSING) }
+    if !submit && text == "" { return .Ok(true) }
+    let waiting = hc_take(mut drafts, id, std.sys.Clock.now())
+    hc_deliver(mut drafts, id, text, submit, waiting)
+}
+
+priv fn hc_deliver(mut drafts: HcDrafts, id: str, text: str, submit: bool, waiting: Option<HcDraft>) -> Result<bool, str>
+    needs { std.os.Libc, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Clock } {
+    if text.len() > HC_INPUT_LIMIT || text.contains("\x00") { return .Err(HC_INPUT_ERROR) }
+    let born: u64 = 0
+    if !submit || waiting.is_some() {
+        let json = match hc_get(id) {
+            .Ok(value) => value
+            .Err(reason) => return .Err(reason)
+        }
+        born = std.json.Cursor.new(json).u64_or("created_ms", 0) ?? 0
+    }
+    let body = if waiting is .Some(old) {
+        if born != old.born { return .Err(HC_MISSING) }
+        if old.text.len() + text.len() > HC_INPUT_LIMIT { return .Err(HC_INPUT_ERROR) }
+        "${old.text}${text}"
+    } else { text.clone() }
+    if submit {
+        return hc_write("terminal.send", "{\"terminal\":${std.json.encode(id)},\"text\":${std.json.encode(body)}}")
+    }
+    if drafts.items.len() >= 64 { return .Err(HC_INPUT_ERROR) }
+    drafts.items.push(HcDraft { id: id.clone(), born, text: body, at: std.sys.Clock.now() })
+    .Ok(true)
+}
+
+fn hc_keys(mut drafts: HcDrafts, id: str, keys: [str]) -> Result<bool, str>
+    needs { std.os.Libc, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Clock } {
+    if !hc_address(id) { return .Err(HC_MISSING) }
+    if keys.len == 0 { return .Ok(true) }
+    // Validate the whole batch before consuming a draft or sending the first key.
+    let batch = match hc_translate(keys) {
+        .Ok(values) => values
+        .Err(reason) => return .Err(reason)
+    }
+    let waiting = hc_take(mut drafts, id, std.sys.Clock.now())
+    if batch[0] == "enter" && waiting.is_some() {
+        if hc_deliver(mut drafts, id, "", true, waiting) is .Err(reason) { return .Err(reason) }
+        let .Ok(_) = try batch.remove(0) else { return .Err(HC_KEY_ERROR) }
+    }
+    if batch.is_empty() { return .Ok(true) }
+    hc_write("terminal.keys", "{\"terminal\":${std.json.encode(id)},\"keys\":${std.json.encode(batch)}}")
+}
+
+fn hc_close(mut drafts: HcDrafts, id: str) -> Result<bool, str>
+    needs { std.os.Libc, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Clock } {
+    if !hc_address(id) { return .Err(HC_MISSING) }
+    let _ = hc_take(mut drafts, id, std.sys.Clock.now())
+    hc_write("terminal.kill", hc_terminal_params(id))
+}

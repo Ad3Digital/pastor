@@ -1,0 +1,127 @@
+namespace pastor
+
+fn merge_summary(mut memory: Memory, key: str, stamp: str, h: History, now: u64) {
+    if memory.channels.len() >= 2048 { memory.channels.clear() }
+    memory.channels.insert(key.clone(), Summary { stamp: stamp.clone(), topic: h.topic.clone(), usage: h.usage.clone(), at: now })
+}
+
+fn load_summary(mut memory: Memory, p: Pane, mut entry: Channel, now: u64, mut budget: u64)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Clock, SystemCrypto, HcSqlite, LogSqlite } {
+    if p.agent == "shell" { return }
+    let prior = memory.channels.lookup(entry.key)
+    let fetch = true
+    let known = ""
+    if prior is .Some(prev) {
+        entry.topic = prev.topic.clone()
+        entry.usage = prev.usage.clone()
+        known = prev.stamp.clone()
+        if now >= prev.at && now - prev.at < 8000 { fetch = false }
+    }
+    if fetch && budget > 0 && p.session != "" {
+        budget -= 1
+        let stamp = sha256(log_stamp(p))
+        if stamp == known && prior.is_some() {
+            memory.channels.insert(entry.key.clone(), Summary { stamp, topic: entry.topic.clone(), usage: entry.usage.clone(), at: now })
+        } else {
+            let data = load_history(p, 0, 0)
+            merge_summary(mut memory, entry.key, stamp, data, now)
+            entry.topic = data.topic.clone()
+            entry.usage = data.usage.clone()
+        }
+    }
+    log_expire(mut entry.usage, now)
+    if entry.topic != "" && (p.title == "" || p.title == p.id || p.title == harness_name(p.agent) ||
+        (log_agy(p.agent) && (p.title == "Antigravity CLI" || p.title == "agy" || p.title == p.group)) ||
+        p.title.starts_with("Conversa t") || p.title == "New session") { entry.title = entry.topic.clone() }
+}
+
+/// A recovered transcript is read-only. The delivery key and every write
+/// continue to use the identity that the terminal owner actually reported.
+fn confirmed_reader(p: Pane, session: str, raw: str) -> bool {
+    if p.session != "" || session == "" || p.pid < 2 || p.born == 0 { return false }
+    let row = std.json.Cursor.new(raw)
+    let .Ok(fg) = try row.field("foreground") else { return false }
+    if (fg.u64_or("pid", 0) ?? 0) != p.pid || hc_field(fg,"cwd") != p.cwd { return false }
+    let .Some(t) = hc_terminal(row) else { return false }
+    let q = t.pane
+    let agent = hc_agent(t.foreground)
+    let same = if log_agy(p.agent) { log_agy(agent) } else { p.agent == "codex" && agent == p.agent }
+    same && q.agent == p.agent && q.id == p.id && q.pid == p.pid && q.born == p.born && q.cwd == p.cwd &&
+        (q.session == "" || q.session == session)
+}
+
+fn session_reader(p: Pane) -> Pane
+    needs { std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Clock } {
+    let reader = p.clone()
+    if p.session != "" || (p.agent != "codex" && !log_agy(p.agent)) { return reader }
+    let recovered = log_process_session(p)
+    if recovered != "" {
+        if hc_get(p.id) is .Ok(raw) && confirmed_reader(p,recovered,raw) { reader.session = recovered.clone() }
+    }
+    move reader
+}
+
+fn view_feed(mut memory: Memory, id: str, query: str, writable: bool) -> Reply
+    needs { std.os.Libc, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Clock, std.sys.Fs, SystemCrypto, HcSqlite, LogSqlite } {
+    let key = query_value(query, "key")
+    let pane = match active_pane(mut memory, id, key, true) {
+        .Ok(p) => p
+        .Err(msg) => return rejected(409, msg)
+    }
+    let previous = query_value(query, "stamp")
+    let before = std.num.parse_u64(query_value(query, "before")) ?? 0
+    let terminal = query_value(query, "terminal") == "1" || pane.agent == "shell"
+    let screen = hc_read_ansi(id, 0)
+    let ok = screen.is_ok()
+    let grid = match screen { .Ok(text) => text, .Err(_) => "" }
+    let now = wall_ms()
+    let expected = if ok { fresh_grid(key, grid) } else { "" }
+    let reader = if terminal { pane.clone() } else { session_reader(pane) }
+    let stamp = if reader.session != "" { sha256(log_stamp(reader)) } else if ok { expected.clone() } else { "" }
+    let input = if ok && pane.agent!="shell" { ctl_prompt(control_family(pane.agent),ctl_rows(grid),grid) } else { ControlPrompt {} }
+    let feed = Feed { id: id.clone(), key: key.clone(), expected, stamp: stamp.clone(), writable,
+        ready: ok && (pane.agent == "shell" || (input.ready && !input.draft)),
+        draft_at_host: input.ready && input.draft, status: pane.status.clone(),
+        tabs: pane.tabs.clone() }
+    if ok && !terminal {
+        feed.menu = safe_picker(pane.agent, grid)
+        if check_launch(memory,pane) { feed.requested=pane.requested.clone() }
+    }
+    if !ok { feed.notice = "Não consegui ler o terminal. O envio está pausado." }
+    let usage = Usage {}
+    if memory.channels.lookup(key) is .Some(saved) { usage = saved.usage.clone() }
+    let overlay = pane.agent == "opencode" && pane.session == "" && key != room_key(pane)
+    if overlay {
+        if feed.menu.kind == "" { return rejected(409, "Confira a aba ativa.") }
+        feed.stamp = previous.clone()
+        feed.ready = false
+    }
+    let retain = previous != "" && before == 0 && reader.session == "" && feed.menu.kind != ""
+    if retain { feed.stamp = previous.clone() }
+    if !terminal && !overlay && !retain && (previous == "" || stamp != previous || before > 0) {
+        let welcome = pane.agent == "opencode" && pane.session == "" &&
+            pane.title == "Nova conversa" && !pane.tabs.is_empty() && feed.ready
+        let h = if reader.session == "" && before == 0 && feed.menu.kind == "" && ok { log_preview(reader,grid) }
+            else { load_history(reader,before,80) }
+        if welcome && h.events.is_empty() { h.notice = "" }
+        if before == 0 {
+            merge_summary(mut memory, key, stamp, h, now)
+            usage = h.usage.clone()
+        }
+        feed.history = .Some(move h)
+    } else if memory.channels.lookup(key) is .Some(saved) {
+        usage = saved.usage.clone()
+    }
+    if terminal && ok {
+        let visible = hc_read(id, 1500)
+        let text = match visible { .Ok(value) => value, .Err(_) => grid.clone() }
+        let redacted = redact(clean(text))
+        if redacted.len() > 524_288 {
+            let index = redacted.floor_char_boundary(redacted.len() - 524_288)
+            feed.terminal = "…\n${redacted[index..]}"
+        } else { feed.terminal = redacted }
+    }
+    log_expire(mut usage, now)
+    feed.usage = combine_usage(usage, grid_usage_at(pane.agent, grid, now))
+    json_reply(feed)
+}

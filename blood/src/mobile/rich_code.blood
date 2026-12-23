@@ -1,0 +1,144 @@
+namespace pastor
+
+/// Cap span count as well as bytes: a compact file can have one token per
+/// character. Beyond the budget keep all the source as escaped plain text.
+const RICH_CODE_BYTES: u64 = 131_072
+const RICH_SPANS: u64 = 4096
+
+priv fn rich_span(mut out: str, kind: str, body: str) {
+    if kind == "" { rich_escape(mut out,body); return }
+    out.push("<span class=\"tok-$kind\">")
+    rich_escape(mut out,body)
+    out.push("</span>")
+}
+
+priv fn rich_diff(source: str) -> str {
+    let out = ""
+    let start = 0u64
+    let budget = RICH_SPANS
+    while start < source.len() && budget > 0 {
+        let end = std.text.find_byte_in(source,start,source.len(),10)
+        let line = source[start..end]
+        let kind = if line.starts_with("@@") || line.starts_with("diff --git ") || line.starts_with("index ") ||
+            line.starts_with("--- ") || line.starts_with("+++ ") || line.starts_with("\\ No newline") { "meta" }
+            else if line.starts_with("+") { "add" }
+            else if line.starts_with("-") { "del" }
+            else { "" }
+        rich_span(mut out,kind,line)
+        if end == source.len() { return out }
+        out.push("\n")
+        start = end+1
+        budget -= 1
+    }
+    rich_escape(mut out,source[start..])
+    out
+}
+
+priv fn rich_ident(b: u8) -> bool {
+    std.text.is_ascii_alnum(b) || b == 95 || b == 36
+}
+
+priv fn rich_word(word: str, call: bool) -> str {
+    match word {
+        "fn" | "pub" | "priv" | "struct" | "enum" | "impl" | "trait" | "namespace" | "mut" |
+        "return" | "let" | "var" | "if" | "else" | "elif" | "while" | "for" | "do" | "match" |
+        "loop" | "break" | "continue" | "yield" | "fail" | "fails" | "needs" | "try" | "catch" |
+        "switch" | "case" | "default" | "throw" | "new" | "typeof" | "of" | "static" | "export" |
+        "function" | "const" | "interface" | "type" | "class" | "extends" | "async" | "await" |
+        "import" | "from" | "as" | "pass" | "with" | "assert" | "def" | "self" | "this" | "in" |
+        "is" | "and" | "not" | "or" | "raise" | "except" | "finally" | "lambda" | "use" | "mod" |
+        "package" | "func" | "public" | "private" | "protected" | "final" | "override" | "implements" |
+        "SELECT" | "UPDATE" | "INSERT" | "FROM" | "WHERE" | "JOIN" | "INTO" | "VALUES" | "AS" |
+        "ORDER" | "BY" | "GROUP" | "LIMIT" | "AND" | "OR" | "NOT" | "NULL" | "CREATE" | "TABLE" => "key"
+        "true" | "false" | "True" | "False" | "null" | "None" | "nil" | "undefined" => "num"
+        "void" | "int" | "long" | "char" | "str" | "bool" | "float" | "double" | "string" | "number" |
+        "boolean" | "u8" | "u16" | "u32" | "u64" | "i8" | "i16" | "i32" | "i64" | "f32" | "f64" => "type"
+        _ => if call { "call" } else if !word.is_empty() && std.text.is_ascii_upper(word.byte(0)) { "type" } else { "" }
+    }
+}
+
+priv fn rich_quote_end(raw: str, start: u64, quote: u8) -> u64 {
+    let i = start+1
+    while i < raw.len() {
+        let c = raw.byte(i)
+        if c == quote { return i+1 }
+        if c == 10 && quote != 96 { break }
+        if c == 92 && i+1 < raw.len() { i += 1 }
+        i += 1
+    }
+    i
+}
+
+priv fn rich_number_end(raw: str, start: u64) -> u64 {
+    let i = start+1
+    if i < raw.len() && raw.byte(start) == 48 && (raw.byte(i) == 120 || raw.byte(i) == 88) {
+        i += 1
+        while i < raw.len() && std.text.is_ascii_hexdigit(raw.byte(i)) { i += 1 }
+        return i
+    }
+    while i < raw.len() && (std.text.is_ascii_digit(raw.byte(i)) || raw.byte(i) == 95) { i += 1 }
+    if i+1 < raw.len() && raw.byte(i) == 46 && std.text.is_ascii_digit(raw.byte(i+1)) {
+        i += 1
+        while i < raw.len() && std.text.is_ascii_digit(raw.byte(i)) { i += 1 }
+    }
+    if i+1 < raw.len() && (raw.byte(i) == 101 || raw.byte(i) == 69) {
+        let p = i+1
+        if raw.byte(p) == 43 || raw.byte(p) == 45 { p += 1 }
+        if p < raw.len() && std.text.is_ascii_digit(raw.byte(p)) {
+            i = p+1
+            while i < raw.len() && std.text.is_ascii_digit(raw.byte(i)) { i += 1 }
+        }
+    }
+    i
+}
+
+pub fn rich_code(raw: str, language: str) -> str {
+    if raw.is_empty() || raw.len() > RICH_CODE_BYTES || language.len() > 64 { return html(raw) }
+    let lang = std.text.ascii_lower_str(language.trim())
+    if lang == "text" || lang == "txt" || lang == "plain" || lang == "plaintext" { return html(raw) }
+    if lang == "diff" || lang == "patch" || raw.starts_with("diff --git ") ||
+       (raw.starts_with("--- ") && raw.contains("\n+++ ")) { return rich_diff(raw) }
+    let hash = match lang {
+        "py" | "python" | "sh" | "shell" | "bash" | "zsh" | "fish" | "yaml" | "yml" | "toml" |
+        "ruby" | "rb" | "powershell" | "ps1" | "dockerfile" | "r" => true
+        _ => false
+    }
+    let dash = lang == "sql" || lang == "lua" || lang == "postgres" || lang == "postgresql"
+    let out = ""
+    let from = 0u64
+    let i = 0u64
+    let budget = RICH_SPANS
+    while i < raw.len() && budget > 0 {
+        let b = raw.byte(i)
+        let next = if i+1 < raw.len() { raw.byte(i+1) } else { 0u8 }
+        let start = i
+        let kind = ""
+        if (hash && b == 35) || (dash && b == 45 && next == 45) || (!hash && !dash && b == 47 && next == 47) {
+            i = std.text.find_byte_in(raw,i,raw.len(),10)
+            kind = "comment"
+        } else if !hash && b == 47 && next == 42 {
+            i = if std.text.find_sub_in(raw,i+2,raw.len(),"*/") is .Some(p) { p+2 } else { raw.len() }
+            kind = "comment"
+        } else if b == 34 || b == 39 || b == 96 {
+            i = rich_quote_end(raw,i,b)
+            kind = if i < raw.len() && raw.byte(i) == 58 && (lang == "json" || lang == "jsonc") { "key" } else { "str" }
+        } else if std.text.is_ascii_digit(b) {
+            i = rich_number_end(raw,i)
+            kind = "num"
+        } else if rich_ident(b) {
+            i += 1
+            while i < raw.len() && rich_ident(raw.byte(i)) { i += 1 }
+            if i-start > 64 { continue }
+            let p = i
+            while p < raw.len() && (raw.byte(p) == 32 || raw.byte(p) == 9) { p += 1 }
+            kind = rich_word(raw[start..i],p < raw.len() && raw.byte(p) == 40)
+        } else { i += 1; continue }
+        if kind == "" { continue }
+        rich_escape(mut out,raw[from..start])
+        rich_span(mut out,kind,raw[start..i])
+        from = i
+        budget -= 1
+    }
+    rich_escape(mut out,raw[from..])
+    out
+}

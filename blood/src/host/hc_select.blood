@@ -1,0 +1,122 @@
+/// Only a server-derived sequence of OpenCode tab shortcuts goes through
+/// this path. Neither titles nor session IDs are accepted as keyboard input.
+namespace pastor
+
+const HC_TAB_CHANGED: str = "As abas do OpenCode mudaram. Atualize a lista."
+const HC_TAB_BUSY: str = "Feche o menu ou termine o rascunho antes de trocar de aba."
+const HC_TAB_TIMEOUT: str = "O OpenCode ainda não confirmou a troca de aba."
+const HC_TAB_AMBIGUOUS: str = "Escolha a aba pelo OpenCode quando houver títulos iguais."
+
+struct HcFocus { pane: Pane, grid: str, landing: bool }
+struct HcStep { keys: Vec<str>, expected: u64 }
+
+fn hc_same_strip(a: Pane, b: Pane) -> bool {
+    if a.id != b.id || a.born != b.born || a.pid != b.pid || a.cwd != b.cwd ||
+        a.tabs.len() != b.tabs.len() { return false }
+    for i in 0..a.tabs.len() {
+        if a.tabs[i].id != b.tabs[i].id || a.tabs[i].title != b.tabs[i].title { return false }
+    }
+    true
+}
+
+fn hc_active(tabs: Vec<OpenTab>) -> u64 {
+    for i in 0..tabs.len() { if tabs[i].active { return i } }
+    tabs.len()
+}
+
+// The first nine shortcuts are absolute. Beyond them, use the shorter
+// direction, never more than eight keys without confirming the new title.
+fn hc_tab_step(n: u64, start: u64, target: u64) -> Option<HcStep> {
+    if target >= n || start > n || start == target || n > 512 { return .None }
+    if target < 9 || start == n {
+        let index = std.num.min(8u64, target)
+        return .Some(HcStep { keys: ["ctrl+${index+1}"], expected: index })
+    }
+    let forward = (target + n - start) % n
+    let back = n - forward
+    let count = std.num.min(8u64, std.num.min(forward, back))
+    let keys: Vec<str> = []
+    let key = if forward <= back { "alt+down" } else { "alt+up" }
+    for _ in 0..count { keys.push(key.clone()) }
+    let expected = if forward <= back { (start + count) % n } else { (start + n - count) % n }
+    .Some(HcStep { keys, expected })
+}
+
+fn hc_focus(id: str) -> Result<HcFocus, str>
+    needs { std.os.Libc, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Clock, std.sys.Fs, SystemCrypto, HcSqlite } {
+    let json = match hc_get(id) {
+        .Ok(raw) => raw
+        .Err(reason) => return .Err(reason)
+    }
+    let .Some(term) = hc_terminal(std.json.Cursor.new(json)) else { return .Err(HC_MISSING) }
+    if !hc_eligible(term) { return .Err(HC_TAB_CHANGED) }
+    let grid = hc_bind_tabs(mut term, hc_tab_file(hc_tab_path()))
+    if grid == "" || term.pane.tabs.is_empty() { return .Err(HC_TAB_CHANGED) }
+    .Ok(HcFocus { pane: term.pane, grid, landing: term.osc == "OpenCode" })
+}
+
+fn hc_unique(tabs: Vec<OpenTab>, target: u64) -> bool {
+    if target >= tabs.len() { return false }
+    for i in 0..tabs.len() {
+        if target != i && tabs[i].title == tabs[target].title { return false }
+    }
+    true
+}
+
+fn hc_select_tab(mut drafts: HcDrafts, id: str, key: str) -> Result<bool, str>
+    needs { std.os.Libc, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Clock, std.sys.Fs, SystemCrypto, HcSqlite } {
+    if !hc_address(id) { return .Err(HC_MISSING) }
+    if key.len() != 20 { return .Err(HC_TAB_CHANGED) }
+    for i in 0..key.len() {
+        let c = key.byte(i)
+        if !((c >= 48 && c <= 57) || (c >= 97 && c <= 102)) { return .Err(HC_TAB_CHANGED) }
+    }
+    let now = std.sys.Clock.now()
+    let deadline = now + 20_000_000_000
+    for held in drafts.items {
+        if held.id == id && held.at <= now && now - held.at <= HC_HELD_NS { return .Err(HC_TAB_BUSY) }
+    }
+    let frame = match hc_focus(id) {
+        .Ok(state) => state
+        .Err(reason) => return .Err(reason)
+    }
+    let n = frame.pane.tabs.len()
+    let target = n
+    for i in 0..n { if frame.pane.tabs[i].id == key { target = i; break } }
+    if target >= n { return .Err(HC_TAB_CHANGED) }
+    for _ in 0..(1 + (n + 7) / 8) {
+        let start = hc_active(frame.pane.tabs)
+        if start == target { return .Ok(true) }
+        if (start == n && !frame.landing) || !hc_unique(frame.pane.tabs, target) { return .Err(HC_TAB_AMBIGUOUS) }
+        let .Some(step) = hc_tab_step(n, start, target) else { return .Err(HC_TAB_CHANGED) }
+        if !hc_unique(frame.pane.tabs, step.expected) { return .Err(HC_TAB_AMBIGUOUS) }
+        if !can_submit("opencode", frame.grid) { return .Err(HC_TAB_BUSY) }
+        // Re-read after database and file access. Do not send on a stale
+        // composer, a new menu, a draft, or a different active screen.
+        let .Ok(fresh) = hc_read(id, 0) else { return .Err(HC_TAB_CHANGED) }
+        if fresh != frame.grid { return .Err(HC_TAB_CHANGED) }
+        if std.sys.Clock.now() >= deadline { return .Err(HC_TAB_TIMEOUT) }
+        if hc_keys(mut drafts, id, step.keys.view_of()) is .Err(reason) { return .Err(reason) }
+        let confirmed = for delay in [100u64, 180u64, 310u64, 450u64, 720u64, 1000u64, 1250u64] {
+            if std.sys.Clock.now() >= deadline { return .Err(HC_TAB_TIMEOUT) }
+            std.sys.Clock.sleep(std.time.millis(delay.to_i64()))
+            let next = match hc_focus(id) {
+                .Ok(state) => state
+                .Err(reason) => {
+                    if reason == HC_TAB_CHANGED { continue }
+                    return .Err(reason)
+                }
+            }
+            if !hc_same_strip(frame.pane, next.pane) { return .Err(HC_TAB_CHANGED) }
+            let active = hc_active(next.pane.tabs)
+            if active == step.expected {
+                if active == target { return .Ok(true) }
+                frame = move next
+                break true
+            }
+            if step.keys.len() == 1 && active != start && active != n { return .Err(HC_TAB_CHANGED) }
+        } else { false }
+        if !confirmed { return .Err(HC_TAB_TIMEOUT) }
+    }
+    .Err(HC_TAB_TIMEOUT)
+}

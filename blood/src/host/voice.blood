@@ -1,0 +1,141 @@
+/// One in-memory call per server. The network task owns its socket for its
+/// whole lifetime. It never receives access to the terminal or pairing gate.
+namespace pastor
+
+struct Handset {
+    nonce: str = ""
+    owner: str = ""
+    id: str = ""
+    key: str = ""
+    expires: u64 = 0
+    offer: str = ""
+    state: VoiceReply = VoiceReply {}
+    delivered: Vec<str> = []
+    awaiting: str = ""
+    result: str = ""
+    ready: bool = false
+    muted: bool = false
+}
+
+struct Calls {
+    stopped: bool = false
+    phone: Handset = Handset {}
+}
+
+struct VoiceTick {
+    end: bool = false
+    nonce: str = ""
+    phase: str = ""
+    data: str = ""
+    item: str = ""
+}
+
+fn call_step(shared: std.sync.Shared<std.sync.Mutex<Calls>>, nonce: str) -> VoiceTick needs {std.sys.Clock} {
+    let now = std.sys.Clock.now()/1_000_000
+    std.sync.Shared.with_mutex<Calls,VoiceTick>(shared, |mut state: Calls| -> VoiceTick {
+        if state.stopped { return VoiceTick {end:true} }
+        if state.phone.nonce!="" && now>=state.phone.expires { state.phone=Handset {} }
+        let phase = state.phone.state.phase.clone()
+        let key = state.phone.nonce.clone()
+        if nonce=="" {
+            if phase!="offer" { return VoiceTick {} }
+            let data = std.mem.replace<str>(mut state.phone.offer,"")
+            state.phone.state.phase="dialing"
+            return VoiceTick {nonce:key,phase:"dialing",data}
+        }
+        if nonce!=key || phase=="" || phase=="ended" { return VoiceTick {end:true} }
+        if state.phone.ready {
+            if state.phone.result!="" {
+                let data = std.mem.replace<str>(mut state.phone.result,"")
+                let item = std.mem.replace<str>(mut state.phone.awaiting,"")
+                state.phone.state.phase="listening"
+                return VoiceTick {nonce:key,phase:"listening",data,item}
+            }
+            return VoiceTick {nonce:key,phase}
+        }
+        VoiceTick {phase:"waiting"}
+    })
+}
+
+fn call_error(shared: std.sync.Shared<std.sync.Mutex<Calls>>, nonce: str, msg: str) {
+    std.sync.Shared.with_mutex<Calls,()>(shared, |mut state: Calls| {
+        if nonce==state.phone.nonce && state.phone.state.phase!="ended" { voice_ended(mut state.phone,msg) }
+    })
+}
+
+fn voice_loop(shared: std.sync.Shared<std.sync.Mutex<Calls>>, nonce: str, mut ws: http.WsConn)
+    needs {std.sys.Clock,std.sys.Net,std.sys.Poll,std.sys.Random} {
+    std.sync.Shared.with_mutex<Calls,()>(shared, |mut state: Calls| {
+        if state.phone.nonce==nonce && state.phone.state.phase=="connecting" { state.phone.state.phase="listening" }
+    })
+    loop {
+        let action = call_step(shared,nonce)
+        if action.end { return }
+        if action.data!="" {
+            for chunk in voice_context(action.item,action.data) {
+                if (try ws.send_text(chunk,std.sys.Clock.now()+3_000_000_000)).is_err() { return }
+            }
+        }
+        let event = match (try ws.next_event(std.sys.Clock.now()+180_000_000)) {
+            .Ok(.Some(e)) => e
+            .Err(.Transport(.Timeout {})) => continue
+            _ => return
+        }
+        let data = match event {
+            .Message(.Text(text)) => text
+            .Message(.Binary(bytes)) => std.text.from_utf8_slice(bytes.view_of()) ?? ""
+            .Closed(_) => return
+            _ => continue
+        }
+        if data!="" {
+            std.sync.Shared.with_mutex<Calls,()>(shared, |mut state: Calls| {
+                if nonce==state.phone.nonce { voice_receive(mut state.phone,data) }
+            })
+        }
+    }
+}
+
+fn voice_link(shared: std.sync.Shared<std.sync.Mutex<Calls>>, nonce: str, session: ProviderSession)
+    needs {std.sys.Clock,std.sys.Net,std.sys.Poll,std.sys.Random,std.sys.TlsRoots,http.HostLookup} {
+    std.sync.Shared.with_mutex<Calls,()>(shared, |mut state: Calls| {
+        if nonce==state.phone.nonce && state.phone.state.phase=="dialing" {
+            state.phone.state.phase="answer"
+            state.phone.state.sdp=session.answer.clone()
+        }
+    })
+    loop {
+        let tick = call_step(shared,nonce)
+        if tick.end { return }
+        if tick.phase!="waiting" { break }
+        std.sys.Clock.sleep(std.time.millis(100))
+    }
+    let cfg = http.WsDialConfig {connect_timeout_ms:6500,client:http.WsClientConfig {max_frame_bytes:262144,max_message_bytes:262144}}
+    for pause in [0u64,220u64,600u64] {
+        if pause>0 { std.sys.Clock.sleep(std.time.millis(pause.to_i64())) }
+        if call_step(shared,nonce).end { return }
+        if (try http.WsConn.connect("$LIVE_SOCKET${session.call_id}",session.headers.view_of(),.None,cfg)) is .Ok(socket) {
+            defer http.WsConn.abort(move socket)
+            voice_loop(shared,nonce,mut socket)
+            return
+        }
+    }
+}
+
+fn phone_worker(shared: std.sync.Shared<std.sync.Mutex<Calls>>, home: str)
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Dns, std.sys.Poll, std.sys.Net, std.sys.TlsRoots, std.sys.Random } {
+    provide { http.DnsLookup } {
+        loop {
+            let task = call_step(shared,"")
+            if task.end { return }
+            if task.nonce=="" { std.sys.Clock.sleep(std.time.millis(200)); continue }
+            let result = provide { http.ClientFetch(http.ClientFetchConfig.default()) } { signal_call(home,task.data) }
+            match result {
+                .Ok(session) => {
+                    voice_link(shared,task.nonce,session)
+                    call_error(shared,task.nonce,LIVE_DROPPED)
+                }
+                .Err(msg) => call_error(shared,task.nonce,msg)
+            }
+        }
+    }
+}

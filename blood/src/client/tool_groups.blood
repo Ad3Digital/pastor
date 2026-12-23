@@ -1,0 +1,90 @@
+/// Keep the transcript and its cursor intact. A row with count > 1 is an
+/// expandable heading. All other rows point at their original event.
+namespace pastor
+
+struct TranscriptRow {
+    index: u64
+    count: u64 = 1
+    expanded: bool = false
+}
+
+fn can_group(e: Event) -> bool {
+    if e.tool=="" || (e.status!="done" && e.status!="completed" && e.status!="success") { return false }
+    let cls=tool_class(e.tool)
+    cls!="chat" && cls!="trash"
+}
+
+fn group_open(m: Model, start: u64, end: u64) -> bool {
+    for i in m.expanded_tools { if start<=i && i<end { return true } }
+    let detail=std.num.parse_u64(m.open_tool) ?? end
+    start<=detail && detail<end
+}
+
+fn transcript_rows(m: Model) -> Vec<TranscriptRow> {
+    let rows: Vec<TranscriptRow>=[]
+    let query=std.text.lower(m.search.trim())
+    let group=!filtered(m)
+    let n=m.history.events.len()
+    let i=0u64
+    while i<n {
+        if group && can_group(m.history.events[i]) {
+            let start=i
+            i+=1
+            while i<n && can_group(m.history.events[i]) { i+=1 }
+            if i-start>=4 {
+                let expanded=group_open(m,start,i)
+                rows.push(TranscriptRow {index:start,count:i-start,expanded})
+                if !expanded { continue }
+            }
+            for ix in start..i { rows.push(TranscriptRow {index:ix}) }
+            continue
+        }
+        if event_matches(m.history.events[i],m.filter,query) {
+            rows.push(TranscriptRow {index:i})
+        }
+        i+=1
+    }
+    move rows
+}
+
+fn group_title(row: TranscriptRow) -> str {
+    if row.expanded { "Recolher ${row.count} ações" } else { "${row.count} ações concluídas" }
+}
+
+fn toggle_tools(mut m: Model, value: str) {
+    if m.screen!="chat" || m.terminal || filtered(m) { return }
+    let start=std.num.parse_u64(value) ?? m.history.events.len()
+    for row in transcript_rows(m) {
+        if row.index!=start || row.count<4 { continue }
+        let end=start+row.count
+        if !row.expanded {
+            m.expanded_tools.push(end-1)
+        } else {
+            let keep: Vec<u64>=[]
+            for item in m.expanded_tools { if item<start || item>=end { keep.push(item) } }
+            m.expanded_tools=move keep
+            let detail=std.num.parse_u64(m.open_tool) ?? end
+            if detail>=start && detail<end { m.open_tool="" }
+            let mark=std.num.parse_u64(m.highlight) ?? end
+            if mark>=start && mark<end { m.highlight="" }
+        }
+        return
+    }
+}
+
+// The visible page can slide forward while the operator is reading it.
+// Match anchors to surviving events instead of applying old array positions.
+fn remap_tools(mut m: Model, next: History) {
+    if m.expanded_tools.is_empty() { return }
+    let keep: Vec<u64>=[]
+    for old in m.expanded_tools {
+        if old>=m.history.events.len() { continue }
+        for i in 0..next.events.len() {
+            if same_event(m.history.events[old],next.events[i]) && can_group(next.events[i]) {
+                keep.push(i)
+                break
+            }
+        }
+    }
+    m.expanded_tools=move keep
+}

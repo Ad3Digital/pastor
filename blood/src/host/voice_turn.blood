@@ -1,0 +1,86 @@
+/// Observe only the new, confirmed voice turn. A replaced transcript, a
+/// concurrent question or a partial record cannot be mistaken for its answer.
+namespace pastor
+
+const NO_VOICE_RESULT: str = "Confira a resposta no chat. Não foi possível confirmar o turno de voz."
+
+struct VoiceTurn {
+    text: str = ""
+    nonce: str = ""
+    session: str = ""
+    item: str = ""
+    offset: u64 = 0
+    inode: u64 = 0
+    dev: u64 = 0
+    until: u64 = 0
+    verified: bool = false
+    turn: str = ""
+    next: u64 = 0
+}
+
+fn voice_watch(p: Pane, prompt: str, nonce: str, item: str, now: u64) -> Option<VoiceTurn>
+    needs {std.sys.Fs,std.sys.Env} {
+    let path = log_path(p)
+    if !log_uuid(p.session) || p.agent!="codex" || !log_regular(path) { return .None }
+    let .Ok(fd) = try std.sys.Fs.open(path,.ReadNonBlockNoFollow) else { return .None }
+    defer std.sys.Fs.close_quiet(move fd)
+    let .Ok(m) = try std.sys.Fs.stat_fd(fd) else { return .None }
+    if !(m.kind is .File) || m.len==0 || !tree_named(fd.borrow().raw_fd(),path) || !log_header(fd,m.len,p) { return .None }
+    let tail=log_bytes(fd,m.len-1,m.len)
+    if tail.len()!=1 || tail.view_of()[0]!=10 { return .None }
+    .Some(VoiceTurn {text:prompt.clone(),nonce:nonce.clone(),session:p.session.clone(),item:item.clone(),
+        dev:m.dev,inode:m.inode,offset:m.len,until:now+1_800_000,next:now+700})
+}
+
+fn voice_turn_line(mut watch: VoiceTurn, data: [u8]) -> str {
+    let line=std.json.Cursor.new(data)
+    if !log_valid(line) { return NO_VOICE_RESULT }
+    if val(line,"type")!="event_msg" { return "" }
+    let .Ok(payload) = try line.field("payload") else { return "" }
+    let kind = val(payload,"type")
+    if kind=="task_started" || kind=="turn_started" {
+        if watch.verified || watch.turn!="" { return NO_VOICE_RESULT }
+        watch.turn = val(payload,"turn_id")
+    }
+    if kind=="user_message" {
+        if watch.verified || val(payload,"message").trim()!=watch.text || !log_codex_public(payload) { return NO_VOICE_RESULT }
+        watch.verified=true
+    }
+    if kind=="turn_aborted" { return "O pedido foi interrompido." }
+    if kind!="task_complete" && kind!="turn_complete" { return "" }
+    if !watch.verified || !log_codex_public(payload) || log_private(line) ||
+        (watch.turn!="" && val(payload,"turn_id")!=watch.turn) { return NO_VOICE_RESULT }
+    let text=redact(log_codex_body("assistant",val(payload,"last_agent_message")))
+    if text.trim()=="" { return "A tarefa terminou. Confira o chat." }
+    cut(text,12000)
+}
+
+fn voice_check_turn(mut w: VoiceTurn, p: Pane, now: u64) -> str needs {std.sys.Env,std.sys.Fs} {
+    if w.session=="" || w.session!=p.session || now>=w.until { return NO_VOICE_RESULT }
+    if now<w.next { return "" }
+    w.next=now+1100
+    let path=log_path(p)
+    let .Ok(fd) = try std.sys.Fs.open(path,.ReadNonBlockNoFollow) else { return NO_VOICE_RESULT }
+    defer std.sys.Fs.close_quiet(move fd)
+    let .Ok(m) = try std.sys.Fs.stat_fd(fd) else { return NO_VOICE_RESULT }
+    if !(m.kind is .File) || m.dev!=w.dev || m.inode!=w.inode || m.len<w.offset ||
+        !tree_named(fd.borrow().raw_fd(),path) { return NO_VOICE_RESULT }
+    if m.len==w.offset { return "" }
+    let limit=std.num.min(m.len,w.offset+4_194_304)
+    let block=log_bytes(fd,w.offset,limit)
+    if block.len()!=limit-w.offset { return NO_VOICE_RESULT }
+    let bytes=block.view_of()
+    let start=0u64
+    while start<bytes.len {
+        let end=std.bytes.find_byte(bytes,start,bytes.len,10)
+        if end==bytes.len { break }
+        if end!=start {
+            let result=voice_turn_line(mut w,bytes[start..end])
+            if result!="" { return result }
+        }
+        start=end+1
+    }
+    if start==0 && bytes.len>=4_194_304 { return NO_VOICE_RESULT }
+    w.offset+=start
+    ""
+}

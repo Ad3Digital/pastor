@@ -1,0 +1,115 @@
+namespace pastor
+
+fn tree_object_id(raw: str) -> bool {
+    if raw.len() != 40 && raw.len() != 64 { return false }
+    for c in raw.chars() { if !(c >= 48 && c <= 57) && !(c >= 97 && c <= 102) { return false } }
+    true
+}
+
+// On an unborn branch, ask the repository's Git for its empty tree ID.
+// hash-object without -w never creates a loose object.
+fn tree_diff_base(repo: TreeRepo) -> str
+    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock } {
+    let .Some(head) = tree_git(repo, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], 128) else { return "" }
+    if head.code == 0 && !head.truncated && tree_object_id(head.text.trim()) { return head.text.trim() }
+    if head.code != 1 || head.truncated { return "" }
+    let .Some(empty) = tree_git(repo, ["hash-object", "-t", "tree", "--stdin"], 128) else { return "" }
+    if empty.code == 0 && !empty.truncated && tree_object_id(empty.text.trim()) { return empty.text.trim() }
+    ""
+}
+
+fn tree_diff_doc(path: str, raw: str, capped: bool) -> Document {
+    let doc = Document { path:path.clone(), language:"diff", text:"", truncated:capped }
+    if raw.contains("\x00") || raw.starts_with("Binary files ") || raw.contains("\nBinary files ") ||
+        raw.contains("\nGIT binary patch\n") {
+        doc.note = "Não há comparação de texto para este arquivo binário."
+        return move doc
+    }
+    let text = redact(raw)
+    let end = 0u64
+    let lines = 0u64
+    while end < text.len() && lines < TREE_GIT_LINES && end < TREE_GIT_DIFF {
+        if text.byte(end) == 10 { lines += 1 }
+        end += 1
+    }
+    if end < text.len() {
+        doc.truncated = true
+        while end > 0 && text.byte(end-1) != 10 { end -= 1 }
+    }
+    doc.text = text[0..end].clone()
+    if doc.truncated { doc.note = "Comparação parcial. Limite de 5.000 linhas ou 512 KiB." }
+    else if doc.text == "" { doc.note = "Nenhuma diferença de texto em relação à revisão atual." }
+    move doc
+}
+
+fn tree_added(doc: Document) -> Document {
+    let path = doc.path
+    if doc.note != "" && doc.text == "" {
+        return Document { path:path.clone(), language:"diff", text:"", note:doc.note.clone(), truncated:doc.truncated }
+    }
+    let body = std.bytes.Bytes.new()
+    body.push_str("diff --git a/${path} b/${path}\nnew file mode 100644\n")
+    let text = doc.text
+    let count = 0u64
+    for i in 0..text.len() { if text.byte(i) == 10 { count += 1 } }
+    if text != "" && !text.ends_with("\n") { count += 1 }
+    if count > 0 {
+        body.push_str("--- /dev/null\n+++ b/${path}\n@@ -0,0 +1,${count} @@\n")
+        let at = 0u64
+        while at < text.len() && body.len() < TREE_GIT_DIFF {
+            body.push_byte(43)
+            let start = at
+            while at < text.len() && text.byte(at) != 10 { at += 1 }
+            body.push_str(text[start..at])
+            body.push_byte(10)
+            if at < text.len() { at += 1 }
+            else { body.push_str("\\ No newline at end of file\n") }
+        }
+        if at < text.len() { return tree_diff_doc(path, body.to_str() ?? "", true) }
+    }
+    tree_diff_doc(path, body.to_str() ?? "", doc.truncated)
+}
+
+priv fn tree_tracked(root: TreeRoot, repo: TreeRepo, change: TreeChange, entry: TreeEntry) -> Result<Document, str>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock } {
+    let base = tree_diff_base(repo)
+    if base == "" { return .Err(TREE_GIT_UNAVAILABLE) }
+    let args: Vec<str> = ["diff", base, "--no-color", "--no-ext-diff", "--no-textconv", "--unified=3",
+        "--find-renames", "--ignore-submodules=all", "--"]
+    if change.previous != "" { args.push(change.previous.clone()) }
+    args.push(change.path.clone())
+    let .Some(run) = tree_git(repo, args.view_of(), TREE_GIT_DIFF) else { return .Err(TREE_GIT_UNAVAILABLE) }
+    if run.code != 0 { return .Err(TREE_GIT_UNAVAILABLE) }
+    let .Some(after) = tree_change(root, repo, change) else { return .Err(TREE_GIT_MISSING) }
+    if after.path != entry.path || after.size != entry.size { return .Err(TREE_GIT_MISSING) }
+    .Ok(tree_diff_doc(entry.path, run.text, run.truncated))
+}
+
+fn tree_diff(p: Pane, path: str) -> Result<Document, str>
+    needs { std.sys.Fs, std.sys.Env, std.os.Libc, std.sys.Process, std.sys.Clock } {
+    if path == "" || !tree_relative(path) { return .Err(TREE_GIT_MISSING) }
+    let .Some(root) = tree_root(p) else { return .Err(TREE_NO_ROOT) }
+    let repos = tree_discover(root)
+    let selected = repos.items.len()
+    let depth = 0u64
+    for i in 0..repos.items.len() {
+        let prefix = repos.items[i].prefix
+        if prefix.len() >= depth && (prefix == "" || path.starts_with("${prefix}/")) {
+            selected = i
+            depth = prefix.len()
+        }
+    }
+    if selected == repos.items.len() { return .Err(TREE_GIT_MISSING) }
+    let repo = repos.items[selected].clone()
+    let .Some(status) = tree_status(mut repo) else { return .Err(TREE_GIT_UNAVAILABLE) }
+    for change in status.items {
+        if tree_public_path(repo, change.path) != path { continue }
+        let .Some(entry) = tree_change(root, repo, change) else { return .Err(TREE_GIT_MISSING) }
+        if change.status == "?" {
+            let .Ok(doc) = tree_preview(root, path) else { return .Err(TREE_GIT_MISSING) }
+            return .Ok(tree_added(doc))
+        }
+        return tree_tracked(root, repo, change, entry)
+    }
+    .Err(TREE_GIT_MISSING)
+}

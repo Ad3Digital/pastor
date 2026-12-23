@@ -1,0 +1,167 @@
+namespace pastor
+
+/// IDs and destinations from the conversation never supply markup. Check
+/// the canonical URL and show its actual host even when the label says
+/// something else. No images, relative URLs, credentials or active schemes.
+priv fn rich_anchor(mut out: str, label: str, url: str) -> bool {
+    if url.len() < 8 || url.len() > 2048 || label.is_empty() { return false }
+    let scheme = std.text.ascii_lower_str(url[0..url.floor_char_boundary(8)].clone())
+    let offset = if scheme == "https://" { 8u64 } else if scheme.starts_with("http://") { 7u64 } else { return false }
+    if url.len() <= offset || url.byte(offset) == 47 { return false }
+    let authority = true
+    for c in url.chars() {
+        if c <= 32 || (c >= 127 && c <= 160) || c == 34 || c == 39 || c == 60 || c == 62 ||
+           c == 92 || c == 96 || (c >= 0x2000 && c <= 0x200f) || (c >= 0x2028 && c <= 0x202f) ||
+           (c >= 0x2060 && c <= 0x206f) || c == 0xfeff { return false }
+    }
+    for i in offset..url.len() {
+        let c = url.byte(i)
+        if c == 47 || c == 63 || c == 35 { authority = false }
+        if authority && (c == 64 || c == 37) { return false }
+    }
+    let .Ok(parsed) = try std.url.parse(url) else { return false }
+    if (parsed.scheme != "http" && parsed.scheme != "https") || parsed.host == "" || parsed.userinfo != "" { return false }
+    out.push("<a target=\"_blank\" rel=\"noopener noreferrer\" href=\"")
+    rich_escape(mut out,parsed.text)
+    out.push("\"><bdi>")
+    rich_escape(mut out,label)
+    out.push("</bdi>")
+    if label != url {
+        out.push("<small class=\"rich-host\"> ↗ <bdi>")
+        rich_escape(mut out,parsed.host)
+        if parsed.port is .Some(port) { out.push(":$port") }
+        out.push("</bdi></small>")
+    }
+    out.push("</a>")
+    true
+}
+
+// Return the end of a complete link, or its start for ordinary text. Stop at
+// a second opening bracket to keep even a wall of unmatched brackets linear.
+priv fn rich_link(mut out: str, s: str, start: u64) -> u64 {
+    let n = s.len()
+    let first = s.byte(start)
+    let pos = start
+    let label = ""
+    if first == 91 {
+        let i = start+1
+        while i < n && i-start <= 1024 && s.byte(i) != 93 {
+            if s.byte(i) == 91 || s.byte(i) == 10 { return start }
+            i += 1
+        }
+        if i+2 >= n || s.byte(i) != 93 || s.byte(i+1) != 40 { return start }
+        label = s[start+1..i].clone()
+        pos = i+2
+    } else if first == 60 { pos += 1 }
+    if pos+7 >= n || (s.byte(pos) != 104 && s.byte(pos) != 72) { return start }
+    let end = pos
+    let parens = 0u64
+    while end < n && end-pos < 2049 {
+        let b = s.byte(end)
+        if b <= 32 || b == 60 || b == 62 || b == 91 || b == 34 || b == 96 { break }
+        if b == 40 { parens += 1 }
+        if b == 41 {
+            if parens == 0 { break }
+            parens -= 1
+        }
+        end += 1
+    }
+    if end-pos > 2048 || parens != 0 { return start }
+    if first == 91 {
+        if end >= n || s.byte(end) != 41 { return start }
+        if start > 0 && s.byte(start-1) == 33 { return start }
+    } else if first == 60 {
+        if end >= n || s.byte(end) != 62 { return start }
+    } else {
+        while end > pos && (s.byte(end-1) == 46 || s.byte(end-1) == 44 || s.byte(end-1) == 59 ||
+            s.byte(end-1) == 33 || s.byte(end-1) == 58 || s.byte(end-1) == 93) { end -= 1 }
+    }
+    if end == pos { return start }
+    let dest = s[pos..end]
+    if !rich_anchor(mut out,if first == 91 { label } else { dest.clone() },dest) { return start }
+    if first == 91 || first == 60 { end+1 } else { end }
+}
+
+priv fn rich_run(s: str, start: u64, marker: u8) -> u64 {
+    let i = start
+    while i < s.len() && s.byte(i) == marker { i += 1 }
+    i
+}
+
+// The scan quota is shared by nested spans. Every unsuccessful scan spends
+// the bytes it looked at, so missing delimiters cannot trigger a quadratic walk.
+priv fn rich_end(s: str, start: u64, b: u8, width: u64, mut quota: u64) -> u64 {
+    let i = start
+    let stop = std.num.min(s.len(),start+quota)
+    while i < stop {
+        let at = std.text.find_byte_in(s,i,stop,b)
+        quota -= at-i
+        if at == stop { break }
+        let end = rich_run(s,at,b)
+        quota -= std.num.min(quota,end-at)
+        if end-at == width && at > start && (b == 96 ||
+            (!std.text.is_ascii_space(s.byte(at-1)) && s.byte(at-1) != 92 &&
+             (b != 95 || end == s.len() || !std.text.is_ascii_alnum(s.byte(end))))) { return at }
+        i = end
+    }
+    s.len()
+}
+
+priv fn rich_escapable(b: u8) -> bool {
+    match b {
+        33 | 35 | 42 | 91 | 92 | 93 | 95 | 96 | 124 | 126 => true
+        _ => false
+    }
+}
+
+priv fn rich_inline_at(mut out: str, s: str, level: u64, mut quota: u64) {
+    if level >= 4 || quota == 0 { rich_escape(mut out,s); return }
+    let i = 0u64
+    let plain = 0u64
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == 92 && i+1 < s.len() && rich_escapable(s.byte(i+1)) {
+            rich_escape(mut out,s[plain..i])
+            plain = i+1
+            i += 2
+            continue
+        }
+        if b == 91 || b == 60 || ((b == 104 || b == 72) && (i == 0 || std.text.is_ascii_space(s.byte(i-1)))) {
+            rich_escape(mut out,s[plain..i])
+            let next = rich_link(mut out,s,i)
+            plain = next
+            i = if next == i { i+1 } else { next }
+            continue
+        }
+        if b != 42 && b != 95 && b != 96 && b != 126 { i += 1; continue }
+        let start = i
+        i = rich_run(s,i,b)
+        let width = i-start
+        if i == s.len() || width > 3 || (b == 126 && width != 2) ||
+            (b != 96 && std.text.is_ascii_space(s.byte(i))) ||
+            (b == 95 && start > 0 && std.text.is_ascii_alnum(s.byte(start-1))) { continue }
+        let end = rich_end(s,i,b,width,mut quota)
+        if end == s.len() { continue }
+        rich_escape(mut out,s[plain..start])
+        if b == 96 {
+            out.push("<code>")
+            rich_escape(mut out,s[i..end])
+            out.push("</code>")
+        } else {
+            let tag = if b == 126 { "del" } else if width >= 2 { "strong" } else { "em" }
+            out.push("<$tag>")
+            if width == 3 { out.push("<em>") }
+            rich_inline_at(mut out,s[i..end],level+1,mut quota)
+            if width == 3 { out.push("</em>") }
+            out.push("</$tag>")
+        }
+        i = end+width
+        plain = i
+    }
+    rich_escape(mut out,s[plain..])
+}
+
+fn rich_inline(mut out: str, line: str) {
+    let quota = line.len()*4
+    rich_inline_at(mut out,line,0,mut quota)
+}

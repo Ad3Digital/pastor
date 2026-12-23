@@ -1,0 +1,174 @@
+/// State transitions for both the compiled Native UI and the phone's Wasm module.
+/// Only effects cross the boundary. A late network reply cannot change another tab.
+namespace pastor
+
+const TOKEN: str = "pastor:device-token"
+const THEME: str = "pastor-blood:theme:v1"
+const NAMES: str = "pastor-blood:names:v2"
+
+fn push(mut m: Model, move effect: Effect) { m.effects.push(move effect) }
+
+fn save(mut m: Model, key: str, value: str) {
+    push(mut m, Effect {kind: if value == "" { "remove" } else { "save" }, name:key.clone(), value:value.clone()})
+}
+
+fn read_storage(mut m: Model, name: str) {
+    push(mut m, Effect {kind:"read", name:name.clone()})
+}
+
+fn toast(mut m: Model, msg: str) {
+    m.toast = msg.clone()
+    m.until = m.now + 3500
+    m.dirty = true
+}
+
+fn warning(mut m: Model, msg: str) {
+    m.error = msg.clone()
+    m.dirty = true
+}
+
+fn request(mut m: Model, kind: str, path: str, body: str, detail: str) {
+    m.next += 1
+    m.pending.push(Request {id:m.next, kind:kind.clone(), detail:detail.clone(), key:m.key.clone(), ready:m.now})
+    let effect = Effect { kind:"http", path:path.clone(), token:if kind == "pair" { "" } else { m.token.clone() },
+        name:if body == "" { "GET" } else { "POST" }, id:m.next, body:body.clone(),keepalive:kind=="hangup" }
+    push(mut m, move effect)
+}
+
+fn list_rooms(mut m: Model) {
+    if m.token == "" || busy(m,"list") || m.paused { return }
+    m.list_at = m.now + if m.screen == "chat" { 10_000 } else { 3800 }
+    request(mut m,"list","/api/snapshot","","")
+}
+
+fn read_feed(mut m: Model, earlier: bool) {
+    if m.opening_until > m.now { return }
+    if earlier { page_request(mut m,"earlier"); return }
+    if m.key == "" || m.token == "" || m.paused || busy(m,"read") || busy(m,"write") || busy(m,"older") { return }
+    let path = "/api/pane/${m.id}?key=${m.key}"
+    if m.terminal { path.push("&terminal=1") }
+    else if m.feed.stamp != "" { path.push("&stamp=${m.feed.stamp}") }
+    m.read_at = m.now + if m.quick_pending != "" { 350 } else if m.feed.status == "working" || m.terminal { 1300 } else { 2350 }
+    request(mut m, "read", path, "", if m.terminal { "terminal" } else { "chat" })
+}
+
+fn read_files(mut m: Model, path: str, show: bool) {
+    if m.key == "" || !m.inbox.writable || busy(m,"tree") || busy(m,"doc") { return }
+    let mode = if show { if m.changes { "diff" } else { "file" } } else if m.changes { "changes" } else { "list" }
+    let target = "/api/files?id=${m.id}&key=${m.key}&kind=$mode&path="
+    std.url.encode_component(mut target, path)
+    request(mut m, if show { "doc" } else { "tree" }, target,"", mode)
+    m.dirty = true
+}
+
+fn write_action(mut m: Model, a: Action) {
+    if locked(m) { return }
+    if !m.inbox.writable { warning(mut m,"Este aparelho tem acesso de leitura."); return }
+    if m.seed.len() < 16 { warning(mut m,"Reabra o aplicativo para continuar."); return }
+    // Responses issued before this write are stale even if they arrive
+    // after it. Do not let one restore the previous terminal screen.
+    forget_reads(mut m)
+    let action = a.clone()
+    action.nonce = "${m.seed}-${m.now}-${m.next + 1}"
+    m.action = action.clone()
+    m.error = ""
+    let op = a.control.action
+    if !(a.op == "control" && (op == "focus" || op == "reset" || op == "query" || (op == "effort" && a.control.effort != ""))) { m.panel = "" }
+    m.dirty = true
+    request(mut m,"write","/api/action",std.json.encode(action),action.op)
+}
+
+fn attach(mut m: Model, ref: str, label: str) {
+    if locked(m) || m.key == "" || !m.inbox.writable || m.terminal { return }
+    m.next += 1
+    m.pending.push(Request {id:m.next, kind:"upload", key:m.key.clone(), detail:cut(label,120), ready:m.now})
+    let out = Effect {kind:"upload", name:ref.clone(), token:m.token.clone(), path:"/api/upload", id:m.next,
+        value:m.id.clone(), extra:m.key.clone()}
+    push(mut m, move out)
+    m.dirty = true
+}
+
+fn request_for(mut m: Model, id: u64) -> Option<Request> {
+    for i in 0..m.pending.len() {
+        if m.pending[i].id == id {
+            if (try m.pending.swap_remove(i)) is .Ok(r) { return .Some(move r) }
+            break
+        }
+    }
+    .None
+}
+
+fn schedule(mut m: Model) {
+    if m.highlight!="" && m.now>=m.highlight_until { m.highlight=""; m.dirty=true }
+    if m.toast != "" && m.until <= m.now { m.toast = ""; m.dirty = true }
+    next_call(mut m)
+    if m.paused || m.token == "" || m.pairing { return }
+    if m.upgrade != "" && m.upgrade_after > 0 && m.now >= m.upgrade_after && safe_update(m) {
+        push(mut m,Effect {kind:"reload",value:m.upgrade.clone()})
+        m.upgrade_after = 0
+        return
+    }
+    if m.quick_pending != "" && m.since > 0 && m.now > m.since + 6500 {
+        m.quick_pending = ""
+        if m.feed.menu.kind == "" { toast(mut m,"O agente ainda não abriu o menu. Confira no Terminal.") }
+    }
+    if m.screen == "chat" && m.read_at <= m.now { read_feed(mut m, false) }
+    if m.list_at <= m.now { list_rooms(mut m) }
+}
+
+fn safe_update(m: Model) -> bool {
+    !locked(m) && m.panel == "" && m.screen == "inbox" && m.query == "" &&
+        !m.pairing && m.error == "" && m.connected && !m.paused
+}
+
+fn network_error(mut m: Model, r: Request, s: Signal) {
+    let data = std.json.Cursor.new(s.value)
+    let msg = data.str_or("error", "") ?? ""
+    if s.status == 403 && (msg == "device expired" || msg == "device not paired") {
+        hang_up(mut m)
+        m.connected = false
+        save(mut m,TOKEN,"")
+        m.pairing = true
+        m.boot = false
+        m.panel = ""
+        m.screen = "inbox"
+        m.review = ReviewPlan {}
+        m.pages = PageTrail {}
+        m.history = History {}
+        m.feed = Feed {}
+        m.work = Activity {}
+        m.inbox = Inbox {}
+        m.pending.clear()
+        m.token = ""
+        m.id = ""
+        m.key = ""
+        m.draft = Draft {}
+        warning(mut m,if msg == "device expired" { "O acesso deste aparelho venceu. Use um novo código." }
+            else { "Este aparelho precisa ser pareado." })
+        return
+    }
+    if r.kind == "list" || r.kind == "read" {
+        if s.status == 409 && r.kind == "read" {
+            m.read_at = m.now + 2500
+            m.list_at = 0
+            m.feed.ready = false
+            m.feed.expected = ""
+            list_rooms(mut m)
+        } else {
+            m.online = false
+            m.boot = false
+            m.list_at = m.now + 4500
+            m.read_at = m.now + 4500
+        }
+    }
+    if r.kind == "write" {
+        if m.review.launching { m.review=ReviewPlan {} }
+        m.quick_pending = ""
+        m.read_at = 0
+        m.list_at = 0
+        if s.status == 0 { warning(mut m,"A conexão caiu. Confira a conversa antes de enviar de novo."); return }
+    }
+    if r.kind == "tree" || r.kind == "doc" { m.panel = "" }
+    if msg != "" { warning(mut m,cut(msg,280)); return }
+    warning(mut m, "Sem resposta do computador. Verifique a conexão.")
+}

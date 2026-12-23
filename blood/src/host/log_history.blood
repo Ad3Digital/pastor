@@ -1,0 +1,293 @@
+namespace pastor
+
+const LOG_UNAVAILABLE: str = "Não foi possível confirmar o histórico desta sessão."
+const LOG_BAD_CURSOR: str = "Página indisponível. Atualize a conversa."
+const LOG_PAGE_MAX: u64 = 512
+const LOG_PAGE_BYTES: u64 = 1_048_576
+const LOG_TAIL: u64 = 131_072
+
+fn log_public_line(s: str, lower: str) -> bool {
+    if s != redact(s) { return false }
+    for private in ["http://", "https://", "@", "/home/", "/users/", "/mnt/", "credencial", "api key", "segredo", "cookie:", "cookie=", "passphrase", "auth:",
+                    "chave de api", "token ", "-----begin", "password", "senha", "bearer ", "api_key", "token=", "secret", "sk-"] {
+        if lower.contains(private) { return false }
+    }
+    for ch in s.chars() {
+        if ch < 32 || (ch >= 127 && ch < 160) || (ch >= 0x202a && ch <= 0x202e) || (ch >= 0x2066 && ch <= 0x2069) { return false }
+    }
+    true
+}
+
+priv fn log_subject(body: str, explicit: bool) -> str {
+    let first = body.find("\n") ?? body.len()
+    if first > 4096 { return "" }
+    let s = clean(body[..first]).trim()
+    if s == "" || s.starts_with("<") || s.starts_with("/") || s.starts_with("# AGENTS.md") ||
+       s == "[Imagem anexada]" || (!explicit && s.len() < 9) { return "" }
+    let lower = std.text.lower(s)
+    if !log_public_line(s,lower) { return "" }
+    if explicit { return cut(s, 120) }
+    for short in ["pode seguir", "pode continuar", "pode implementar", "faz isso aí", "segue daí", "beleza então",
+                  "ok obrigado", "ok obrigada", "continue please", "go ahead please", "looks good"] {
+        if lower == short || lower == "${short}." || lower == "${short}!" { return "" }
+    }
+    for prefix in ["eu quero que você ", "eu queria que ", "tu consegue ", "você pode ", "por favor, ", "por favor ", "can you ", "could you ", "please "] {
+        if lower.starts_with(prefix) && s.len() > prefix.len() + 8 && s.is_char_boundary(prefix.len()) {
+            return cut(s[prefix.len()..].clone(), 76)
+        }
+    }
+    cut(s, 76)
+}
+
+priv fn log_topic(f: LogFrame) -> str {
+    let title = log_subject(f.meter.title, true)
+    if title != "" { return title }
+    let i = f.journal.events.len()
+    while i > 0 {
+        i -= 1
+        if f.journal.events[i].role == "user" && f.journal.events[i].tool == "" {
+            let subject = log_subject(f.journal.events[i].text, false)
+            if subject != "" { return subject }
+        }
+    }
+    ""
+}
+
+fn log_end(f: LogFrame, before: u64) -> u64 {
+    let end = f.marks.len()
+    if before != 0 {
+        while end > 0 && f.marks[end - 1] >= before { end -= 1 }
+    }
+    end
+}
+
+priv fn log_page(f: LogFrame, before: u64, count: u64) -> History {
+    if f.mismatch { return History { notice: LOG_UNAVAILABLE } }
+    let h = History { truncated: f.clipped || f.journal.truncated }
+    if before == 0 {
+        h.usage = f.meter.usage.clone()
+        h.topic = log_topic(f)
+    }
+    if count == 0 { return h }
+    let end = log_end(f, before)
+    let start = end
+    let size = 0u64
+    while start > 0 && end - start < count {
+        let e = f.journal.events[start - 1]
+        let weight = std.num.min(e.text.len(), 262_144u64) + std.num.min(e.result.len(), 32_768u64)
+        if size + weight > LOG_PAGE_BYTES { break }
+        size += weight
+        start -= 1
+    }
+    for i in start..end {
+        let e = f.journal.events[i]
+        let body = redact(e.text)
+        let answer = redact(e.result)
+        if body.len() > 262_144 || answer.len() > 32_768 { h.truncated = true }
+        h.events.push(Event {
+            role: e.role.clone(), status: e.status.clone(), ts: cut(redact(clean(e.ts)), 64)
+            tool: cut(redact(e.tool), 128), id: cut(redact(clean(e.id)), 256)
+            text: cut(body, 262_144), result: cut(answer, 32_768)
+        })
+    }
+    if start < end && (start > 0 || f.earlier) {
+        h.more = true
+        h.offset = f.marks[start]
+    }
+    if h.events.is_empty() && f.journal.invalid != 0 { h.notice = "Ainda não há mensagens completas no histórico." }
+    h
+}
+
+fn log_bytes(file: std.os.Fd, start: u64, end: u64) -> std.bytes.Bytes needs { std.sys.Fs } {
+    let bytes = std.bytes.Bytes.new()
+    if start >= end || end - start > LIMIT * 2 { return bytes }
+    while bytes.len() < end - start {
+        let at = start + bytes.len()
+        if (std.sys.Fs.read_at(file, at, end - at, mut bytes) ?? 0) == 0 { return std.bytes.Bytes.new() }
+    }
+    move bytes
+}
+
+fn log_first_block(file: std.os.Fd, size: u64) -> std.bytes.Bytes needs { std.sys.Fs } {
+    // A Codex header can contain an entire tool catalogue. Read only until
+    // the first line ends and enforce the same per-line cap as the body.
+    let data = std.bytes.Bytes.new()
+    let end = std.num.min(size, LIMIT)
+    while data.len() < end {
+        let start = data.len()
+        let amount = std.num.min(65_536u64, end - start)
+        if (std.sys.Fs.read_at(file, start, amount, mut data) ?? 0) == 0 { return std.bytes.Bytes.new() }
+        if std.bytes.find_byte(data.view_of(), start, data.len(), 10) != data.len() { break }
+    }
+    move data
+}
+
+fn log_header(file: std.os.Fd, size: u64, p: Pane) -> bool needs { std.sys.Fs } {
+    if p.agent != "codex" && p.agent != "pi" && p.agent != "omp" { return true }
+    let data = log_first_block(file, size)
+    let bytes = data.view_of()
+    let stop = std.bytes.find_byte(bytes, 0, bytes.len(), 10)
+    let root = std.json.Cursor.new(bytes[..stop])
+    if !log_valid(root) { return false }
+    if p.agent == "codex" {
+        let .Ok(payload) = try root.field("payload") else { return false }
+        return val(root, "type") == "session_meta" && std.text.lower(val(payload, "id")) == std.text.lower(p.session)
+    }
+    let id = val(root, "id")
+    if val(root, "type") != "session" || !log_uuid(id) { return false }
+    if p.session.starts_with("/") { return p.session.ends_with("_${id}.jsonl") }
+    std.text.lower(id) == std.text.lower(p.session)
+}
+
+// Pi retains abandoned branches in the same file. Select the current leaf's
+// ancestors in reverse, then feed the selected records to the tool reducer.
+priv fn log_pi_scan(p: Pane, bytes: [u8], start: u64, eof: bool, metadata: bool) -> LogFrame {
+    let frame = LogFrame { metadata, earlier: start > 0 }
+    let rows: Vec<(u64, u64)> = []
+    let wanted = ""
+    let end = if eof { bytes.len() } else { std.bytes.rfind_byte(bytes, 10) ?? 0 }
+    while end > 0 {
+        let pos = std.bytes.rfind_byte(bytes[..end], 10)
+        if start > 0 && pos.is_none() { break }
+        let begin = if pos is .Some(i) { i + 1 } else { 0u64 }
+        let stop = end
+        end = pos ?? 0
+        if begin == stop { continue }
+        let root = std.json.Cursor.new(bytes[begin..stop])
+        if !log_valid(root) { frame.journal.invalid += 1; continue }
+        if val(root, "type") == "session" { break }
+        let id = val(root, "id")
+        if wanted != "" && wanted != id { continue }
+        rows.push((begin, stop))
+        if rows.len() == MAX_EVENTS { frame.clipped = true; break }
+        if id != "" && (try root.field("parentId")).is_ok() {
+            wanted = val(root, "parentId")
+            if wanted == "" { frame.earlier = false; break }
+        }
+    }
+    while (try rows.pop()) is .Ok(range) {
+        let (begin, stop) = range
+        if (try std.text.from_utf8_slice(bytes[begin..stop])) is .Ok(line) {
+            log_row(mut frame, p, line, start + begin)
+        }
+    }
+    move frame
+}
+
+priv fn log_scan(p: Pane, bytes: [u8], start: u64, eof: bool, metadata: bool) -> LogFrame {
+    if p.agent == "pi" || p.agent == "omp" { return log_pi_scan(p, bytes, start, eof, metadata) }
+    let f = LogFrame { metadata, earlier: start > 0 }
+    let i = if start == 0 { 0u64 } else { std.bytes.find_byte(bytes, 0, bytes.len(), 10) + 1 }
+    while i < bytes.len() && !f.journal.truncated && !f.mismatch {
+        let stop = std.bytes.find_byte(bytes, i, bytes.len(), 10)
+        if stop == bytes.len() && !eof { break }
+        if stop - i > LIMIT { f.clipped = true }
+        else if (try std.text.from_utf8_slice(bytes[i..stop])) is .Ok(line) { log_row(mut f, p, line, start + i) }
+        else { f.journal.invalid += 1 }
+        i = stop + 1
+    }
+    move f
+}
+
+priv fn log_file(path: str, p: Pane, before: u64, count: u64) -> LogFrame needs { std.sys.Fs } {
+    let .Ok(fd) = try std.sys.Fs.open(path, .ReadNonBlockNoFollow) else { return LogFrame {mismatch: true} }
+    defer std.sys.Fs.close_quiet(move fd)
+    let .Ok(meta) = try std.sys.Fs.stat_fd(fd) else { return LogFrame {mismatch: true} }
+    if !(meta.kind is .File) || meta.len > LOG_MAX_POS || !tree_named(fd.borrow().raw_fd(), path) { return LogFrame {mismatch: true} }
+    if meta.len == 0 { return LogFrame {} }
+    if !log_header(fd, meta.len, p) { return LogFrame {mismatch: true} }
+    let anchor = if before == 0 { meta.len } else { (before - 1) / LOG_STRIDE }
+    if anchor > meta.len { return LogFrame {mismatch: true} }
+    let width = LOG_TAIL
+    let cap = if count == 0 { 524_288u64 } else { LIMIT }
+    loop {
+        let start = if anchor > width { anchor - width } else { 0u64 }
+        // Include bounded lookahead for a tool result after the page boundary.
+        let end = std.num.min(anchor + width, meta.len)
+        let bytes = log_bytes(fd, start, end)
+        if bytes.len() != end - start { return LogFrame {mismatch: true} }
+        let frame = log_scan(p, bytes.view_of(), start, end == meta.len, count == 0)
+        let enough = if count == 0 { !frame.journal.events.is_empty() || frame.meter.title != "" }
+                     else { log_end(frame, before) > count }
+        let complete = before == 0 || ((before - 1) % LOG_STRIDE == 0) || frame.marks.contains(before)
+        if frame.mismatch || frame.journal.truncated || width >= cap || ((enough || start == 0) && complete) {
+            if !complete || (start > 0 && !enough) { frame.clipped = true }
+            return frame
+        }
+        width *= 2
+    }
+}
+
+// The index is shared. Match the exact id and read only thread_name, never
+// the first-prompt preview (title). A user can rename an older conversation.
+priv fn log_codex_name(file: std.os.Fd, size: u64, id: str) -> str needs { std.sys.Fs } {
+    let start = if size > 524_288 { size - 524_288 } else { 0u64 }
+    let data = log_bytes(file, start, size)
+    let bytes = data.view_of()
+    let end = bytes.len()
+    while end > 0 {
+        let pos = std.bytes.rfind_byte(bytes[..end], 10)
+        if start > 0 && pos.is_none() { break }
+        let begin = if pos is .Some(i) { i + 1 } else { 0u64 }
+        let item = std.json.Cursor.new(bytes[begin..end])
+        if val(item, "id") == id && log_valid(item) { return log_text(item, "thread_name") }
+        end = pos ?? 0
+    }
+    ""
+}
+
+priv fn log_extra(mut r: LogReading, p: Pane, journal: str, now: u64) needs { std.sys.Env, std.sys.Fs } {
+    let agy_log = log_agy(p.agent)
+    if !agy_log && p.agent != "codex" && (p.agent != "opencode" || r.provider == "" || r.model_id == "" || r.usage.tokens == 0) { return }
+    let path = log_aux(p.agent, journal)
+    if !log_regular(path) { return }
+    let .Ok(fd) = try std.sys.Fs.open(path, .ReadNonBlockNoFollow) else { return }
+    defer std.sys.Fs.close_quiet(move fd)
+    let .Ok(m) = try std.sys.Fs.stat_fd(fd) else { return }
+    let cap = if agy_log { 65_536u64 } else { 12_582_912u64 }
+    if !(m.kind is .File) || m.modified.ns <= 0 || !tree_named(fd.borrow().raw_fd(), path) { return }
+    if p.agent == "codex" {
+        r.title = log_codex_name(fd, m.len, std.text.lower(p.session))
+        return
+    }
+    if m.len > cap { return }
+    let at = m.modified.ns.to_u64() / 1_000_000
+    if at > now + 60_000 || (agy_log && now > at + 86_400_000) { return }
+    let data = log_bytes(fd, 0, m.len)
+    let root = std.json.Cursor.new(data.view_of())
+    if !log_valid(root) { return }
+    if agy_log {
+        log_gravity(mut r.usage, root, p.session, at)
+    } else {
+        let .Ok(total) = try {
+            root.field(r.provider)?.field("models")?.field(r.model_id)?.field("limit")?.field("context")?.as_u64()?
+        } else { return }
+        let used = r.usage.tokens
+        let sampled = r.usage.sampled
+        if total >= used { log_window(mut r.usage, used, total, sampled, true) }
+    }
+}
+
+// count == 0 is a single bounded metadata probe for the session list.
+fn load_history(p: Pane, before: u64, count: u64) -> History
+    needs { std.sys.Env, std.sys.Fs, std.sys.Clock, HcSqlite, LogSqlite } {
+    if before > LOG_SAFE_INT || (before != 0 && before % LOG_STRIDE == 0) { return History {notice: LOG_BAD_CURSOR} }
+    let path = log_path(p)
+    if path == "" { return History {notice: LOG_UNAVAILABLE} }
+    let take = std.num.min(count, LOG_PAGE_MAX)
+    let f = if log_sql(p.agent) { log_database(path, p, before, take) } else { log_file(path, p, before, take) }
+    if before == 0 && !f.mismatch {
+        let now = wall_ms()
+        log_extra(mut f.meter, p, path, now)
+        log_expire(mut f.meter.usage, now)
+    }
+    log_page(f, before, take)
+}
+
+fn log_summary(p: Pane) -> Usage needs { std.sys.Env, std.sys.Fs, std.sys.Clock, HcSqlite, LogSqlite } {
+    load_history(p, 0, 0).usage
+}
+
+fn log_title(p: Pane) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Clock, HcSqlite, LogSqlite } {
+    load_history(p, 0, 0).topic
+}

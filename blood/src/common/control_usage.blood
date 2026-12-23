@@ -1,0 +1,131 @@
+/// These counters are read only from a verified prompt footer. A chat message
+/// can quote every label. Context is used, allowances are remaining, timestamps
+/// are Unix milliseconds. Zero remaining and unknown (-1) are distinct.
+namespace pastor
+
+priv fn ctl_reset(raw: str, now: u64, limit: u64) -> u64 {
+    if now == 0 || !raw.starts_with("(") || !raw.ends_with(")") { return 0 }
+    let span = raw[1..raw.len()-1].clone()
+    if span.starts_with("reset ") { span = span[6..].clone() }
+    let start = 0u64
+    let total = 0u64
+    let count = 0u64
+    let previous = 100_000u64
+    for i in 0..span.len() {
+        let b = span.byte(i)
+        if std.text.is_ascii_digit(b) { continue }
+        let unit: u64 = match b {
+            100 => 86400
+            104 => 3600
+            109 => 60
+            115 => 1
+            _ => return 0
+        }
+        if i == start || i-start > 3 || unit >= previous || count == 3 { return 0 }
+        let value = std.num.parse_u64(span[start..i]) ?? 0
+        total += value * unit * 1000
+        previous = unit
+        count += 1
+        start = i+1
+    }
+    if start != span.len() || total == 0 || total > limit || now > std.u64.MAX-total { return 0 }
+    now+total
+}
+
+priv fn ctl_percent(text: str, decimal: bool) -> f64 {
+    if text.len() < 2 || text.len() > 6 || !text.ends_with("%") { return -1.0 }
+    let value = text[0..text.len()-1].clone().replace(",", ".")
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if !std.text.is_ascii_digit(c) && !(decimal && i > 0 && i+2 == value.len() && c == 46) { return -1.0 }
+    }
+    let n = std.num.parse_f64(value) ?? -1.0
+    if n >= 0.0 && n <= 100.0 { n } else { -1.0 }
+}
+
+priv fn ctl_model_label(mut out: Usage, label: str) {
+    let text = label.trim()
+    if text == "" || text.len() > 160 || text.contains("/") || text.contains("\\") || text.contains("%") { return }
+    let parts = std.text.split_whitespace(text)
+    if parts.is_empty() { return }
+    let last = std.text.ascii_lower_str(parts[parts.len()-1]).replace("(","").replace(")","")
+    if parts.len() > 1 && (last == "low" || last == "medium" || last == "high" || last == "xhigh" ||
+       last == "max" || last == "minimal" || last == "none") {
+        out.effort = last
+        out.model = std.text.join(parts.slice(0,parts.len()-1), " ")
+    } else { out.model = text }
+}
+
+priv fn ctl_codex_meter(footer: str) -> Usage {
+    let out = Usage {}
+    let parts = footer.split(" · ")
+    if parts.is_empty() { return out }
+    ctl_model_label(mut out,parts[0])
+    for part in parts {
+        let fields = std.text.split_whitespace(part)
+        if fields.len() != 3 || (fields[2] != "left" && fields[2] != "used") { continue }
+        let value = ctl_percent(fields[1],false)
+        if value < 0.0 { continue }
+        let left = if fields[2] == "left" { value } else { 100.0-value }
+        if fields[0] == "Context" { out.percent = 100.0-left }
+        if fields[0] == "5h" { out.five = left.to_i64() }
+        if fields[0] == "weekly" { out.weekly = left.to_i64() }
+    }
+    if out.percent < 0.0 { out.five = -1; out.weekly = -1 }
+    out
+}
+
+priv fn ctl_ag_meter(footer: str, now: u64) -> Usage {
+    let out = Usage {}
+    let parts = ctl_words(footer).split(" | ")
+    if parts.len() < 2 {
+        let text = footer.split("for shortcuts")
+        if text.len() == 2 { ctl_model_label(mut out,text[1].replace(" · "," ")) }
+        return out
+    }
+    ctl_model_label(mut out,parts[0])
+    for part in parts {
+        let fields = std.text.split_whitespace(part)
+        if fields.len() < 2 { continue }
+        if fields[0] == "ctx" && fields.len() == 2 { out.percent = ctl_percent(fields[1],true); continue }
+        if fields[1] == "tok/s" && fields.len() == 2 && fields[0].len() <= 12 {
+            let speed = std.num.parse_f64(fields[0].replace(",",".")) ?? 0.0
+            if speed > 0.0 && speed < 10_000.0 { out.speed = speed }
+            continue
+        }
+        if fields.len() < 3 || fields[2] != "livre" { continue }
+        let left = ctl_percent(fields[1],false)
+        if left < 0.0 { continue }
+        let reset = std.text.join(fields.slice(3,fields.len())," ")
+        if fields[0] == "5h" {
+            out.five = left.to_i64()
+            out.reset_five = ctl_reset(reset,now,18_000_000)
+        }
+        if fields[0] == "semana" || fields[0] == "sem" {
+            out.weekly = left.to_i64()
+            out.reset_week = ctl_reset(reset,now,604_800_000)
+        }
+    }
+    if out.percent < 0.0 { return Usage {} }
+    out
+}
+
+pub fn grid_usage_at(agent: str, grid: str, now: u64) -> Usage {
+    let family = control_family(agent)
+    let prompt = ctl_prompt(family,ctl_rows(grid),grid)
+    if !prompt.ready { return Usage {} }
+    let out = match family {
+        "codex" => ctl_codex_meter(prompt.footer)
+        "agy" => ctl_ag_meter(prompt.footer,now)
+        "opencode" => Usage { model:prompt.model.clone(), effort:prompt.effort.clone() }
+        _ => return Usage {}
+    }
+    out.model = redact(out.model)
+    out.effort = redact(out.effort)
+    if out.percent >= 0.0 || out.model != "" { out.sampled = now }
+    out
+}
+
+pub fn grid_usage(agent: str, grid: str) -> Usage {
+    grid_usage_at(agent,grid,0)
+}

@@ -1,0 +1,139 @@
+namespace pastor
+
+test "rich HTML escapes text, attribute delimiters and control bytes" {
+    assert(html("<img alt=\"a'b & b\" />") == "&lt;img alt=&quot;a&#39;b &amp; b&quot; /&gt;")
+    assert(html("&amp; &#60;") == "&amp;amp; &amp;#60;")
+    assert(html("Olá 🌱\t中\x00a\nc\x1b") == "Olá 🌱\t中�a\nc�")
+    assert(html("") == "")
+}
+
+test "rich code preserves source and highlights tokens without accepting markup" {
+    let raw = "pub fn demo(x: u64) {\n    let t = \"<script>💡</script>\"\n    return call(3.14e-2) // café\n}\n"
+    let code = rich_code(raw,"blood")
+    assert(code.contains("<span class=\"tok-key\">pub</span>"))
+    assert(code.contains("<span class=\"tok-type\">u64</span>"))
+    assert(code.contains("<span class=\"tok-call\">call</span>"))
+    assert(code.contains("<span class=\"tok-num\">3.14e-2</span>"))
+    assert(code.contains("<span class=\"tok-comment\">// café</span>"))
+    assert(!code.contains("<script>") && code.contains("&lt;script&gt;💡&lt;/script&gt;"))
+    let clean = code.replace("</span>","")
+    for token in ["key","str","type","call","num","comment"] {
+        clean = clean.replace("<span class=\"tok-$token\">","")
+    }
+    assert(clean == html(raw))
+    assert(rich_code("foo <bar>", "txt") == "foo &lt;bar&gt;")
+    assert(rich_code("# h\nx = 42", "py").contains("tok-comment"))
+    assert(rich_code("{\"a\": \"b\"}","json").contains("tok-key"))
+    assert(rich_code("/* aberto 😅", "c").contains("aberto 😅"))
+    assert(rich_code("x = 'é\\📁'", "py").contains("é\\📁"))
+}
+
+test "rich diff keeps blank lines and distinguishes added and removed content" {
+    let raw = "--- a/demo\n+++ b/demo\n@@ -1 +1 @@\n-old\n+<new>\n\n context\n"
+    let code = rich_code(raw,"diff")
+    assert(code.contains("tok-meta\">+++ b/demo"))
+    assert(code.contains("tok-del\">-old"))
+    assert(code.contains("tok-add\">+&lt;new&gt;"))
+    assert(code.ends_with("\n\n context\n"))
+}
+
+priv fn rich_sample(s: str) -> str {
+    let result = ""
+    rich_inline(mut result,s)
+    result
+}
+
+test "rich inline keeps code literal, protects identifiers and closes nested emphasis" {
+    assert(rich_sample("**Olá *mundo* 🌎**") == "<strong>Olá <em>mundo</em> 🌎</strong>")
+    assert(rich_sample("___teste___") == "<strong><em>teste</em></strong>")
+    assert(rich_sample("foo_bar_baz ~~risco~~") == "foo_bar_baz <del>risco</del>")
+    assert(rich_sample("\x60a < b && c * d\x60") == "<code>a &lt; b &amp;&amp; c * d</code>")
+    assert(rich_sample("\\*literal\\* e **aberto") == "*literal* e **aberto")
+    assert(rich_sample("🦊 **中** 🌱") == "🦊 <strong>中</strong> 🌱")
+}
+
+test "rich links expose the destination and reject active content and disguised hosts" {
+    let text = rich_sample("Veja [o exemplo](https://example.org:8443/a(b)?x=1&y=2).")
+    assert(text.contains("rel=\"noopener noreferrer\""))
+    assert(text.contains("href=\"https://example.org:8443/a(b)?x=1&amp;y=2\""))
+    assert(text.contains("<bdi>example.org:8443</bdi>") && text.ends_with("</a>."))
+    assert(rich_sample("<http://example.org/>").contains("<a "))
+    assert(rich_sample("Veja https://example.org.").ends_with("</a>."))
+    for raw in ["[x](javascript:alert(1))","[x](data:text/html,hi)","[x](//example.org)",
+        "[x](https://example.org@other.invalid/)","[x](https://example.org\\@other.invalid/)",
+        "[x](https://example.org/\x00test)","[x](https://example.org/\"onclick=\"x)",
+        "![img](https://example.org/a.png)","<img src=x onerror=alert(1)>","<script>alert(1)</script>"] {
+        let safe = rich_sample(raw)
+        assert(!safe.contains("<a ") && !safe.contains("<img") && !safe.contains("<script"))
+    }
+}
+
+test "rich messages emit semantic lists, headings, quotes and paragraphs" {
+    let s = "# Título\n\ntexto  com espaços\nsegunda linha\n\n- um\n- **dois**\n  extra\n\n3. terceiro\n4. quarto\n\n> opinião\n> outra\n\n---"
+    assert(rich_text(s) == "<h1>Título</h1><p>texto  com espaços\nsegunda linha</p><ul><li>um</li><li><strong>dois</strong>\n  extra</li></ul><ol start=\"3\"><li>terceiro</li><li>quarto</li></ol><blockquote>opinião\noutra</blockquote><hr>")
+    assert(rich_text("A\r\nB\r\n\r\nC") == "<p>A\nB</p><p>C</p>")
+    assert(rich_text("### Três") == "<h3>Três</h3>")
+    assert(rich_text("##sem espaço") == "<p>##sem espaço</p>")
+    assert(rich_text("     texto  ") == "<p>     texto  </p>")
+    assert(rich_text("\t \n  ") == "<p>\t \n  </p>")
+    assert(rich_text(std.text.repeat("a\r\n",2500)).starts_with("<p>a\na\n"))
+}
+
+test "rich tables require matching separators and preserve literal pipes" {
+    let table = rich_text("| A | B |\n| :--- | ---: |\n| \x60a|b\x60 | **ok** |\n| A\\|B | <img> |\n\nfim")
+    assert(table.starts_with("<div class=\"rich-table\"><table><thead><tr><th scope=\"col\">A</th>"))
+    assert(table.contains("<td><code>a|b</code></td><td><strong>ok</strong></td>"))
+    assert(table.contains("<td>A|B</td><td>&lt;img&gt;</td>"))
+    assert(table.ends_with("</tbody></table></div><p>fim</p>"))
+    assert(!rich_text("a | b\n1 | 2").contains("<table>"))
+    assert(!rich_text("| A | B |\n| --- |").contains("<table>"))
+}
+
+test "rich fences escape code and never interpolate attributes from the language" {
+    let raw = "\x60\x60\x60js\"<img onerror=alert(1)>\nlet s = \"<script>\";\n\x60\x60\x60\nfim"
+    let doc = rich_text(raw)
+    assert(doc.starts_with("<pre><code>") && doc.contains("tok-key"))
+    assert(!doc.contains("<img") && !doc.contains("<script>") && !doc.contains("onerror"))
+    assert(doc.ends_with("\n</code></pre><p>fim</p>"))
+    assert(rich_text("~~~txt\n**texto**\n~~~") == "<pre><code>**texto**\n</code></pre>")
+    assert(rich_text("~~~txt\nnão fechado") == "<pre><code>não fechado</code></pre>")
+    assert(rich_text("<svg onload='x'>").contains("&lt;svg onload=&#39;x&#39;&gt;"))
+}
+
+test "rich long and malformed messages stay bounded without dropping source" {
+    let large = std.text.repeat("<ação> 🌻 **x**\n",12_000)
+    assert(rich_text(large) == "<p>${html(large)}</p>")
+    assert(rich_code(large,"js") == html(large))
+    let dense = std.text.repeat("0,",48_000)
+    let raw = rich_code(dense,"js")
+    assert(raw.replace("<span class=\"tok-num\">","").replace("</span>","") == dense)
+    assert(raw.len() < 250_000)
+    let brackets = std.text.repeat("[",120_000)
+    assert(rich_text(brackets) == "<p>$brackets</p>")
+    let line = std.text.repeat("[x](javascript:alert(0))**🦊**",2200)
+    let doc = rich_text(line)
+    assert(!doc.contains("href=") && doc.ends_with("<strong>🦊</strong></p>"))
+    let breaks = std.text.repeat("\n",5000)
+    assert(rich_text(breaks) == "<p>$breaks</p>")
+}
+
+test "rich fragmented Unicode and malicious inputs have no active HTML" {
+    let sample = "Á🇧🇷 **🌱** > 中 [📘](https://example.org/a?q=ú) \x60a'\\🙂\x60\n|x|y|\n|---|---|\n|漢|🫖|\n~~~~json\n{\"🦊\": \"'\"}\n~~~~\n<img src=x onerror='bad'>"
+    for i in 0..=sample.len() {
+        if !sample.is_char_boundary(i) { continue }
+        let left = sample[0..i]
+        let right = sample[i..]
+        assert(!rich_text(left).contains("<img"))
+        assert(!rich_text(right).contains("<img"))
+        assert(!rich_code(left,"js").contains("<img"))
+        assert(!rich_code(right,"diff").contains("<img"))
+    }
+    for s in ["[x](https://%65xample.org)", "[x](https:////example.org)", "[x](http://@example.org)",
+        "[x](https://example.org/\u{202e}gpj)", "[x](https://example.org/ javascript:do())",
+        "<a href=\"javascript:alert(1)\">👋</a>","<style>body{display:none}</style>",
+        "<iframe src='data:text/html,xy'>", "<svg><script>1</script></svg>", "![logo](https://example.org/pixel)"] {
+        let safe = rich_text(s)
+        assert(!safe.contains("<a ") && !safe.contains("<img") && !safe.contains("<script") &&
+           !safe.contains("<svg") && !safe.contains("<style") && !safe.contains("<iframe"))
+    }
+}

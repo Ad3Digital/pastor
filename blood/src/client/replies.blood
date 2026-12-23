@@ -1,0 +1,414 @@
+namespace pastor
+
+fn forget_reads(mut m: Model) {
+    m.scan.active=false
+    let i = m.pending.len()
+    while i > 0 {
+        i -= 1
+        let k = m.pending[i].kind
+        if k == "read" || k == "older" || k == "tree" || k == "doc" {
+            if (try m.pending.swap_remove(i)).is_err() { return }
+        }
+    }
+}
+
+fn set_channel(mut m: Model, ch: Channel) {
+    if m.key == ch.key && m.id == ch.id { return }
+    hang_up(mut m)
+    forget_reads(mut m)
+    m.highlight=""
+    m.pages = PageTrail {}
+    m.history = History {}
+    m.expanded_tools.clear()
+    m.feed = Feed {}
+    m.work = Activity {}
+    m.open_tool = ""
+    m.opening_until = 0
+    m.id = ch.id.clone()
+    m.key = ch.key.clone()
+    m.error = ""
+    m.search = ""
+    m.tab_query = ""
+    m.picker_query = ""
+    m.filter = "all"
+    m.terminal = ch.agent == "shell"
+    m.folder = ""
+    m.files = TreePage {path:""}
+    m.doc = Document {path:"",text:""}
+    m.changes = false
+    m.quick_pending = ""
+    m.panel = ""
+    m.read_at = 0
+    m.keep_latest = true
+    request_draft(mut m)
+    review_enter(mut m,ch)
+}
+
+fn room(mut m: Model, id: str, show: bool) -> bool {
+    let list = m.inbox.channels
+    for i in 0..list.len() {
+        if list[i].id == id {
+            let chosen = list[i].clone()
+            set_channel(mut m, chosen)
+            if show {
+                m.screen = "chat"
+                if m.panel!="review_draft" { m.panel = "" }
+                m.query = ""
+                m.waiting = false
+                m.dirty = true
+                push(mut m, Effect {kind:"navigate", path:"/pane/$id"})
+                read_feed(mut m,false)
+            }
+            return true
+        }
+    }
+    false
+}
+
+fn home_screen(mut m: Model, page: str) {
+    hang_up(mut m)
+    forget_reads(mut m)
+    m.review=ReviewPlan {}
+    m.opening_until = 0
+    m.screen = page.clone()
+    m.panel = ""
+    m.previous = ""
+    m.error = ""
+    m.search = ""
+    m.terminal = false
+    m.feed = Feed {}
+    m.work = Activity {}
+    m.highlight=""
+    m.pages = PageTrail {}
+    m.history = History {}
+    m.expanded_tools.clear()
+    m.draft = Draft {}
+    m.key = ""
+    m.id = ""
+    m.quick_pending = ""
+    m.alias = ""
+    m.dirty = true
+    m.list_at = 0
+    push(mut m, Effect {kind:"navigate", path:"/"})
+}
+
+fn visit(mut m: Model, url: str) {
+    if !m.connected { m.route = url.clone(); return }
+    if locked(m) {
+        let path = if m.screen=="chat" { "/pane/${m.id}" } else { "/" }
+        push(mut m,Effect {kind:"navigate",path,name:"replace"})
+        return
+    }
+    m.route = ""
+    if url.starts_with("/pane/") {
+        let parts = url[6..].clone().split("?")
+        if room(mut m,parts[0],true) { return }
+        toast(mut m,"Esta conversa não está na lista.")
+    }
+    home_screen(mut m,"inbox")
+    if url=="/settings" { m.panel="settings" }
+    if url=="/new" { open_new(mut m,false) }
+}
+
+fn accept_inbox(mut m: Model, raw: str) {
+    let .Ok(list) = try std.json.decode<Inbox>(raw) else {
+        m.boot = false
+        warning(mut m,"A lista recebida não é compatível com esta versão.")
+        return
+    }
+    let changed = !m.connected || m.boot || m.inbox.writable != list.writable ||
+        std.json.encode(list.channels) != std.json.encode(m.inbox.channels) || m.inbox.device != list.device
+        || std.json.encode(m.inbox.directory) != std.json.encode(list.directory) || m.inbox.station != list.station
+        || std.json.encode(m.inbox.launchers) != std.json.encode(list.launchers)
+    m.connected = true
+    m.boot = false
+    m.pairing = false
+    m.inbox = move list
+    import_names(mut m)
+    if m.build == "" { m.build = m.inbox.build.clone() }
+    if changed { m.dirty = true }
+    if m.route != "" {
+        let url = m.route.clone()
+        m.route = ""
+        if url.starts_with("/pane/") {
+            let pieces = url[6..].clone().split("?")
+            if !room(mut m,pieces[0],true) { toast(mut m,"Essa conversa já foi encerrada.") }
+        } else if url == "/settings" { m.panel = "settings" }
+        else if url == "/new" { open_new(mut m,false) }
+        return
+    }
+    if m.id == "" { return }
+    let .Some(ch) = current(m) else {
+        if locked(m) { return }
+        home_screen(mut m,"inbox")
+        toast(mut m,"A conversa foi encerrada.")
+        return
+    }
+    if ch.key == m.key && m.opening_until > m.now {
+        // HC still reports the empty pane. Ask again after its snapshot cache
+        // expires. Do not reload the old journal or resubmit the message.
+        m.list_at = m.now + 520
+    }
+    if ch.key != m.key {
+        if locked(m) { return }
+        let open = m.screen == "chat"
+        set_channel(mut m,ch)
+        if open { read_feed(mut m,false) }
+        m.dirty = true
+    }
+}
+
+fn same_event(a: Event, b: Event) -> bool {
+    a.role == b.role && a.ts == b.ts && a.id == b.id && a.text == b.text && a.tool == b.tool
+}
+
+/// Retain previously fetched older pages when the live page advances. A missing
+/// overlap means a new transcript, never concatenate unrelated conversations.
+fn accept_history(mut m: Model, move batch: History) {
+    if reading_past(m) { return }
+    let combined = m.pages.inner!=0
+    m.pages.inner=0
+    let n = m.history.events.len()
+    let k = batch.events.len()
+    if combined && n>0 && k>0 {
+        let start = if n > 161 { n - 161 } else { 0u64 }
+        let pivot = n
+        for i in start..n {
+            if !same_event(m.history.events[i], batch.events[0]) { continue }
+            let overlap = std.num.min(n-i,k)
+            let matches = for j in 1..overlap {
+                if !same_event(m.history.events[i+j],batch.events[j]) { break false }
+            } else { true }
+            if matches { pivot = i; break }
+        }
+        if pivot < n && pivot+k<=200 && page_weight(m.history)+page_weight(batch)<=2_359_296 {
+            m.pages.inner=batch.offset
+            batch.truncated=batch.truncated || m.history.truncated
+            let events = m.history.events.slice(0,pivot)
+            for e in batch.events { events.push(e.clone()) }
+            batch.events = move events
+            batch.more = m.history.more
+            batch.offset = m.history.offset
+        }
+    }
+    remap_tools(mut m,batch)
+    if m.highlight!="" {
+        let was=std.num.parse_u64(m.highlight) ?? n
+        if was>=n || was>=batch.events.len() || !same_event(m.history.events[was],batch.events[was]) { m.highlight="" }
+    }
+    if m.open_tool!="" {
+        let old=std.num.parse_u64(m.open_tool) ?? n
+        m.open_tool=""
+        if old<n {
+            for i in 0..batch.events.len() {
+                if same_event(m.history.events[old],batch.events[i]) { m.open_tool="$i"; break }
+            }
+        }
+    }
+    if n == 0 { push(mut m,Effect {kind:"scroll",value:"end"}) }
+    else { push(mut m,Effect {kind:"scroll",value:"follow"}) }
+    m.history = move batch
+}
+
+fn accept_feed(mut m: Model, raw: str, page: str) {
+    let .Ok(feed) = try std.json.decode<Feed>(raw) else { warning(mut m,"Não consegui ler a conversa."); return }
+    if feed.key != m.key || feed.id != m.id { return }
+    if page!="" {
+        if feed.history is .Some(prev) { page_arrived(mut m, prev.clone(),page) }
+        else { warning(mut m,"A página não está disponível. Confira a conversa em tempo real.") }
+        m.dirty = true
+        return
+    }
+    let batch = std.mem.replace<Option<History>>(mut feed.history,.None)
+    let changes = feed.expected != m.feed.expected || feed.stamp != m.feed.stamp || feed.requested!=m.feed.requested ||
+        feed.status != m.feed.status || feed.draft_at_host!=m.feed.draft_at_host || feed.ready!=m.feed.ready || feed.notice != m.feed.notice || feed.terminal != m.feed.terminal ||
+        !usage_equal(feed.usage,m.feed.usage) || feed.tabs.len() != m.feed.tabs.len()
+    if feed.status!="working" || m.terminal { m.work=Activity {} }
+    if batch is .Some(data) {
+        if feed.status=="working" && !m.terminal { m.work=active_tool(data) }
+        accept_history(mut m,data.clone())
+        m.dirty = true
+    }
+    if changes {
+        if m.terminal && feed.terminal != m.feed.terminal {
+            push(mut m,Effect {kind:"scroll",value:if m.feed.terminal=="" { "end" } else { "follow" }})
+        }
+        m.dirty = true
+    }
+    let kind = feed.menu.kind
+    if m.panel == "models" && kind == "" { m.panel = ""; m.dirty = true }
+    // Selection is complete when the agent dismisses its menu, or when it
+    // advances to a new screen. A focus move keeps the picker open.
+    if m.quick_pending == "focus" || m.quick_pending == "reset" || m.quick_pending == "query" ||
+        (m.quick_pending == "effort" && m.action.control.effort != "") {
+        if kind == "" || feed.expected != m.action.expected {
+            m.quick_pending = ""
+            m.dirty = true
+        }
+    }
+    if m.panel == "confirm" && (m.action.op == "control" || m.action.op=="send") && m.action.expected != feed.expected {
+        m.panel = ""
+        warning(mut m,"A tela mudou. Confira a solicitação novamente.")
+    }
+    // An already-open desktop picker should not cover the conversation
+    // when entering from the phone. It stays available above the composer.
+    let requested=m.quick_pending!="" || (m.feed.menu.kind!="" && m.action.control.action=="choose" && m.action.expected==m.feed.expected && m.feed.menu.kind!=kind)
+    let alert=kind=="approval" && m.inbox.writable && (m.feed.menu.kind!=kind || m.feed.expected!=feed.expected)
+    if kind!="" && !m.terminal && !locked(m) && (m.panel=="" || m.panel=="quick") && (requested || alert) {
+        m.panel = "models"
+        m.quick_pending = ""
+        m.dirty = true
+    }
+    if feed.tabs.is_empty() && kind != "" && !m.feed.tabs.is_empty() { feed.tabs = m.feed.tabs.clone() }
+    if m.error == "A aba ativa mudou. Confira a conversa antes de continuar." { m.error = ""; m.dirty = true }
+    m.feed = move feed
+}
+
+fn usage_equal(a: Usage, b: Usage) -> bool {
+    a.model == b.model && a.effort == b.effort && a.five == b.five && a.weekly == b.weekly &&
+        a.reset_five/60000 == b.reset_five/60000 && a.reset_week/60000 == b.reset_week/60000 &&
+        a.tokens == b.tokens && a.capacity == b.capacity && a.percent == b.percent &&
+        a.approximate == b.approximate && a.speed == b.speed
+}
+
+fn after_write(mut m: Model, raw: str) {
+    let .Ok(reply) = try std.json.decode<Receipt>(raw) else { warning(mut m,"Confira a conversa antes de continuar."); return }
+    let action = m.action.clone()
+    if action.op == "send" || action.op == "terminal" {
+        if m.key == action.key && m.draft.text == m.sent && m.draft.file == m.sent_file {
+            m.draft = Draft { loaded:true }
+            store_draft(mut m)
+            push(mut m,Effect {kind:"reset",name:"draft"})
+        }
+        if reading_past(m) { m.pages=PageTrail {}; m.history=History {}; m.feed.stamp=""; m.open_tool=""; m.expanded_tools.clear() }
+        m.sent = ""
+        m.sent_file = ""
+        push(mut m,Effect {kind:"scroll",value:"end"})
+    }
+    if action.op == "close" { home_screen(mut m,"inbox") }
+    if action.op == "launch" && reply.id != "" {
+        if m.review.launching {
+            if reply.born==0 || m.review.source!=action.key || m.review.agent!=action.launcher {
+                m.review=ReviewPlan {}
+            } else {
+                m.review.launching=false
+                m.review.target=reply.id.clone()
+                m.review.born=reply.born
+            }
+        }
+        m.route = "/pane/${reply.id}"
+        m.launch_name = ""
+        m.launcher = ""
+        m.profile = ""
+    }
+    if action.op == "control" && action.key == m.key {
+        let op = action.control.action
+        m.quick_pending = ""
+        if op == "reset" || op == "models" || op == "cancel" || op == "choose" { m.picker_query = "" }
+        let adjust = op == "focus" || op == "reset" || op == "query" || (op == "effort" && action.control.effort != "")
+        if op == "models" || op == "status" || op == "usage" || op == "sessions" ||
+            op == "effort" || adjust {
+            m.quick_pending = op.clone()
+            m.since = m.now
+            if adjust { m.panel = "models" }
+        }
+        if op == "choose" || op == "cancel" { m.panel = "" }
+    }
+    if reply.note != "" { toast(mut m,reply.note) }
+    m.list_at = 0
+    m.read_at = m.now + 100
+    let first = action.op=="send" && reply.changed && action.key==m.key && action.id==m.id
+    if first || (action.op == "control" && action.control.action == "clear") {
+        // OpenCode changes the identity of a new or cleared conversation.
+        // Resolve it from the list before reading the journal. Give a slow
+        // first startup a bounded time to publish the new session.
+        m.pages=PageTrail {}
+        m.history=History {}
+        m.expanded_tools.clear()
+        m.feed.stamp=""
+        m.feed.ready = false
+        m.feed.expected = ""
+        if first {
+            m.opening_until = m.now + 3400
+            m.feed.status = "working"
+        }
+        m.read_at = if first { m.opening_until } else { m.now + 850 }
+        m.list_at = m.now + 160
+    } else if action.op == "tab" || action.op == "close" || action.op == "launch" {
+        list_rooms(mut m)
+    } else if m.screen == "chat" {
+        read_feed(mut m,false)
+    }
+}
+
+fn reply(mut m: Model, s: Signal) {
+    let .Some(req) = request_for(mut m,s.id) else { return }
+    let kind = req.kind
+    if kind == "read" || kind == "older" {
+        if kind=="older" { m.scan.active=false }
+        if req.key != m.key || (req.detail == "terminal") != m.terminal || m.screen != "chat" || busy(m,"write") { return }
+    } else if kind == "tree" || kind == "doc" || kind == "upload" {
+        if req.key != m.key { return }
+    }
+    if kind=="hangup" { m.dirty=true; return }
+    if kind=="live" { phone_response(mut m,req,s); return }
+    if kind != "read" && kind != "list" { m.dirty = true }
+    if s.status < 200 || s.status >= 300 {
+        network_error(mut m,req,s)
+        return
+    }
+    if !m.online { m.error = ""; m.online = true; m.dirty = true }
+    if s.build != "" && m.build != "" && m.build != s.build {
+        if m.upgrade != s.build {
+            m.upgrade = s.build.clone()
+            m.upgrade_after = m.now + 4500
+            m.dirty = true
+        }
+    } else if s.build != "" && s.build == m.build && m.upgrade != "" {
+        m.upgrade = ""
+        m.upgrade_after = 0
+        m.dirty = true
+    }
+    if kind == "list" { accept_inbox(mut m,s.value) }
+    else if kind == "read" || kind == "older" { accept_feed(mut m,s.value,if kind == "older" { req.detail.clone() } else { "" }) }
+    else if kind == "write" { after_write(mut m,s.value) }
+    else if kind == "passkey_start" {
+        m.next+=1
+        m.pending.push(Request {id:m.next,kind:"platform_key",detail:req.detail.clone(),ready:m.now})
+        push(mut m,Effect {kind:"credential",name:req.detail.clone(),value:s.value.clone(),id:m.next})
+    } else if kind == "passkey_added" {
+        m.panel = ""
+        toast(mut m,"Chave de acesso cadastrada.")
+    } else if kind == "pair" {
+        let .Ok(login) = try std.json.decode<Enrolled>(s.value) else { warning(mut m,"Código inválido."); return }
+        if login.token == "" { warning(mut m,"Código indisponível."); return }
+        m.token = login.token.clone()
+        m.code = ""
+        m.pairing = false
+        m.boot = true
+        save(mut m,TOKEN,login.token)
+        mark_release_read(mut m)
+        list_rooms(mut m)
+    } else if kind == "upload" {
+        let .Ok(file) = try std.json.decode<Receipt>(s.value) else { warning(mut m,"Falha no anexo."); return }
+        m.draft.file = file.id.clone()
+        m.draft.label = req.detail.clone()
+        m.draft.loaded = true
+        store_draft(mut m)
+        toast(mut m,"Anexo pronto")
+    } else if kind == "tree" {
+        let .Ok(page) = try std.json.decode<TreePage>(s.value) else { warning(mut m,"Pasta indisponível."); return }
+        m.folder = page.path.clone()
+        m.files = move page
+    } else if kind == "doc" {
+        let .Ok(doc) = try std.json.decode<Document>(s.value) else { warning(mut m,"Arquivo indisponível."); return }
+        m.doc = move doc
+        m.document_page = 0
+        m.panel = "document"
+    } else if kind == "devices" {
+        if (try std.json.decode<DeviceList>(s.value)) is .Ok(devices) { m.devices = move devices }
+    } else if kind == "revoke" {
+        if req.detail == m.inbox.device { logout(mut m) }
+        else { m.panel = "devices"; request(mut m,"devices","/api/devices","","") }
+    }
+}

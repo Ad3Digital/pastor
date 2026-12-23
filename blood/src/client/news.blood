@@ -1,0 +1,20 @@
+/// A notice is local to the installed origin. It becomes visible only after
+/// loading the release actually served by that station. There is no outbound
+/// version check, external content or automatic package installation.
+namespace pastor
+
+const READ_RELEASE: str = "pastor-blood:release-seen:v1"
+
+fn mark_release_read(mut m: Model) {
+    m.news=false
+    if m.build!="" { save(mut m,READ_RELEASE,m.build) }
+}
+
+fn release_items() -> Vec<Pick> {
+    [
+        Pick {key:"spaces",title:"Passe uma tarefa",detail:"Escreva no chat e abra o menu de três pontos. Escolha outro agente do projeto. Você confere o rascunho antes de enviar."},
+        Pick {key:"check",title:"Peça uma revisão",detail:"No mesmo menu, envie a última resposta para o rascunho de outro agente. O histórico e as saídas de ferramentas ficam de fora."},
+        Pick {key:"find",title:"Volte ao ponto da conversa",detail:"Na busca, toque em Ver no contexto para ler as mensagens ao redor. Use Buscar nas anteriores para ir mais longe."},
+        Pick {key:"stack",title:"Confira o modelo",detail:"Abra Rápido e toque em Modelos. No primeiro envio de um perfil do OpenCode, compare o modelo pedido com o que está em uso."}
+    ]
+}

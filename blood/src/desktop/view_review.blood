@@ -1,0 +1,33 @@
+namespace pastor
+
+fn desk_review(t: DeskTheme,m: Model,mut v: ui.View<Signal>,width: f32,ch: Channel) {
+    let target=m.panel=="review_draft"
+    let intro=if target { "${harness_name(ch.agent)} · ${channel_name(m,ch)}" } else {
+        transfer_intro(m)
+    }
+    desk_text(mut v,"intro",intro,14.0,t.body,ui.FACE_MEDIUM)
+    let preview=desk_fill(mut v,t.field,12.0)
+    v.col("quote",ui.Box {style:preview,pad:ui.Insets.xy(13.0,12.0)}) {mut v =>
+        desk_text(mut v,"text",m.review.text,14.0,t.body,ui.FACE_REGULAR)
+    }
+    if target {
+        desk_text(mut v,"note",review_waiting(m),13.5,t.soft,ui.FACE_MEDIUM)
+        desk_button(t,mut v,DeskButton {name:"review_insert",text:"Inserir no rascunho",tone:"primary",disabled:!review_can_insert(m)})
+    } else {
+        let count=0u64
+        for p in m.inbox.directory.profiles {
+            if p.role!=m.review.role { continue }
+            let option=Pick {key:p.key.clone(),title:"Nova aba · ${p.title}",detail:"${harness_name(p.agent)} · ${p.model}"}
+            desk_choice(t,mut v,"review_new",option,width,locked(m) || !m.online)
+            count+=1
+        }
+        for item in m.inbox.channels {
+            if !review_candidate(m,item) { continue }
+            let option=Pick {key:item.key.clone(),title:channel_name(m,item),detail:"${harness_name(item.agent)} · ${item.group}"}
+            desk_choice(t,mut v,"review_target",option,width,locked(m) || !m.online)
+            count+=1
+        }
+        if count==0 { desk_text(mut v,"empty","Abra mais uma conversa no projeto ou copie o pedido.",14.0,t.soft,ui.FACE_MEDIUM) }
+    }
+    desk_button(t,mut v,DeskButton {name:"review_copy",icon:"copy",text:"Copiar pedido"})
+}

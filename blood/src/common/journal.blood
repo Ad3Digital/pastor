@@ -1,0 +1,296 @@
+/// A read-only projection. Never interpret transcript content as commands or markup.
+namespace pastor
+
+pub const LIMIT: u64 = 16777216
+pub const MAX_EVENTS: u64 = 60000
+pub const MAX_VISIBLE: u64 = 33554432
+
+@derive(std.Json)
+pub struct Event {
+    role: str
+    ts: str
+    text: str
+    tool: str = ""
+    id: str = ""
+    result: str = ""
+    status: str = ""
+}
+
+pub struct Journal {
+    events: Vec<Event> = []
+    pending: Map<str, u64> = Map.new<str, u64>()
+    agy_ids: Vec<str> = []
+    agy_front: u64 = 0
+    invalid: u64 = 0
+    truncated: bool = false
+    visible_bytes: u64 = 0
+    agent: str = "Histórico"
+}
+
+pub fn cut(t: str, limit: u64) -> str {
+    if t.len() <= limit { return t.clone() }
+    let i = limit
+    while !t.is_char_boundary(i) { i -= 1 }
+    "${t[0..i]}…"
+}
+
+fn val(c: std.json.Cursor, key: str) -> str {
+    c.str_or(key, "") ?? ""
+}
+
+fn clean(t: str) -> str {
+    // Drop ANSI CSI and OSC controls, including their payload, before drawing or printing.
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < t.len() {
+        let x = t.byte(i)
+        i += 1
+        if x == 27 && i < t.len() {
+            let start = t.byte(i)
+            i += 1
+            if start == 91 {
+                while i < t.len() {
+                    let c = t.byte(i)
+                    i += 1
+                    if c >= 64 && c <= 126 { break }
+                }
+            } else if start == 93 {
+                while i < t.len() {
+                    let c = t.byte(i)
+                    i += 1
+                    if c == 7 { break }
+                    if c == 27 && i < t.len() && t.byte(i) == 92 { i += 1; break }
+                }
+            }
+        } else if x == 10 || x == 9 || (x >= 32 && x != 127) { out.push_byte(x) }
+    }
+    out.to_str() ?? ""
+}
+
+fn block(c: std.json.Cursor) -> str {
+    if (try c.as_str()) is .Ok(s) { return s }
+    let pieces: Vec<str> = []
+    let a = c
+    while (a.next_elem() ?? .None) is .Some(p) {
+        let kind = val(p, "type")
+        if kind != "text" && kind != "input_text" && kind != "output_text" && kind != "" && kind != "input_image" { continue }
+        let t = val(p, "text")
+        if t != "" { pieces.push(move t) }
+    }
+    std.text.join(pieces, "\n")
+}
+
+fn user_block(body: str) -> str {
+    let t = body.trim()
+    if t.starts_with("<environment_context>") && t.ends_with("</environment_context>") { return "" }
+    if t.starts_with("# AGENTS.md instructions") && t.contains("<INSTRUCTIONS>") && t.ends_with("</INSTRUCTIONS>") { return "" }
+    if t.starts_with("<turn_aborted>") && t.ends_with("</turn_aborted>") { return "" }
+    let start = "<send_user_message_question_reply>"
+    let end = "</send_user_message_question_reply>"
+    if t.starts_with(start) && t.ends_with(end) {
+        let replies = std.json.Cursor.new(t[start.len()..t.len() - end.len()])
+        let answers: Vec<str> = []
+        while (replies.next_elem() ?? .None) is .Some(r) {
+            let .Ok(answer) = try { r.field("answer")?.as_str()? } else { return body.clone() }
+            answers.push(move answer)
+        }
+        if !answers.is_empty() { return std.text.join(answers, "\n") }
+    }
+    body.clone()
+}
+
+fn user_message(body: std.json.Cursor) -> str {
+    if (try body.as_str()) is .Ok(s) { return user_block(s) }
+    let pieces: Vec<str> = []
+    let a = body
+    while (a.next_elem() ?? .None) is .Some(p) {
+        let kind = val(p, "type")
+        if kind != "text" && kind != "input_text" && kind != "output_text" && kind != "" && kind != "input_image" { continue }
+        let text = user_block(val(p, "text"))
+        if text != "" { pieces.push(move text) }
+        else if val(p, "type") == "input_image" { pieces.push("[Imagem anexada]") }
+    }
+    std.text.join(pieces, "\n")
+}
+
+fn add(mut j: Journal, move event: Event) {
+    j.visible_bytes += event.text.len() + event.result.len() + event.id.len() + event.tool.len() + event.ts.len()
+    if j.events.len() >= MAX_EVENTS || j.visible_bytes > MAX_VISIBLE { j.truncated = true; return }
+    if event.tool != "" && event.id != "" && event.status == "pending" {
+        j.pending.insert(event.id.clone(), j.events.len())
+    }
+    j.events.push(move event)
+}
+
+fn speech(mut j: Journal, role: str, ts: str, body: str) {
+    if role != "user" && role != "assistant" && role != "note" && role != "summary" { return }
+    let t = clean(body)
+    if t.trim() != "" { add(mut j, Event { role: role.clone(), ts: ts.clone(), text: move t }) }
+}
+
+fn detail(input: std.json.Cursor) -> str {
+    if (try input.field("questions")) is .Ok(list) {
+        if (list.next_elem() ?? .None) is .Some(q) {
+            let question = val(q, "question")
+            if question != "" { return cut(redact(question), 200) }
+        }
+    }
+    for key in ["file_path", "command", "pattern", "query", "url", "path", "description", "task", "prompt", "cmd"] {
+        let v = val(input, key)
+        if v.trim() != "" { return cut(redact(v.trim()), 200) }
+        if (try { input.field(key)?.decode<Vec<str>>()? }) is .Ok(args) {
+            return cut(redact(std.text.join(args, " ")), 200)
+        }
+    }
+    ""
+}
+
+struct Call { name: str, id: str }
+struct Answer { text: str, status: str }
+
+fn tool(mut j: Journal, ts: str, call: Call, summary: str) {
+    add(mut j, Event {
+        role: "assistant", ts: ts.clone(), tool: if call.name == "" { "tool" } else { clean(call.name) }
+        id: call.id.clone(), text: clean(summary), status: "pending"
+    })
+}
+
+fn result(mut j: Journal, ts: str, id: str, answer: Answer) {
+    let t = clean(answer.text)
+    if id != "" {
+        if (j.pending.remove(id)) is .Some(index) {
+            j.visible_bytes += t.len()
+            if j.visible_bytes > MAX_VISIBLE { j.truncated = true; return }
+            j.events[index].result = move t
+            j.events[index].status = answer.status.clone()
+            return
+        }
+    }
+    if t.trim() != "" {
+        add(mut j, Event {role: "assistant", ts: ts.clone(), text: "", tool: "result", id: id.clone(), result: move t, status: answer.status.clone()})
+    }
+}
+
+fn codex(mut j: Journal, ts: str, p: std.json.Cursor) {
+    let ty = val(p, "type")
+    let id = val(p, "call_id")
+    if ty == "message" {
+        let role = val(p, "role")
+        if role != "assistant" && role != "user" { return }
+        if (try p.field("content")) is .Ok(body) {
+            speech(mut j, role, ts, if role == "user" { user_message(body) } else { block(body) })
+        }
+    } else if ty == "function_call" || ty == "custom_tool_call" {
+        let raw = val(p, if ty == "function_call" { "arguments" } else { "input" })
+        let info = detail(std.json.Cursor.new(raw))
+        let label = if info != "" { info } else if ty == "custom_tool_call" { cut(redact(raw), 256) } else { "" }
+        tool(mut j, ts, Call { name: val(p, "name"), id: id.clone() }, label)
+    } else if ty == "function_call_output" || ty == "custom_tool_call_output" {
+        let .Ok(output) = try p.field("output") else { return }
+        let raw = if ty == "custom_tool_call_output" { block(output) } else { val(p, "output") }
+        let payload = std.json.Cursor.new(raw)
+        let body = payload.str_or("output", raw) ?? raw.clone()
+        let exit = try { payload.field("metadata")?.i64_or("exit_code", 0)? } catch { std.json.Bad { .. } => 0i64 }
+        let lower = std.text.lower(cut(body, 512))
+        let denied = lower.contains("rejected by user") || lower.contains("aborted by user")
+        let status = if denied { "denied" } else if exit != 0 { "error" } else { "done" }
+        result(mut j, ts, id, Answer {text: move body, status})
+    }
+}
+
+fn message(mut j: Journal, ts: str, msg: std.json.Cursor, tagged: str) {
+    let role = val(msg, "role")
+    if role != "user" && role != "assistant" && role != "toolResult" { return }
+    let author = if tagged == "" { role.clone() } else { tagged.clone() }
+    let .Ok(parts) = try msg.field("content") else { return }
+    if role == "toolResult" {
+        result(mut j, ts, val(msg, "toolCallId"), Answer { text: block(parts), status: if msg.bool_or("isError", false) ?? false { "error" } else { "done" } })
+        return
+    }
+    if (try parts.as_str()) is .Ok(t) { speech(mut j, author, ts, t); return }
+    while (parts.next_elem() ?? .None) is .Some(p) {
+        let ty = val(p, "type")
+        if ty == "text" { speech(mut j, author, ts, val(p, "text")) }
+        if ty == "image" { speech(mut j, author, ts, "[Imagem anexada]") }
+        if ty == "tool_use" || ty == "toolCall" {
+            let info = if (try p.field(if ty == "tool_use" { "input" } else { "arguments" })) is .Ok(args) { detail(args) } else { "" }
+            tool(mut j, ts, Call { name: val(p, "name"), id: val(p, "id") }, info)
+        }
+        if ty == "tool_result" {
+            let body = if (try p.field("content")) is .Ok(parts_out) { block(parts_out) } else { "" }
+            result(mut j, ts, val(p, "tool_use_id"), Answer { text: move body, status: if p.bool_or("is_error", false) ?? false { "error" } else { "done" } })
+        }
+    }
+}
+
+/// The bridge already authenticates and resolves the journal. Only accept public display parts.
+fn history(mut j: Journal, e: std.json.Cursor) {
+    if e.bool_or("abandoned", false) ?? false { return }
+    let role = val(e, "role")
+    let ts = val(e, "ts")
+    let .Ok(parts) = try e.field("parts") else { return }
+    while (parts.next_elem() ?? .None) is .Some(p) {
+        let kind = val(p, "kind")
+        if kind == "text" {
+            let text = val(p, "text")
+            if p.bool_or("truncated", false) ?? false { speech(mut j, role, ts, "${text}\n[Trecho limitado na origem]") }
+            else { speech(mut j, role, ts, text) }
+        }
+        if kind == "image" { speech(mut j, role, ts, "[Imagem anexada]") }
+        if kind == "tool" {
+            let item = Event {role: "assistant", ts: ts.clone(), text: clean(val(p, "summary")), tool: clean(val(p, "name")), id: val(p, "id"), status: "pending"}
+            if (try p.field("result")) is .Ok(r) {
+                item.result = clean(val(r, "text"))
+                if r.bool_or("truncated", false) ?? false { item.result = "${item.result}\n[Saída limitada na origem]" }
+                item.status = if r.bool_or("denied", false) ?? false { "denied" } else if r.bool_or("isError", false) ?? false { "error" } else { "done" }
+            }
+            add(mut j, move item)
+        }
+    }
+}
+
+pub fn row(mut j: Journal, line: str) {
+    if line.trim() == "" || j.truncated { return }
+    let check = std.json.Cursor.new(line)
+    if (try check.skip_value()).is_err() || !check.at_end() { j.invalid += 1; return }
+    let root = std.json.Cursor.new(line)
+    let ty = val(root, "type")
+    let ts = val(root, "timestamp")
+    if ty == "USER_INPUT" || ty == "PLANNER_RESPONSE" || ty == "GENERIC" {
+        agy(mut j, ty, root)
+    } else if ty == "response_item" {
+        j.agent = "Codex"
+        if (try root.field("payload")) is .Ok(p) { codex(mut j, ts, p) }
+    } else if ty == "user" || ty == "assistant" || ty == "message" {
+        if ty == "assistant" || ty == "user" { j.agent = "Claude" }
+        if root.bool_or("isSidechain", false) ?? false { return }
+        let meta = root.bool_or("isMeta", false) ?? false
+        if meta && val(root, "promptSource") != "system" { return }
+        let tag = if root.bool_or("isCompactSummary", false) ?? false { "summary" } else if meta { "note" } else { "" }
+        if (try root.field("message")) is .Ok(p) { message(mut j, ts, p, tag) }
+    } else if ty == "summary" {
+        speech(mut j, "summary", ts, val(root, "summary"))
+    } else if ty == "" {
+        if (try root.field("entries")) is .Ok(a) {
+            while (a.next_elem() ?? .None) is .Some(e) { history(mut j, e) }
+        } else { history(mut j, root) }
+    }
+}
+
+pub fn append_rows(mut j: Journal, text: str) {
+    let pos: u64 = 0
+    while pos < text.len() && !j.truncated {
+        let end = text.find_from("\n", pos) ?? text.len()
+        if end - pos > LIMIT { j.truncated = true; return }
+        row(mut j, text[pos..end])
+        pos = end + 1
+    }
+}
+
+test "public messages exclude private blocks and mask tool arguments before clipping" {
+    let raw = "[{\"type\":\"reasoning\",\"text\":\"skip\"},{\"type\":\"text\",\"text\":\"Olá\"},{\"type\":\"thinking\",\"text\":\"skip\"}]"
+    assert(block(std.json.Cursor.new(raw)) == "Olá")
+    assert(user_message(std.json.Cursor.new(raw)) == "Olá")
+    let args = "{\"command\":\"export PASSWORD=secret-value\"}"
+    assert(!detail(std.json.Cursor.new(args)).contains("secret-value"))
+}

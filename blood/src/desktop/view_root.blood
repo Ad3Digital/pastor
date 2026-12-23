@@ -1,0 +1,138 @@
+/// The host addresses controls using the same keys as the declarative tree.
+namespace pastor
+
+fn desk_feed_id(m: Model) -> ui.Id {
+    ui.Id.root().child("root").child("workspace").child("chat").child(desk_feed_key(m))
+}
+
+fn desk_focus_id(m: Model, name: str) -> ui.Id {
+    let root = ui.Id.root().child("root")
+    let workspace = root.child("workspace")
+    let chat = workspace.child("chat")
+    match name {
+        "label" | "code" => root.child("gate").child("form").child(name)
+        "query" => workspace.child("rail").child("find").child("query")
+        "search" => chat.child("find").child("input").child(name)
+        "draft" => chat.child("composer").child("entry-${m.key}").child(name)
+        "alias" | "launch_name" | "tabs" | "picker_query" => root.child("backdrop").child("sheet").child("panel-${m.panel}").child(name)
+        _ => ui.Id.none()
+    }
+}
+
+fn desk_gate(t: DeskTheme, m: Model, mut v: ui.View<Signal>, width: f32, height: f32) {
+    let box = std.num.max(214.0f32,std.num.min(440.0f32,width-30.0))
+    let style = v.style(ui.Style { bg:.Some(desk_rgb(t.panel)),border_w:1.0,border:.Some(desk_rgb(t.stroke)),radius:21.0,clip_children:true })
+    let size = if m.pairing { 462.0f32 } else { 256.0f32 }
+    v.col("gate",ui.Box {h:.Fill,align:.Center,justify:.Center}) {mut v =>
+        v.scroll("form",ui.Box { w:.Fixed(box),h:.Fixed(std.num.min(size,height-24.0)),style,pad:ui.Insets.xy(26.0,26.0),gap:14.0}) {mut v =>
+            v.row("brand",ui.Box {align:.Center,gap:9.0}) {mut v => desk_brand(t,mut v,true) }
+            desk_rule(t,mut v,"line")
+            if m.pairing {
+                desk_label(mut v,"Parear este aparelho",22.0,t.strong,ui.FACE_BOLD)
+                desk_text(mut v,"hint","No computador, rode ${pairing_command(m.scope)} e use o código gerado.",15.0,t.soft,ui.FACE_REGULAR)
+                desk_label(mut v,"Nome do aparelho",13.0,t.body,ui.FACE_SEMIBOLD)
+                desk_field(t,mut v,"label","Nome do aparelho",m.label)
+                desk_label(mut v,"Código de pareamento",13.0,t.body,ui.FACE_SEMIBOLD)
+                desk_field(t,mut v,"code","Digite o código",m.code)
+                if !locked(m) { v.on_key(.Enter,ui.Mods {},desk_click("pair","")) }
+                desk_button(t,mut v,DeskButton { name:"pair",text:if busy(m,"pair") { "Pareando…" } else { "Parear aparelho" },
+                    h:46.0,tone:"primary",disabled:locked(m) })
+            } else {
+                let loading = m.boot && m.error == ""
+                let title = if loading { "Conectando…" } else if !m.online { "Sem conexão" } else { "Conexão interrompida" }
+                desk_label(mut v,title,21.0,t.strong,ui.FACE_SEMIBOLD)
+                if loading { desk_text(mut v,"loading","Buscando as conversas desta estação.",15.0,t.soft,ui.FACE_REGULAR) }
+                else {
+                    desk_text(mut v,"reason",if m.reason!="" { m.reason } else { "Confira a conexão com o computador." },14.0,t.soft,ui.FACE_REGULAR)
+                    desk_button(t,mut v,DeskButton {name:"refresh",icon:"refresh",text:"Tentar novamente",tone:"primary"})
+                }
+            }
+        }
+    }
+}
+
+fn desk_welcome(t: DeskTheme, m: Model, mut v: ui.View<Signal>, width: f32) {
+    let available = std.num.min(width-68.0,460.0f32)
+    v.col("welcome",ui.Box { h:.Fill,align:.Center,justify:.Center }) {mut v =>
+        v.col("intro",ui.Box { w:.Fixed(available),gap:18.0,align:.Center }) {mut v =>
+            let badge = desk_fill(mut v,t.selected,20.0)
+            v.col("mark",ui.Box { w:.Fixed(68.0),h:.Fixed(68.0),align:.Center,justify:.Center,style:badge }) {mut v => desk_mark(t,mut v) }
+            let empty = m.inbox.channels.is_empty()
+            let headline = if empty { "Nenhuma sessão ativa" } else { "Escolha uma conversa" }
+            desk_label(mut v,headline,25.0,t.strong,ui.FACE_BOLD)
+            if empty && m.inbox.writable && !m.inbox.launchers.is_empty() {
+                desk_button(t,mut v,DeskButton {name:"new",text:"Nova sessão",icon:"plus",tone:"primary",w:.Fixed(174.0),h:46.0})
+            } else if empty {
+                desk_button(t,mut v,DeskButton {name:"refresh",text:"Atualizar",icon:"refresh",w:.Fixed(152.0)})
+            } else {
+                let count = m.inbox.channels.len()
+                let waiting = 0u64
+                let working = 0u64
+                for ch in m.inbox.channels {
+                    if ch.status == "waiting" { waiting += 1 }
+                    if ch.status == "working" { working += 1 }
+                }
+                desk_label(mut v,"${count} no total   ·   ${working} em curso   ·   ${waiting} pendentes",14.0,t.soft,ui.FACE_MEDIUM)
+                if m.inbox.writable {
+                    v.row("actions",ui.Box {w:.Fixed(334.0),gap:10.0,align:.Center}) {mut v =>
+                        desk_button(t,mut v,DeskButton {name:"files",icon:"folder",text:"Arquivos"})
+                        if !m.inbox.launchers.is_empty() { desk_button(t,mut v,DeskButton {name:"new",icon:"plus",text:"Nova sessão",tone:"primary"}) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn desk_alerts(t: DeskTheme, m: Model, mut v: ui.View<Signal>, width: f32) {
+    let error = m.error != ""
+    let message = if error { m.error.clone() } else { m.toast.clone() }
+    if message == "" { return }
+    let style = v.style(ui.Style { overlay:true,blocks_input:false })
+    let card = v.style(ui.Style { bg:.Some(desk_rgb(if error { 0x41272bu32 } else { t.selected })),
+        border:.Some(desk_rgb(if error { 0x9c5e60u32 } else { t.line })),border_w:1.0,radius:13.0,shadow_alpha:0.32,shadow_blur:12.0 })
+    v.col("alerts",ui.Box { style, align:.Center,pad:ui.Insets.xy(10.0,10.0) }) {mut v =>
+        v.row("alert",ui.Box { style:card,w:.Fixed(std.num.min(480.0f32,width-24.0)),pad:ui.Insets.xy(13.0,10.0),gap:8.0,align:.Center }) {mut v =>
+            desk_text(mut v,"msg",cut(message,460),14.0,if error { DESK_DANGER } else { t.body },ui.FACE_MEDIUM)
+            if error { desk_button(t,mut v,DeskButton {name:"clear_error",label:"Fechar aviso",icon:"close",tone:"plain",w:.Fixed(32.0),h:32.0}) }
+        }
+    }
+}
+
+pub fn draw(m: Model, mut v: ui.View<Signal>) {
+    let t = desk_theme(m.blue)
+    let w = v.width()
+    let h = v.height()
+    let wide = w >= 816.0
+    let rail = if wide { std.num.max(326.0f32,std.num.min(389.0f32,w * 0.327)) } else { w }
+    let available = if wide { w - rail - 1.0 } else { w }
+    let locked_out = m.pairing || m.boot || (!m.connected && m.inbox.channels.is_empty())
+    let modal = m.panel != "" && m.panel != "search"
+    let surface = desk_fill(mut v,t.base,0.0)
+    v.stack("root",ui.Box {style:surface,h:.Fill}) {mut v =>
+        if locked_out { desk_gate(t,m,mut v,w,h) }
+        else {
+            let ch = current(m)
+            let chat = m.screen == "chat" && ch.is_some()
+            let files = m.screen == "files"
+            if !modal {
+                if m.panel=="search" || chat || files || m.screen=="spaces" { v.key(.Escape,ui.Mods {},desk_click("back","")) }
+                if chat && !m.terminal { v.key(.Char {ch:102},ui.Mods {ctrl:true},desk_click("search","")) }
+                if m.inbox.writable { v.key(.Char {ch:110},ui.Mods {ctrl:true},desk_click("new","")) }
+                v.key(.Char {ch:44},ui.Mods {ctrl:true},desk_click("settings",""))
+            }
+            v.row("workspace",ui.Box.fill()) {mut v =>
+                if wide || (!chat && !files) { desk_sidebar(t,m,mut v,rail) }
+                if wide {
+                    let border = desk_fill(mut v,t.stroke,0.0)
+                    v.rect("divider",ui.Box {w:.Fixed(1.0),h:.Fill,style:border})
+                }
+                if files { desk_files(t,m,mut v,available,wide) }
+                else if chat && ch is .Some(active) { desk_chat(t,m,mut v,active,available,wide) }
+                else if wide { desk_welcome(t,m,mut v,available) }
+            }
+            if modal { desk_modal(t,m,mut v,w,h) }
+        }
+        desk_alerts(t,m,mut v,w)
+    }
+}

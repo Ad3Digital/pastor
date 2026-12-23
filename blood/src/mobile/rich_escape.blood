@@ -1,0 +1,29 @@
+/// Output is suitable for HTML text or a quoted attribute. URL schemes are
+/// checked separately. No markup from the terminal is trusted.
+namespace pastor
+
+fn rich_escape(mut out: str, raw: str) {
+    let start = 0u64
+    for i in 0..raw.len() {
+        let replacement = match raw.byte(i) {
+            38 => "&amp;"
+            60 => "&lt;"
+            62 => "&gt;"
+            34 => "&quot;"
+            39 => "&#39;"
+            9 | 10 | 13 => continue
+            b if b < 32 || b == 127 => "�"
+            _ => continue
+        }
+        out.push(raw[start..i])
+        out.push(replacement)
+        start = i+1
+    }
+    out.push(raw[start..])
+}
+
+pub fn html(raw: str) -> str {
+    let out = ""
+    rich_escape(mut out,raw)
+    out
+}

@@ -1,0 +1,228 @@
+namespace pastor
+
+fn input(mut m: Model, key: str, value: str) {
+    if key == "draft" {
+        if m.key == "" { return }
+        m.draft.text = value.clone()
+        m.draft.loaded = true
+        store_draft(mut m)
+        return
+    }
+    match key {
+        "code" => m.code = cut(value,32)
+        "label" => m.label = cut(value,192)
+        "launch_name" => m.launch_name = cut(value,192)
+        "alias" => m.alias = cut(value,300)
+        "query" => { m.query = cut(value,256); m.dirty = true }
+        "search" => { stop_finding(mut m); m.search = cut(value,256); m.dirty = true }
+        "picker_query" => { m.picker_query = cut(value,128) }
+        "tabs" => { m.tab_query = cut(value,256); m.dirty = true }
+        _ => {}
+    }
+}
+
+fn go_back(mut m: Model) {
+    if m.panel == "confirm" { m.panel = m.previous.clone(); m.previous = ""; return }
+    if m.panel != "" { m.panel = ""; return }
+    if m.screen == "files" && m.id != "" {
+        if m.folder != "" { parent_folder(mut m); return }
+        if m.history.events.is_empty() && m.feed.id == "" { home_screen(mut m,"files"); return }
+        m.screen = "chat"
+        read_feed(mut m,false)
+        return
+    }
+    home_screen(mut m,"inbox")
+}
+
+fn parent_folder(mut m: Model) {
+    if m.folder == "" { go_back(mut m); return }
+    let parent = std.path.parent(m.folder) ?? ""
+    let path = if parent == "." { "" } else { parent.clone() }
+    read_files(mut m,path,false)
+}
+
+fn names(mut m: Model, id: str) {
+    if id != "" && !room(mut m,id,false) { return }
+    if m.id == "" { return }
+    let .Some(c) = current(m) else { return }
+    m.alias = channel_name(m,c)
+    m.panel = "rename"
+    push(mut m,Effect {kind:"focus",name:"alias"})
+}
+
+fn click(mut m: Model, key: str, value: str) {
+    if locked(m) && key != "copy" && key != "clear_error" { return }
+    m.error = ""
+    m.dirty = true
+    if m.scan.active && key!="copy" { stop_finding(mut m) }
+    if key=="stop_find" { return }
+    if key=="find_past" { find_previous(mut m,false); return }
+    if key=="context" { show_context(mut m,value); return }
+    if key=="delegate" || key=="review" || key.starts_with("review_") { review_action(mut m,key,value); return }
+    if (m.panel=="review" || m.panel=="review_draft") && key!="clear_error" { m.review=ReviewPlan {} }
+    if key=="call" { call_click(mut m,value); return }
+    if in_call(m) {
+        if key=="dismiss" || key=="back" { hang_up(mut m) }
+        return
+    }
+    if key=="command" && value=="voice" && can_phone(m) { m.panel="call"; return }
+    if key == "passkey" { key_start(mut m,value); return }
+    if key == "native" && m.native_view {
+        let path = if m.screen=="chat" && m.id!="" { "/native/#/pane/${m.id}" } else { "/native/" }
+        push(mut m,Effect {kind:"open",path})
+        return
+    }
+    if key == "semantic" && m.semantic_view {
+        let path = if m.screen=="chat" && m.id!="" { "/pane/${m.id}" } else { "/" }
+        push(mut m,Effect {kind:"open",path})
+        return
+    }
+    if key == "pair" {
+        if !m.pairing || m.label.trim() == "" || m.code.trim() == "" { warning(mut m,"Informe o código e o nome do aparelho."); return }
+        let body = std.json.encode(PairRequest {label:m.label.trim(),code:m.code.trim()})
+        request(mut m,"pair","/api/pair",body,"")
+        return
+    }
+    if key=="news" || key=="ack_news" {
+        mark_release_read(mut m)
+        if key=="news" { m.panel="news" }
+        return
+    }
+    if key == "refresh" { m.panel = ""; resync(mut m); return }
+    if key == "theme" {
+        m.blue = value == "blue"
+        save(mut m,THEME,if m.blue { "blue" } else { "red" })
+        push(mut m,Effect {kind:"theme",value:value.clone()})
+        return
+    }
+    if key == "reload" { push(mut m,Effect {kind:"reload"}); return }
+    if key == "logout" {
+        confirm(mut m,Action {op:"logout"},"Desconectar aparelho?","Você vai precisar de um código para entrar de novo.")
+        return
+    }
+    if key == "settings" || key == "quick" || key == "usage" || key == "tabs" || key == "models" ||
+        key == "search" || key == "devices" {
+        m.panel = key.clone()
+        if key == "tabs" { m.tab_query = "" }
+        if key == "search" { push(mut m,Effect {kind:"focus",name:"search"}) }
+        if key == "devices" && !busy(m,"devices") { request(mut m,"devices","/api/devices","","") }
+        return
+    }
+    if key == "menu" {
+        if value != "" && !room(mut m,value,false) { return }
+        m.panel = "menu"
+        return
+    }
+    if key == "inbox" || key == "spaces" { home_screen(mut m,key); return }
+    if key == "open" { let _ = room(mut m,value,true); return }
+    if key == "dismiss" { m.panel = ""; return }
+    if key == "back" || key == "no" { go_back(mut m); return }
+    if key == "yes" { confirmed(mut m); return }
+    if key == "waiting" { m.waiting = !m.waiting; return }
+    if key == "rename" { names(mut m,value); return }
+    if key == "save_name" { save_alias(mut m); return }
+    if key == "end" {
+        let a = base_action(m,"close")
+        confirm(mut m,a,"Encerrar sessão?","O processo que está rodando neste terminal será fechado.")
+        return
+    }
+    if key == "revoke" && value != "" {
+        let a = Action {op:"revoke",value:value.clone()}
+        confirm(mut m,a,"Revogar acesso?","O aparelho $value perderá o acesso imediatamente.")
+        return
+    }
+    if key == "send" { submit(mut m); return }
+    if key == "terminal" { switch_terminal(mut m); return }
+    if key == "command" { choose_action(mut m,value,""); return }
+    if key == "option" { use_option(mut m,value); return }
+    if key == "use" {
+        for i in 0..m.feed.menu.options.len() {
+            if m.feed.menu.options[i].selected {
+                let option = m.feed.menu.options[i].key.clone()
+                choose_action(mut m,"choose",option)
+                return
+            }
+        }
+    }
+    if key == "query" {
+        let .Some(ch) = current(m) else { return }
+        if !can_filter_picker(ch.agent,m.feed.menu) || m.panel != "models" { return }
+        let term = m.picker_query.trim()
+        if !ctl_query(term) {
+            warning(mut m,"Use de 1 a 38 letras ou números, sem espaços.")
+            return
+        }
+        let action = base_action(m,"control")
+        action.control = Control {action:"query", query:term}
+        write_action(mut m,action)
+        return
+    }
+    if key == "cancel_menu" { choose_action(mut m,"cancel",""); return }
+    if key == "effort" || key == "reset" { choose_action(mut m,key,value); return }
+    if key == "key" || key == "tab" {
+        let a = base_action(m,key)
+        a.value = value.clone()
+        if key == "key" && (value == "Enter" || value == "ctrl+c" || value == "ctrl+d") {
+            confirm(mut m,a,"Enviar $value?","A tecla será aplicada ao programa aberto no terminal.")
+        } else { write_action(mut m,a) }
+        return
+    }
+    if key == "older" { read_feed(mut m,true); return }
+    if key == "newer" { page_request(mut m,"later"); return }
+    if key == "tool_group" { toggle_tools(mut m,value); return }
+    if key == "tool" || key == "copy" || key == "expand" { show_event(mut m,value,key); return }
+    if key == "filter" { m.filter = value.clone(); return }
+    if key == "page" { m.document_page = std.num.min(1_000_000u64,std.num.parse_u64(value) ?? 0); return }
+    if key == "new" || key == "new_tab" { open_new(mut m,key == "new_tab"); return }
+    if key == "launcher" { m.launcher = value.clone(); m.profile = ""; return }
+    if key == "station" { m.panel = "station"; return }
+    if key == "profile" {
+        if profile_choice(m.inbox.directory.profiles,value) is .Some(p) {
+            m.launcher = p.agent.clone()
+            m.profile = p.key.clone()
+        }
+        return
+    }
+    if key == "create" { create_room(mut m); return }
+    if key == "file" && m.inbox.writable { push(mut m,Effect {kind:"file"}); return }
+    if key == "detach" {
+        m.draft.file = ""
+        m.draft.label = ""
+        store_draft(mut m)
+        return
+    }
+    if key == "files" || key == "files_project" { show_files(mut m,value); return }
+    if key == "changes" { m.changes = !m.changes; m.folder = ""; read_files(mut m,"",false); return }
+    if key == "document" || key == "folder" { read_files(mut m,value,key == "document"); return }
+    if key == "up" { parent_folder(mut m); return }
+    if key == "clear_search" { m.filter = "all"; m.search = ""; m.query = ""; m.tab_query = ""; return }
+    if key == "latest" { latest(mut m); return }
+}
+
+fn handle(mut m: Model, s: Signal) {
+    if s.now > 0 { m.now = s.now }
+    match s.kind {
+        "boot" => begin(mut m,s)
+        "credential" => key_ready(mut m,s)
+        "stored" => storage_reply(mut m,s)
+        "tick" => schedule(mut m)
+        "media" => phone_media(mut m,s)
+        "hidden" => { stop_finding(mut m); m.paused = true; hang_up(mut m) }
+        "following" => {
+            if m.screen=="chat" && (s.name=="conversation-${m.key}" || s.name=="terminal-${m.key}") {
+                let following = s.value=="end"
+                if m.keep_latest!=following { m.keep_latest=following; m.dirty=true }
+            }
+        }
+        "route" => { hang_up(mut m); visit(mut m,s.value) }
+        "visible" => { m.paused = false; m.list_at = 0; m.read_at = 0; schedule(mut m) }
+        "input" => input(mut m,s.name,s.value)
+        "click" => click(mut m,s.name,s.value)
+        "back" => click(mut m,"back","")
+        "response" => reply(mut m,s)
+        "selected" => attach(mut m,s.name,s.value)
+        "error" => warning(mut m,s.value)
+        "copied" => toast(mut m,"Copiado")
+        _ => {}
+    }
+}

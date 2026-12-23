@@ -1,0 +1,112 @@
+/// Native text layout uses the font metrics from the current host. Keep
+/// copy/expand on the original Markdown. Neither URLs nor HTML are executed.
+namespace pastor
+
+struct DeskSpan { text: str, style: str = "" }
+struct DeskLine { spans: Vec<DeskSpan> = [], used: f32 = 0.0 }
+
+fn desk_spans(row: str) -> Vec<DeskSpan> {
+    let spans: Vec<DeskSpan>=[]
+    let start=0u64
+    let i=0u64
+    while i<row.len() && spans.len()<64 {
+        let n=if row.byte(i)==96 { 1u64 } else if row.byte(i)==42 && i+1<row.len() && row.byte(i+1)==42 { 2u64 } else { 0u64 }
+        if n==0 { i+=1; continue }
+        let marker=row[i..i+n].clone()
+        let .Ok(end)=try row[i+n..].clone().find(marker) else { i+=n; continue }
+        if end==0 { i+=2*n; continue }
+        if i>start { spans.push(DeskSpan{text:row[start..i].clone()}) }
+        let text=row[i+n..i+n+end].clone()
+        spans.push(DeskSpan{text,style:if n==1 { "code" } else { "strong" }})
+        i+=2*n+end
+        start=i
+    }
+    if start<row.len() { spans.push(DeskSpan{text:row[start..].clone()}) }
+    move spans
+}
+
+fn desk_face(key: str) -> u8 {
+    if key=="code" { ui.FACE_MONO } else if key=="strong" { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }
+}
+
+fn desk_tint(t: DeskTheme,key: str) -> u32 {
+    if key=="code" { DESK_VIOLET } else if key=="strong" { DESK_AMBER } else { t.body }
+}
+
+fn desk_emphasis(t: DeskTheme,mut v: ui.View<Signal>,key: str,spans: Vec<DeskSpan>,size: f32,width: f32) {
+    let lines: Vec<DeskLine>=[]
+    let line=DeskLine {}
+    for span in spans {
+        let font=ui.Font.sized(size,desk_face(span.style))
+        let words=span.text.split(" ")
+        for i in 0..words.len() {
+            let word=words[i].clone()
+            if i+1<words.len() { word.push(" ") }
+            if word=="" { continue }
+            let amount=v.measure_text(word,font)
+            if line.used>0.0 && line.used+amount>width {
+                lines.push(move line)
+                line=DeskLine {}
+            }
+            if word==" " && line.spans.is_empty() { continue }
+            let n=line.spans.len()
+            if n!=0 && line.spans[n-1].style==span.style {
+                line.spans[n-1].text.push(word)
+            } else { line.spans.push(DeskSpan {text:move word,style:span.style.clone()}) }
+            line.used+=amount
+        }
+    }
+    if !line.spans.is_empty() { lines.push(move line) }
+    v.col(key,ui.Box {gap:1.5}) {mut v =>
+        for i in 0..lines.len() {
+            let row=lines[i]
+            if row.spans.len()==1 {
+                let item=row.spans[0]
+                desk_text(mut v,"piece-$i",item.text,size,desk_tint(t,item.style),desk_face(item.style))
+                continue
+            }
+            v.row("piece-$i",ui.Box {align:.Center}) {mut v =>
+                for item in row.spans {
+                    desk_label(mut v,item.text,size,desk_tint(t,item.style),desk_face(item.style))
+                }
+            }
+        }
+    }
+}
+
+fn desk_rich(t: DeskTheme,mut v: ui.View<Signal>,text: str,size: f32,width: f32) {
+    let rows=text.split("\n")
+    if rows.len()>84 || (!text.contains("**") && !text.contains("\x60") && !text.starts_with("#") &&
+        !text.contains("\n#") && !text.contains("~~~") && !text.starts_with("> ")) {
+        desk_text(mut v,"text",text,size,t.body,ui.FACE_REGULAR)
+        return
+    }
+    let fence=""
+    for i in 0..rows.len() {
+        let key="body-$i"
+        let raw=rows[i]
+        let row=raw.trim()
+        if fence!="" {
+            if row==fence { fence=""; continue }
+            let color=if raw.starts_with("+") { DESK_GREEN } else if raw.starts_with("-") { DESK_DANGER } else { DESK_VIOLET }
+            desk_text(mut v,key,if raw=="" { " " } else { raw.clone() },size-1.5,color,ui.FACE_MONO)
+            continue
+        }
+        if row.starts_with("\x60\x60\x60") || row.starts_with("~~~") { fence=row[..3].clone(); continue }
+        if row=="" { continue }
+        let heading=0u64
+        while heading<row.len() && heading<6 && row.byte(heading)==35 { heading+=1 }
+        if heading>0 && heading<row.len() && row.byte(heading)==32 {
+            desk_text(mut v,key,row[heading+1..].clone(),size+1.5,DESK_SKY,ui.FACE_SEMIBOLD)
+        } else if row.starts_with("> ") {
+            desk_text(mut v,key,"│ ${row[2..]}",size,DESK_SKY,ui.FACE_REGULAR)
+        } else {
+            let body=if row.starts_with("- ") || row.starts_with("* ") { "• ${row[2..]}" } else { row.clone() }
+            let spans=desk_spans(body)
+            if spans.len()==1 {
+                let span=spans[0]
+                desk_text(mut v,key,span.text,size,desk_tint(t,span.style),desk_face(span.style))
+            } else { desk_emphasis(t,mut v,key,spans,size,width-5.0) }
+        }
+    }
+}

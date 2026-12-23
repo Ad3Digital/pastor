@@ -1,0 +1,134 @@
+/// Read-only recovery when HC has no resume label. The host must confirm
+/// the foreground process and check the terminal again after this snapshot.
+/// No command line, environment, other processes or recency heuristic.
+namespace pastor
+
+priv struct LogWriter {
+    file: str
+    id: str
+    slot: str
+    inode: u64
+}
+
+priv fn log_proc_text(path: str) -> str needs { std.sys.Fs } {
+    // procfs reports zero st_size even for a populated record.
+    let .Ok(fd) = try std.sys.Fs.open(path,.ReadNonBlockNoFollow) else { return "" }
+    defer std.sys.Fs.close_quiet(move fd)
+    let raw = std.bytes.Bytes.new()
+    let len = std.sys.Fs.read_at(fd,0,8192,mut raw) ?? 0
+    if len == 0 || len >= 8192 { return "" }
+    raw.to_str() ?? ""
+}
+
+priv fn log_start_ticks(dir: str, p: Pane, uid: u32) -> u64 needs { std.sys.Fs, std.os.Libc } {
+    let .Ok(meta) = try std.os.lstat(dir) else { return 0 }
+    if std.sys.stat_uid(meta) != uid || !(std.sys.stat_meta(meta).kind is .Dir) { return 0 }
+    let exe = std.sys.Fs.read_link("$dir/exe") ?? ""
+    let program = std.path.file_name(exe) ?? ""
+    if !exe.starts_with("/") || (if p.agent == "codex" { program != "codex" } else { !log_agy(program) }) { return 0 }
+    if (std.sys.Fs.read_link("$dir/cwd") ?? "") != p.cwd { return 0 }
+    let prefix = "${p.pid} ($program) "
+    let stat = log_proc_text("$dir/stat")
+    if !stat.starts_with(prefix) { return 0 }
+    let fields = std.text.split_whitespace(stat[prefix.len()..])
+    if fields.len() < 20 || !(fields[0] == "R" || fields[0] == "S" || fields[0] == "D") { return 0 }
+    // First field after the comm is Linux stat field 3, starttime is 22.
+    std.num.parse_u64(fields[19]) ?? 0
+}
+
+priv fn log_writer_id(agent: str, file: str) -> str {
+    if file.len() > 4096 || !file.starts_with("/") || !file.ends_with(".jsonl") { return "" }
+    if agent == "codex" {
+        let name = std.path.file_name(file) ?? ""
+        if name.len() != 70 || !name.starts_with("rollout-") || name.byte(27) != 45 { return "" }
+        // Only the canonical Codex date tree and timestamped basename.
+        // The timestamp checks the spelling. It never selects a session.
+        if name.byte(18) != 84 || name.byte(21) != 45 || name.byte(24) != 45 { return "" }
+        let date = name[8..18].clone()
+        let time = name[19..27].clone().replace("-",":")
+        if (try std.time.parse_rfc3339("${date}T${time}Z")).is_err() { return "" }
+        let day = date.replace("-","/")
+        if !file.ends_with("/$day/$name") { return "" }
+        let id = name[28..64]
+        if log_uuid(id) { return id.clone() }
+    } else {
+        let tail = "/.system_generated/logs/transcript.jsonl"
+        if !file.ends_with(tail) { return "" }
+        let id = std.path.file_name(file[..file.len()-tail.len()]) ?? ""
+        if log_uuid(id) { return id.clone() }
+    }
+    ""
+}
+
+priv fn log_writer(dir: str, agent: str) -> Option<LogWriter> needs { std.sys.Fs } {
+    let .Ok(fds) = try std.sys.Fs.list("$dir/fd") else { return .None }
+    if fds.len() > 2048 { return .None }
+    let found: Option<LogWriter> = .None
+    for entry in fds {
+        let slot = entry.name
+        let .Ok(file) = try std.sys.Fs.read_link("$dir/fd/$slot") else { return .None }
+        let is_log = if agent == "codex" {
+            file.contains("/rollout-") && file.contains(".jsonl")
+        } else { file.contains("/.system_generated/logs/transcript.jsonl") }
+        if !is_log { continue }
+        let info = log_proc_text("$dir/fdinfo/$slot")
+        let flags = std.u64.MAX
+        let inode = 0u64
+        for line in info.lines() {
+            if line.starts_with("flags:") { flags = std.num.parse_u64_radix(line[6..].clone().trim(),8) ?? std.u64.MAX }
+            if line.starts_with("ino:") { inode = std.num.parse_u64(line[4..].clone().trim()) ?? 0 }
+        }
+        if flags == std.u64.MAX || inode == 0 { return .None }
+        if (flags & 3) == 0 { continue }
+        let id = log_writer_id(agent,file)
+        if id == "" || found.is_some() || (flags & 3) == 3 { return .None }
+        found = .Some(LogWriter {file,id,slot:slot.clone(),inode})
+    }
+    found
+}
+
+priv fn log_owner_header(fd: std.os.Fd, len: u64, p: Pane) -> bool needs { std.sys.Fs } {
+    let raw = log_first_block(fd,std.num.min(len,2_097_152u64))
+    let stop = std.bytes.find_byte(raw.view_of(),0,raw.len(),10)
+    if stop == 0 || (stop == raw.len() && stop < len) { return false }
+    let root = std.json.Cursor.new(raw.view_of()[..stop])
+    if !log_valid(root) || log_private(root) { return false }
+    let kind = val(root,"type")
+    if p.agent == "codex" {
+        let .Ok(meta) = try root.field("payload") else { return false }
+        return kind == "session_meta" && val(meta,"id") == p.session && val(meta,"source") == "cli" &&
+            val(meta,"cwd") == p.cwd && !log_private(meta)
+    }
+    if kind != "USER_INPUT" && kind != "PLANNER_RESPONSE" && kind != "GENERIC" { return false }
+    if (try root.field("cwd")).is_ok() && val(root,"cwd") != p.cwd { return false }
+    for key in ["conversation_id","conversationId"] {
+        if (try root.field(key)).is_ok() && val(root,key) != p.session { return false }
+    }
+    true
+}
+
+fn log_process_session(p: Pane) -> str needs { std.sys.Fs, std.sys.Env, std.os.Libc } {
+    if p.id == "" || p.session != "" || p.pid < 2 || p.pid > 4_194_304 || p.born == 0 ||
+        (p.agent != "codex" && !log_agy(p.agent)) || !p.cwd.starts_with("/") || p.cwd.len() > 4096 { return "" }
+    let .Some(uid) = std.os.current_euid() else { return "" }
+    let dir = "/proc/${p.pid}"
+    let ticks = log_start_ticks(dir,p,uid)
+    if ticks == 0 { return "" }
+    let .Some(writer) = log_writer(dir,p.agent) else { return "" }
+    let pane = p.clone()
+    pane.session = writer.id.clone()
+    if log_path(pane) != writer.file { return "" }
+    let .Ok(fd) = try std.sys.Fs.open(writer.file,.ReadNonBlockNoFollow) else { return "" }
+    defer std.sys.Fs.close_quiet(move fd)
+    let .Ok(raw) = try fd.fstat() else { return "" }
+    let meta = std.sys.stat_meta(raw)
+    if !(meta.kind is .File) || meta.inode != writer.inode || std.sys.stat_uid(raw) != uid ||
+        std.sys.stat_nlink(raw) != 1 || (meta.mode & 18) != 0 || !tree_named(fd.borrow().raw_fd(),writer.file) { return "" }
+    let .Ok(held) = try std.os.stat_bytes("$dir/fd/${writer.slot}") else { return "" }
+    if std.sys.stat_dev(held) != meta.dev || std.sys.stat_ino(held) != meta.inode { return "" }
+    if !log_owner_header(fd,meta.len,pane) { return "" }
+    let .Some(last) = log_writer(dir,p.agent) else { return "" }
+    if last.slot != writer.slot || last.file != writer.file || last.inode != writer.inode ||
+        log_start_ticks(dir,p,uid) != ticks || !tree_named(fd.borrow().raw_fd(),writer.file) { return "" }
+    writer.id
+}

@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Local OS launcher only. Both application processes are compiled Blood.
+set -euo pipefail
+umask 077
+base="${XDG_STATE_HOME:-$HOME/.local/state}"
+data="${XDG_DATA_HOME:-$HOME/.local/share}/pastor-blood-native"
+config="${XDG_CONFIG_HOME:-$HOME/.config}/pastor-blood-native"
+release=$(realpath -e -- "$data/current")
+[[ "$release" == "$data"/releases/* && -x "$release/dist/pastor" ]] || exit 2
+cd -- "$release"
+mode=main
+case "${1:-}" in
+    --next) mode=next; shift ;;
+    --desktop) mode=desktop; shift ;;
+    --main) shift ;;
+esac
+usage() {
+    printf '%s\n' 'Pastor Blood' \
+        '  pastor-blood-native desktop' \
+        '  pastor-blood-native [--next|--desktop] pair [dias]' \
+        '  pastor-blood-native [--next|--desktop] devices' \
+        '  pastor-blood-native [--next|--desktop] revoke NOME' \
+        '  pastor-blood-native serve' \
+        '  pastor-blood-native version'
+}
+case "${1:-}" in
+    --help|-h|'') usage; exit ;;
+    version) cat dist/www/build.txt; exit ;;
+    desktop) mode=desktop ;;
+    pair|devices|revoke) ;;
+    serve) [[ "$mode" == main ]] || { usage; exit 2; } ;;
+    *) usage; exit 2 ;;
+esac
+export PASTOR_PAIR_SCOPE="$mode" PASTOR_STATE_DIR="$base/pastor-blood-native/$mode"
+export PASTOR_ASSETS="$release/dist/www"
+unset PASTOR_IMPORT_DIR
+# Only IPC/CLI management follows the earlier registry. A second independent
+# loopback server must never reuse Tailscale pairings without its identity gate.
+if [[ "$mode" != desktop && -f "$config/$mode.env" ]]; then
+    if [[ $1 == serve ]]; then
+        echo 'O acesso privado desta estação já é gerenciado pelo serviço do usuário.' >&2
+        exit 2
+    fi
+    export PASTOR_IMPORT_DIR="$base/pastor"
+    if [[ "$mode" == next ]]; then export PASTOR_IMPORT_DIR="$base/pastor-next"; fi
+fi
+if [[ "$1" != desktop ]]; then exec "$release/dist/pastor" "$@"; fi
+# Dedicated desktop listener lives only as long as its window. A failed
+# bind cannot open a window against an unrelated process on the same port.
+export PASTOR_STATION=Desktop PASTOR_PORT=18797 PASTOR_ORIGIN=http://127.0.0.1:18797
+tools="$data/toolchain-0.0.19-29.0.1.1"
+if [[ ! -f "$tools/wgpu/lib/libwgpu_native.so" ]]; then
+    tools="${PBHOME:-$HOME/.local/share/pastor-blood}"
+fi
+export LD_LIBRARY_PATH="$tools/wgpu/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export PATH="$HOME/.local/state/omarchy/agent-accounts/bin:$HOME/.local/share/mise/installs/agy/latest:$HOME/.local/bin:$PATH"
+candidate=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/pastor-window.XXXXXXXX")
+pid=''
+finish() {
+    if [[ -n "$pid" ]]; then
+        kill -TERM "$pid" 2>/dev/null || :
+        wait "$pid" 2>/dev/null || :
+    fi
+    rm -f -- "$candidate/ready"
+    rmdir -- "$candidate"
+}
+trap finish EXIT
+trap 'exit 130' INT TERM HUP
+"$release/dist/pastor" serve 2>"$candidate/ready" &
+pid=$!
+for _ in {1..160}; do
+    if ! kill -0 "$pid" 2>/dev/null; then break; fi
+    if grep -Fq "Pastor Blood · $PASTOR_ORIGIN" "$candidate/ready"; then
+        "$release/dist/pastor-desktop"
+        exit
+    fi
+    sleep 0.03
+done
+echo 'Não foi possível iniciar o servidor da janela. Confira a porta local 18797.' >&2
+exit 1

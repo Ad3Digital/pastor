@@ -1,0 +1,67 @@
+namespace pastor
+
+fn harness_name(agent: str) -> str {
+    match agent {
+        "agy" | "antigravity" => "Antigravity"
+        "opencode" => "OpenCode"
+        "codex" => "Codex"
+        "claude" => "Claude Code"
+        "omp" => "Oh My Pi"
+        "pi" => "Pi"
+        "grok" => "Grok"
+        "muse" => "Muse"
+        "hermes" => "Hermes"
+        "openclaw" => "OpenClaw"
+        "shell" => "Terminal"
+        _ => cut(agent, 32)
+    }
+}
+
+fn is_models(raw: str) -> bool {
+    let s = std.text.lower(raw.trim())
+    s == "/model" || s == "/models"
+}
+
+fn query_value(query: str, key: str) -> str {
+    let name = "$key="
+    for field in query.split("&") {
+        if field.starts_with(name) {
+            let out = ""
+            if (try std.url.decode_component(field[name.len()..], mut out)).is_err() { return "" }
+            return out
+        }
+    }
+    ""
+}
+
+fn combine_usage(log: Usage, info: Usage) -> Usage {
+    let u = log.clone()
+    if info.model != "" { u.model = info.model.clone() }
+    if info.effort != "" { u.effort = info.effort.clone() }
+    if info.five >= 0 { u.five = info.five }
+    if info.weekly >= 0 { u.weekly = info.weekly }
+    if info.reset_five != 0 { u.reset_five = info.reset_five }
+    if info.reset_week != 0 { u.reset_week = info.reset_week }
+    if info.percent >= 0.0 { u.percent = info.percent }
+    if info.capacity > 0 { u.capacity = info.capacity }
+    if info.tokens > 0 { u.tokens = info.tokens; u.approximate = info.approximate }
+    if info.speed > 0.0 { u.speed = info.speed }
+    if info.sampled > u.sampled { u.sampled = info.sampled }
+    u
+}
+
+fn authority(origin: str, port: u16) -> str {
+    if origin == "http://127.0.0.1:$port" { return "127.0.0.1:$port" }
+    if !origin.starts_with("https://") || origin.len() < 9 || origin.len() > 261 { return "" }
+    let host = origin[8..].clone()
+    let parts = host.split(":")
+    if parts.is_empty() || parts.len() > 2 || parts[0] == "" { return "" }
+    if parts.len() == 2 {
+        let n = std.num.parse_u64(parts[1]) ?? 0
+        if n == 0 || n > 65535 || "$n" != parts[1] { return "" }
+    }
+    for b in parts[0].chars() {
+        if !((b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 45 || b == 46) { return "" }
+    }
+    host
+}

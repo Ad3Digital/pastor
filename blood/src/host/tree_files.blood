@@ -1,0 +1,126 @@
+namespace pastor
+
+fn tree_sort(mut items: Vec<TreeEntry>) {
+    items.sort_by { (a: TreeEntry, b: TreeEntry) -> std.Ordering =>
+        b.dir.cmp(a.dir).then(std.text.lower(a.name).cmp(std.text.lower(b.name))).then(a.name.cmp(b.name))
+    }
+}
+
+fn tree_page(root: TreeRoot, path: str, limit: u64) -> Result<TreePage, str>
+    needs { std.sys.Fs, std.os.Libc } {
+    let full = if path == "" { root.base.clone() } else { tree_join(root.base, path) }
+    if !tree_allowed(root, full) { return .Err(TREE_MISSING) }
+    let .Ok(dir) = try tree_dir(full) else { return .Err(TREE_MISSING) }
+    defer dir.close_quiet()
+    if !tree_named(dir.raw_fd(), full) { return .Err(TREE_MISSING) }
+    let page = TreePage { path: path.clone() }
+    let names = std.os.DirCursor.new()
+    let buf = std.bytes.Bytes.new()
+    let count = 0u64
+    loop {
+        let .Ok(row) = try names.next(dir, mut buf, 32_768) else { return .Err(TREE_MISSING) }
+        let .Some(entry) = row else { break }
+        count += 1
+        if count > 10000 { page.truncated = true; break }
+        let .Ok(name) = try std.text.from_utf8_slice(buf.view_of()[entry.name_off..entry.name_off+entry.name_len]) else { continue }
+        if !tree_valid_name(name) || !tree_allowed(root, tree_join(full, name)) { continue }
+        let .Some(stat) = tree_leaf(dir, name) else { continue }
+        if page.items.len() == limit { page.truncated = true; break }
+        let rel = tree_join(path, name)
+        let folder = stat.kind is .Dir
+        page.items.push(TreeEntry { path: rel, name, dir: folder, size: if folder { 0 } else { stat.len } })
+    }
+    if !tree_named(dir.raw_fd(), full) { return .Err(TREE_MISSING) }
+    tree_sort(mut page.items)
+    if page.truncated { page.note = "Lista parcial. Abra uma subpasta para ver mais." }
+    .Ok(move page)
+}
+
+fn tree_list(p: Pane, path: str) -> Result<TreePage, str>
+    needs { std.sys.Fs, std.sys.Env, std.os.Libc } {
+    if !tree_relative(path) { return .Err(TREE_MISSING) }
+    let .Some(root) = tree_root(p) else { return .Err(TREE_NO_ROOT) }
+    tree_page(root, path, TREE_ENTRIES)
+}
+
+fn tree_language(path: str) -> str {
+    let name = std.text.lower(hc_base(path))
+    if name == "dockerfile" { return "dockerfile" }
+    let parts = name.split(".")
+    let suffix = parts[parts.len()-1]
+    match suffix {
+        "ts" | "tsx" | "mts" | "cts" => "typescript"
+        "js" | "jsx" | "mjs" | "cjs" => "javascript"
+        "py" => "python"
+        "md" | "mdx" => "markdown"
+        "rs" => "rust"
+        "sh" | "zsh" | "bash" => "shell"
+        "yml" => "yaml"
+        "cpp" | "hpp" | "cc" => "cpp"
+        "h" => "c"
+        "htm" => "html"
+        "rb" => "ruby"
+        "go" | "blood" | "css" | "html" | "xml" | "json" | "sql" | "c" | "php" |
+        "swift" | "diff" | "yaml" | "toml" | "ini" | "java" => suffix.clone()
+        _ => "text"
+    }
+}
+
+// Do not return an incomplete line. A partial key or assignment at a byte
+// boundary must not hide its sensitive value from redact().
+fn tree_cut(raw: [u8], cap: u64) -> u64 {
+    if raw.len <= cap { return raw.len }
+    let end = cap
+    while end > 0 && raw[end-1] != 10 { end -= 1 }
+    end
+}
+
+fn tree_bytes(path: str, raw: [u8]) -> Document {
+    let end = tree_cut(raw, TREE_LIMIT)
+    let out = Document { path: path.clone(), text: "", language: tree_language(path), truncated: raw.len > TREE_LIMIT }
+    if std.bytes.find_byte(raw, 0, raw.len, 0) < raw.len {
+        out.note = "Arquivo binário sem prévia de texto."
+        return move out
+    }
+    let .Ok(text) = try std.text.from_utf8_slice(raw[0..end]) else {
+        out.note = "Arquivo sem texto UTF-8 legível."
+        return move out
+    }
+    out.text = redact(text)
+    if out.truncated { out.note = "Prévia limitada a 1 MiB de linhas completas." }
+    move out
+}
+
+fn tree_preview(root: TreeRoot, path: str) -> Result<Document, str>
+    needs { std.sys.Fs, std.os.Libc } {
+    if path == "" || !tree_relative(path) { return .Err(TREE_MISSING) }
+    let full = tree_join(root.base, path)
+    if !tree_allowed(root, full) { return .Err(TREE_MISSING) }
+    let name = hc_base(path)
+    let folder = full[0..full.len()-name.len()-1].clone()
+    let .Ok(dir) = try tree_dir(folder) else { return .Err(TREE_MISSING) }
+    defer dir.close_quiet()
+    let .Some(info) = tree_leaf(dir, name) else { return .Err(TREE_MISSING) }
+    if !(info.kind is .File) || !tree_named(dir.raw_fd(), folder) { return .Err(TREE_MISSING) }
+    let .Ok(file) = try dir.open_at_bytes(name, std.os.O_RDONLY | std.os.O_NONBLOCK | std.os.o_nofollow(), 0)
+        else { return .Err(TREE_MISSING) }
+    defer std.sys.Fs.close_quiet(move file)
+    let .Ok(before) = try std.sys.Fs.stat_fd(file) else { return .Err(TREE_MISSING) }
+    if before != info || !tree_named(file.borrow().raw_fd(), full) { return .Err(TREE_MISSING) }
+    let bytes = std.bytes.Bytes.new()
+    let cap = std.num.min(info.len, TREE_LIMIT + 1)
+    while bytes.len() < cap {
+        let n = std.sys.Fs.read_at(file, bytes.len(), cap - bytes.len(), mut bytes) ?? 0
+        if n == 0 { return .Err(TREE_MISSING) }
+    }
+    let .Some(after) = tree_leaf(dir, name) else { return .Err(TREE_MISSING) }
+    if before != after || !tree_named(file.borrow().raw_fd(), full) { return .Err(TREE_MISSING) }
+    .Ok(tree_bytes(path, bytes.view_of()))
+}
+
+fn tree_file(p: Pane, path: str) -> Result<Document, str>
+    needs { std.sys.Fs, std.sys.Env, std.os.Libc } {
+    if path == "" || !tree_relative(path) { return .Err(TREE_MISSING) }
+    let .Some(root) = tree_root(p) else { return .Err(TREE_NO_ROOT) }
+    tree_preview(root, path)
+}

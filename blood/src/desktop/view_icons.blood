@@ -1,0 +1,157 @@
+/// Local vector marks render at the output scale without an icon font.
+namespace pastor
+
+priv fn desk_path(mut c: ui.canvas.Ctx, stroke: ui.canvas.StrokeStyle, pts: [f32]) {
+    let i = 2u64
+    while i+1 < pts.len {
+        c.line(ui.canvas.Pt.new(pts[i-2],pts[i-1]), ui.canvas.Pt.new(pts[i],pts[i+1]), stroke)
+        i += 2
+    }
+}
+
+fn desk_icon(mut v: ui.View<Signal>, icon: str, color: u32) {
+    v.canvas_static("symbol-${icon}", ui.Size { w:20.0, h:20.0 }) { mut c =>
+        let st = ui.canvas.StrokeStyle { ink:desk_rgb(color), width:1.75, caps:ui.CAP_ROUND }
+        let center = ui.canvas.Pt.new(10.0,10.0)
+        match icon {
+            "plus" => {
+                desk_path(mut c, st, [3.0,10.0,17.0,10.0])
+                desk_path(mut c, st, [10.0,3.0,10.0,17.0])
+            }
+            "close" => {
+                desk_path(mut c, st, [4.0,4.0,16.0,16.0])
+                desk_path(mut c, st, [4.0,16.0,16.0,4.0])
+            }
+            "more" => {
+                for i in [4.0f32,10.0f32,16.0f32] { c.arc(ui.canvas.Pt.new(i,10.0), 0.63, 0.0, 6.283, st) }
+            }
+            "search" => {
+                c.arc(ui.canvas.Pt.new(8.4,8.4), 6.2, 0.0, 6.283, st)
+                desk_path(mut c, st, [13.0,13.0,17.5,17.5])
+            }
+            "gear" => {
+                c.arc(center, 3.1, 0.0, 6.283, st)
+                desk_path(mut c, st, [8.0,1.6,12.0,1.6,12.7,3.8,14.5,4.8,16.7,4.5,18.5,7.7,16.8,9.3,16.8,10.9,18.5,12.4,16.7,15.6,14.5,15.2,12.7,16.2,12.0,18.4,8.0,18.4,7.3,16.2,5.5,15.2,3.3,15.6,1.5,12.4,3.2,10.9,3.2,9.3,1.5,7.7,3.3,4.5,5.5,4.8,7.3,3.8,8.0,1.6])
+            }
+            "chat" => {
+                c.arc(center, 7.9, 2.82, 8.06, st)
+                desk_path(mut c, st, [2.5,12.5,1.7,18.1,8.4,17.7])
+            }
+            "folder" => desk_path(mut c, st, [2.0,4.0,8.0,4.0,10.2,6.2,18.0,6.2,18.0,16.0,2.0,16.0,2.0,4.0])
+            "document" => {
+                desk_path(mut c, st, [4.0,2.0,12.0,2.0,16.0,6.0,16.0,18.0,4.0,18.0,4.0,2.0])
+                desk_path(mut c, st, [11.7,2.0,11.7,6.4,16.0,6.4])
+                desk_path(mut c, st, [7.0,10.4,13.0,10.4])
+                desk_path(mut c, st, [7.0,13.6,11.0,13.6])
+            }
+            "spaces" => {
+                desk_path(mut c, st, [1.7,6.0,10.0,2.0,18.3,6.0,10.0,10.0,1.7,6.0])
+                desk_path(mut c, st, [1.7,10.0,10.0,14.0,18.3,10.0])
+                desk_path(mut c, st, [1.7,14.0,10.0,18.0,18.3,14.0])
+            }
+            "tree" => {
+                desk_path(mut c, st, [3.4,2.0,3.4,16.0,8.0,16.0])
+                desk_path(mut c, st, [3.4,7.0,8.0,7.0])
+                desk_path(mut c, st, [11.0,7.0,17.0,7.0])
+                desk_path(mut c, st, [11.0,16.0,17.0,16.0])
+            }
+            "send" => desk_path(mut c, st, [1.7,8.5,18.1,2.0,12.7,18.0,9.0,11.4,1.7,8.5,9.0,11.4,18.1,2.0])
+            "bolt" => desk_path(mut c, st, [11.7,1.4,3.0,11.0,9.2,11.0,8.5,18.6,17.0,8.4,11.1,8.4,11.7,1.4])
+            "terminal" => {
+                desk_path(mut c, st, [2.0,3.3,18.0,3.3,18.0,16.7,2.0,16.7,2.0,3.3])
+                desk_path(mut c, st, [5.5,7.0,8.4,9.6,5.5,12.0])
+                desk_path(mut c, st, [10.6,12.6,14.6,12.6])
+            }
+            "attachment" => {
+                desk_path(mut c, st, [14.4,7.8,8.2,14.0,6.0,11.8,13.5,4.3])
+                c.arc(ui.canvas.Pt.new(15.1,5.9), 2.3, 3.92, 7.1, st)
+                desk_path(mut c, st, [16.8,7.6,7.7,16.7])
+                c.arc(ui.canvas.Pt.new(5.4,14.3), 3.3, 0.78, 3.92, st)
+                desk_path(mut c, st, [3.0,12.0,11.3,3.7])
+            }
+            "check" => desk_path(mut c, st, [3.4,10.0,8.1,14.6,16.7,5.1])
+            "copy" => {
+                desk_path(mut c, st, [7.0,6.3,17.0,6.3,17.0,17.7,7.0,17.7,7.0,6.3])
+                desk_path(mut c, st, [3.0,13.2,3.0,2.3,12.7,2.3])
+            }
+            "back" => desk_path(mut c, st, [12.8,3.6,6.4,10.0,12.8,16.4])
+            "next" => desk_path(mut c, st, [7.2,3.6,13.6,10.0,7.2,16.4])
+            "down" => desk_path(mut c, st, [3.8,7.3,10.0,13.3,16.2,7.3])
+            "up" => desk_path(mut c, st, [3.8,12.7,10.0,6.7,16.2,12.7])
+            "refresh" => {
+                c.arc(center,7.0,0.2,5.5,st)
+                desk_path(mut c, st,[15.0,1.1,15.0,5.4,10.7,5.4])
+            }
+            "filter" => {
+                desk_path(mut c, st,[2.0,5.0,18.0,5.0])
+                desk_path(mut c, st,[5.0,10.0,15.0,10.0])
+                desk_path(mut c, st,[8.0,15.0,12.0,15.0])
+            }
+            _ => c.arc(center,6.8,0.0,6.283,st)
+        }
+    }
+}
+
+fn desk_mark(t: DeskTheme, mut v: ui.View<Signal>) {
+    v.canvas_static("staff", ui.Size { w:31.0, h:36.0 }) { mut c =>
+        let pen = ui.canvas.StrokeStyle { ink:desk_rgb(t.vivid), width:4.8, caps:ui.CAP_ROUND }
+        desk_path(mut c, pen, [5.4,32.0,8.6,12.5])
+        c.cubic_bezier(ui.canvas.Pt.new(8.6,12.5), ui.canvas.Pt.new(11.4,-1.6), ui.canvas.Pt.new(26.3,2.2), ui.canvas.Pt.new(26.3,12.2),pen)
+        c.cubic_bezier(ui.canvas.Pt.new(26.3,12.2), ui.canvas.Pt.new(26.3,20.4), ui.canvas.Pt.new(16.4,22.2), ui.canvas.Pt.new(15.0,15.7),pen)
+        desk_path(mut c, ui.canvas.StrokeStyle { ink:desk_rgb(t.accent), width:2.5, caps:ui.CAP_ROUND }, [4.1,29.0,8.5,25.7])
+    }
+}
+
+fn desk_avatar(t: DeskTheme, mut v: ui.View<Signal>, agent: str) {
+    let name = control_family(agent)
+    let style = desk_fill(mut v, if name == "opencode" || name == "agy" { 0x09090au32 } else { t.field }, 10.0)
+    v.col("avatar", ui.Box { style, w:.Fixed(38.0), h:.Fixed(38.0), align:.Center, justify:.Center }) { mut v =>
+        if name == "opencode" {
+            v.canvas_static("oc", ui.Size { w:22.0, h:24.0 }) { mut c =>
+                let st = ui.canvas.StrokeStyle {ink:desk_rgb(0xf2f2f2),width:4.4}
+                desk_path(mut c, st, [4.0,0.5,4.0,23.5])
+                desk_path(mut c, st, [18.0,0.5,18.0,23.5])
+                desk_path(mut c, st, [4.0,2.7,18.0,2.7])
+                desk_path(mut c, st, [4.0,21.3,18.0,21.3])
+                desk_path(mut c, ui.canvas.StrokeStyle { ink:desk_rgb(0x505052),width:9.6 }, [11.0,10.0,11.0,19.1])
+            }
+        } else if name == "agy" {
+            v.canvas_static("ag", ui.Size { w:28.0, h:28.0 }) { mut c =>
+                let apex = ui.canvas.Pt.new(14.0,5.5)
+                c.cubic_bezier(ui.canvas.Pt.new(3.4,23.0),ui.canvas.Pt.new(8.0,17.0),ui.canvas.Pt.new(9.5,5.5),apex,
+                    ui.canvas.StrokeStyle {ink:desk_rgb(0x448bff),width:4.6,caps:ui.CAP_ROUND})
+                c.cubic_bezier(apex,ui.canvas.Pt.new(18.5,5.5),ui.canvas.Pt.new(20.0,17.0),ui.canvas.Pt.new(24.6,23.0),
+                    ui.canvas.StrokeStyle {ink:desk_rgb(0xfa5046),width:4.6,caps:ui.CAP_ROUND})
+                c.cubic_bezier(ui.canvas.Pt.new(10.8,7.5),ui.canvas.Pt.new(12.5,4.4),ui.canvas.Pt.new(15.5,4.4),ui.canvas.Pt.new(17.2,7.5),
+                    ui.canvas.StrokeStyle {ink:desk_rgb(0xf9b438),width:4.6,caps:ui.CAP_ROUND})
+            }
+        } else if agent == "shell" { desk_icon(mut v, "terminal", t.soft) }
+        else {
+            let symbol = match name {
+                "codex" => ">_"
+                "claude" => "✳"
+                "pi" => "π"
+                "omp" => "Ω"
+                _ => cut(harness_name(agent),2)
+            }
+            desk_label(mut v, symbol, if name == "claude" { 23.0 } else { 16.0 }, desk_agent_color(t, agent), ui.FACE_MONO)
+        }
+    }
+}
+
+
+/// Spin the eight teeth in the paint pass. Native UI reuses the current layout.
+fn desk_rotor(mut v: ui.View<Signal>, tint: u32, moving: bool) {
+    v.canvas("rotor",ui.Size {w:20.0,h:20.0}) { mut c,_ =>
+        let center=ui.canvas.Pt.new(10.0,10.0)
+        let ink=desk_rgb(tint)
+        c.arc(center,5.35,0.0,6.283,ui.canvas.StrokeStyle {ink,width:2.0})
+        c.arc(center,2.1,0.0,6.283,ui.canvas.StrokeStyle {ink,width:1.2})
+        let drift=if moving { ui.canvas.Drift.Spin {rad_per_s:1.5707964} } else { ui.canvas.Drift.Still }
+        let tooth=ui.canvas.StrokeStyle {ink,width:3.25,drift}
+        for i in 0..8 {
+            let angle=i.to_f32()*0.7853982
+            c.arc(center,7.0,angle,angle+0.335,tooth)
+        }
+    }
+}

@@ -1,0 +1,34 @@
+namespace pastor
+
+@derive(std.Json)
+struct CredentialAnswer {
+    id: str
+    auth: str
+    client: str
+    signature: str = ""
+    label: str = ""
+}
+
+fn key_start(mut m: Model, mode: str) {
+    if !m.webauthn || locked(m) { return }
+    if mode=="login" {
+        if !m.pairing { return }
+        if m.label.trim()=="" {
+            let suffix = if m.seed.len()>=5 { std.text.upper(cut(m.seed,5).replace("…","")) } else { "" }
+            m.label = "Aparelho $suffix"
+        }
+    } else if mode!="register" || !m.connected || !m.inbox.writable { return }
+    request(mut m,"passkey_start","/api/passkey/$mode/begin","{}",mode)
+}
+
+fn key_ready(mut m: Model, s: Signal) {
+    let .Some(req) = request_for(mut m,s.id) else { return }
+    if req.kind!="platform_key" || req.detail!=s.name { return }
+    m.dirty = true
+    let op = req.detail
+    if s.value=="" { toast(mut m,"A chave de acesso não foi usada."); return }
+    let .Ok(answer) = try std.json.decode<CredentialAnswer>(s.value) else { warning(mut m,"A chave de acesso não respondeu."); return }
+    answer.label = m.label.trim()
+    let kind = if op=="login" { "pair" } else { "passkey_added" }
+    request(mut m,kind,"/api/passkey/$op",std.json.encode(answer),"")
+}

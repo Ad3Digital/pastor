@@ -1,0 +1,294 @@
+/// Local, live terminals only. Keep raw labels and foreground details inside
+/// this adapter. The reader receives a single, redacted title per pane.
+namespace pastor
+
+struct HcTerminal {
+    pane: Pane
+    parent: str = ""
+    foreground: str = ""
+    resumed: str = ""
+    osc: str = ""
+    named: str = ""
+    tab_name: str = ""
+}
+
+fn hc_base(s: str) -> str {
+    let end = s.len()
+    while end > 0 && (s.byte(end-1) == 47 || s.byte(end-1) == 92) { end -= 1 }
+    let at = end
+    while at > 0 && s.byte(at-1) != 47 && s.byte(at-1) != 92 { at -= 1 }
+    s[at..end].clone()
+}
+
+fn hc_program(raw: str) -> str {
+    let base = std.text.lower(hc_base(raw.trim()))
+    if base.ends_with(".exe") || base.ends_with(".cmd") || base.ends_with(".bat") {
+        return base[0..base.len()-4].clone()
+    }
+    base
+}
+
+fn hc_agent(raw: str) -> str {
+    let name = hc_program(raw)
+    match name {
+        "claude-code" => "claude"
+        "claude" | "codex" | "opencode" | "pi" | "omp" | "grok" | "hermes"
+        | "antigravity" | "agy" | "muse" | "openclaw" => name
+        _ => ""
+    }
+}
+
+fn hc_agent_of(foreground: str, reported: str) -> str {
+    match hc_program(foreground) {
+        "sh" | "bash" | "zsh" | "fish" | "dash" | "nu" | "pwsh" | "powershell"
+        | "cmd" | "xonsh" | "elvish" => return "shell"
+        _ => {}
+    }
+    let app = hc_agent(reported)
+    if app != "" { return app }
+    let agent = hc_agent(foreground)
+    if agent != "" { agent } else { "shell" }
+}
+
+fn hc_label(raw: str) -> str {
+    if raw.len() > 8192 || !hc_single_line(raw) { return "" }
+    hc_prefix(redact(raw.trim()), 120)
+}
+
+priv fn hc_spinner(c: u32) -> bool {
+    c == 42 || c == 183 || (c >= 0x25a0 && c <= 0x27bf) ||
+        (c >= 0x2b00 && c <= 0x2bff) || (c >= 0x1f300 && c <= 0x1faff)
+}
+
+fn hc_title(raw: str, agent: str, group: str) -> str {
+    let title = hc_label(raw)
+    if agent == "opencode" && title.starts_with("OC | ") { title = title[5..title.len()].trim().clone() }
+    let at = 0u64
+    let glyphs = 0u64
+    while at < title.len() && hc_spinner(title.scalar_at(at)) {
+        glyphs += 1
+        at += std.text.scalar_len(title.byte(at))
+    }
+    if at == title.len() { return "" }
+    if glyphs > 0 && glyphs <= 2 && title.byte(at) == 32 { title = title[at..title.len()].trim().clone() }
+    let parts = title.split(":")
+    let base = parts[0]
+    if !base.contains(" ") && base.contains("@") && !base.starts_with("@") && !base.ends_with("@") { return "" }
+    let fold = std.text.lower(title)
+    if fold == agent || fold == std.text.lower(group) { return "" }
+    title
+}
+
+fn hc_resume(agent: str, resumed: str, raw: str) -> str {
+    let source = hc_agent(resumed)
+    // Herdr exposes this harness as "antigravity" in status.app and
+    // records "agy" in resume.agent for the very same CLI.
+    let same = source == agent || (log_agy(source) && log_agy(agent))
+    if agent == "shell" || agent == "opencode" || (resumed != "" && !same) { return "" }
+    let value = raw.trim()
+    if hc_identifier(value) { return value.clone() }
+    if (agent == "pi" || agent == "omp") && value.starts_with("/") && value.ends_with(".jsonl") &&
+        value.len() <= 4096 && hc_single_line(value) { return value.clone() }
+    ""
+}
+
+fn hc_terminal(row: std.json.Cursor) -> Option<HcTerminal> {
+    let id = hc_field(row, "address")
+    if !hc_address(id) || hc_field(row, "state") != "live" { return .None }
+    let none = std.json.Cursor.new("{}")
+    let fg = row.field("foreground") ?? none
+    let status = row.field("status") ?? none
+    let labels = row.field("labels") ?? none
+    let foreground = hc_field(fg, "name")
+    let resumed = hc_field(labels, "resume.agent")
+    let state = hc_field(status, "state")
+    let app = if state == "" { "" } else { hc_field(status, "app") }
+    let agent = hc_agent_of(foreground, app)
+    let activity = if agent == "shell" { "idle" } else { match state {
+        "working" => "working"
+        "blocked" | "waiting" => "waiting"
+        _ => "idle"
+    } }
+    let cwd = hc_field(fg, "cwd")
+    if cwd == "" { cwd = hc_field(row, "cwd") }
+    if !cwd.starts_with("/") || cwd.len() > 4096 || !hc_single_line(cwd) { cwd = "" }
+    let space = hc_field(labels, "herdr.space").trim().clone()
+    let tab = hc_field(labels, "herdr.tab").trim().clone()
+    if !hc_identifier(tab) { tab = "tab-${id}" }
+    let group = ""
+    let tab_name = ""
+    if hc_identifier(space) {
+        let where = hc_field(labels, "where").trim().clone()
+        let at = 0u64
+        while at + 3 <= where.len() {
+            if where.byte(at) == 32 && where.byte(at+1) == 47 && where.byte(at+2) == 32 { break }
+            at += 1
+        }
+        if at + 3 <= where.len() {
+            group = hc_label(where[0..at])
+            tab_name = hc_label(where[at+3..where.len()])
+        } else { group = hc_label(where) }
+    } else {
+        space = hc_field(labels, "pastor.space").trim().clone()
+        if hc_identifier(space) {
+            group = hc_label(hc_field(labels, "pastor.spaceLabel"))
+            tab_name = hc_label(hc_field(labels, "pastor.tabLabel"))
+        } else { space = "" }
+    }
+    let session = hc_resume(agent, resumed, hc_field(labels, "resume.session"))
+    let pid = fg.u64_or("pid", row.u64_or("pid", 0) ?? 0) ?? 0
+    let born = row.u64_or("created_ms", 0) ?? 0
+    let requested=hc_field(labels,"pastor.model")
+    if agent!="opencode" || !permitted_profile(Profile {agent:"opencode",title:"Perfil",model:requested.clone()}) ||
+        redact(requested)!=requested { requested="" }
+    let pane = Pane { id, agent, cwd, space, tab, group, session, status: activity, pid, born, requested }
+    .Some(HcTerminal { pane, foreground, resumed, parent: hc_field(row, "parent"),
+        osc: hc_field(row, "title"), named: hc_field(row, "name"), tab_name })
+}
+
+fn hc_pane(terminal: HcTerminal, owner: HcTerminal) -> Pane {
+    let pane = terminal.pane.clone()
+    pane.space = owner.pane.space.clone()
+    pane.tab = owner.pane.tab.clone()
+    pane.group = owner.pane.group.clone()
+    if pane.space == "" {
+        pane.space = "hc"
+        pane.tab = "tab-${pane.id}"
+    }
+    if pane.space == "hc" { pane.group = "hc" }
+    if pane.group == "" { pane.group = hc_label(hc_base(pane.cwd)) }
+    if pane.group == "" { pane.group = pane.space.clone() }
+    pane.title = hc_title(terminal.named, pane.agent, pane.group)
+    if pane.title == "" { pane.title = hc_title(terminal.osc, pane.agent, pane.group) }
+    if pane.title == "" {
+        for i in 0..owner.tab_name.len() {
+            let b = owner.tab_name.byte(i)
+            if b < 48 || b > 57 { pane.title = owner.tab_name.clone(); break }
+        }
+    }
+    move pane
+}
+
+fn hc_snapshot(json: str) -> Result<Vec<HcTerminal>, str> {
+    let root = std.json.Cursor.new(json)
+    let .Ok(arr) = try root.field("terminals") else { return .Err(HC_MALFORMED) }
+    let terms: Vec<HcTerminal> = []
+    loop {
+        let .Ok(next) = try arr.next_elem() else { return .Err(HC_MALFORMED) }
+        let .Some(row) = next else { break }
+        if hc_terminal(row) is .Some(terminal) {
+            if terms.len() >= 4096 { return .Err(HC_MALFORMED) }
+            terms.push(move terminal)
+        }
+    }
+    terms.sort_by { (a: HcTerminal, b: HcTerminal) -> std.Ordering =>
+        a.pane.born.cmp(b.pane.born).then(a.pane.id.cmp(b.pane.id))
+    }
+    let by_id = Map.new<str, u64>()
+    let groups = Map.new<str, str>()
+    for i in 0..terms.len() {
+        let id = terms[i].pane.id
+        if by_id.contains(id) { return .Err(HC_MALFORMED) }
+        by_id.insert(id.clone(), i)
+    }
+    // Resolve against the original labels. An orphan or a cycle has no owner.
+    let out: Vec<HcTerminal> = []
+    for i in 0..terms.len() {
+        let owner = i
+        for _ in 0..terms.len() {
+            if terms[owner].pane.space != "" { break }
+            let .Ok(parent) = try by_id.get(terms[owner].parent) else { break }
+            owner = parent
+            if owner == i { break }
+        }
+        if terms[owner].pane.space == "" { owner = i }
+        let entry = terms[i].clone()
+        entry.pane = hc_pane(terms[i], terms[owner])
+        let space = entry.pane.space
+        if (try groups.get(space)) is .Ok(name) { entry.pane.group = name.clone() }
+        else { groups.insert(space.clone(), entry.pane.group.clone()) }
+        out.push(move entry)
+    }
+    .Ok(move out)
+}
+
+priv fn hc_list_raw() -> Result<Vec<HcTerminal>, str>
+    needs { std.os.Libc, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Clock } {
+    let answer = hc_rpc("terminal.list", "{}", HC_READ_MS)
+    if answer is .Err(reason) && reason == HC_WIRE_ERROR { answer = hc_rpc("terminal.list", "{}", HC_READ_MS) }
+    match answer {
+        .Ok(raw) => hc_snapshot(raw)
+        .Err(reason) => .Err(reason)
+    }
+}
+
+struct HcLaunch { space: str, group: str, label: str, cwd: str, target: Program = Program {} }
+
+fn hc_run_params(request: HcLaunch) -> Result<str, str> {
+    let space = request.space
+    let group = request.group
+    let label = request.label
+    let cwd = request.cwd
+    if !hc_identifier(space) || group.len() > 1024 || label.len() > 1024 || !hc_single_line(group) ||
+        !hc_single_line(label) || !hc_single_line(cwd) || cwd.len() > 4096 || (cwd != "" && !cwd.starts_with("/")) {
+        return .Err("Pasta ou nome de terminal inválido.")
+    }
+    let spec = match launch_spec(request.target) {
+        .Ok(value) => value
+        .Err(msg) => return .Err(msg)
+    }
+    let folder = if cwd == "" { "" } else { ",\"cwd\":${std.json.encode(cwd)}" }
+    let profile = if request.target.agent=="opencode" && request.target.model!="" {
+        "\"pastor.model\":${std.json.encode(request.target.model)},"
+    } else { "" }
+    let labels = "{${profile}\"pastor.space\":${std.json.encode(space)},\"pastor.spaceLabel\":${std.json.encode(hc_label(group))},\"pastor.tabLabel\":${std.json.encode(hc_label(label))}}"
+    .Ok("{\"no_parent\":true,\"no_notify\":true,\"labels\":${labels}${folder}${spec}}")
+}
+
+priv fn hc_run(request: HcLaunch) -> Result<Pane, str>
+    needs { std.os.Libc, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Clock } {
+    let params = match hc_run_params(request) {
+        .Ok(data) => data
+        .Err(reason) => return .Err(reason)
+    }
+    let json = match hc_rpc("terminal.run", params, HC_WRITE_MS) {
+        .Ok(data) => data
+        .Err(reason) => return .Err(reason)
+    }
+    let root = std.json.Cursor.new(json)
+    let row = root.field("terminal") ?? root
+    let .Some(terminal) = hc_terminal(row) else { return .Err(HC_MALFORMED) }
+    if terminal.pane.space != request.space {
+        // Old cores silently ignore labels. Only undo a newly created,
+        // unlabelled shell. An assignment by the desktop must stay intact.
+        if terminal.pane.agent == "shell" && (try row.field("labels")) is .Ok(labels) {
+            if (try labels.next_field()) is .Ok(.None) {
+                let _ = hc_write("terminal.kill", hc_terminal_params(terminal.pane.id))
+            }
+        }
+        return .Err("O Herdr não confirmou o espaço do novo terminal.")
+    }
+    .Ok(hc_pane(terminal, terminal))
+}
+
+fn hc_create(cwd: str, label: str, target: Program) -> Result<Pane, str>
+    needs { std.os.Libc, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Clock, SystemCrypto } {
+    let token = new_secret()
+    if token == "" { return .Err("Não foi possível gerar o identificador do espaço.") }
+    hc_run(HcLaunch { space: "pastor-${token}", group: label.clone(), label: label.clone(), cwd: cwd.clone(), target:target.clone() })
+}
+
+fn hc_create_tab(space: str, cwd: str, label: str, target: Program) -> Result<Pane, str>
+    needs { std.os.Libc, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Clock } {
+    let terminals = match hc_list_raw() {
+        .Ok(data) => data
+        .Err(reason) => return .Err(reason)
+    }
+    for terminal in terminals {
+        if terminal.pane.space == space {
+            return hc_run(HcLaunch { space: space.clone(), group: terminal.pane.group.clone(),
+                target:target.clone(), label: label.clone(), cwd: if cwd != "" { cwd.clone() } else { terminal.pane.cwd.clone() } })
+        }
+    }
+    .Err("O espaço não tem terminais ativos.")
+}

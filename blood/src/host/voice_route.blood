@@ -1,0 +1,116 @@
+namespace pastor
+
+fn handset_matches(p: Handset, a: VoiceCommand, owner: str) -> bool {
+    p.owner==owner && p.nonce==a.nonce && p.id==a.id && p.key==a.key
+}
+
+fn voice_control(mut calls: Calls, a: VoiceCommand, owner: str, now: u64) -> Result<VoiceReply,str> {
+    if calls.stopped || !voice_token(a.nonce,128) || a.nonce.len()<24 { return .Err("Ligação indisponível.") }
+    if calls.phone.expires<=now { calls.phone=Handset {} }
+    if a.op=="offer" {
+        if !a.consent || !voice_sdp(a.offer) { return .Err("Entrada de áudio inválida.") }
+        if calls.phone.nonce!="" && calls.phone.state.phase!="ended" { return .Err("Já existe uma ligação em andamento.") }
+        calls.phone=Handset {id:a.id.clone(),key:a.key.clone(),nonce:a.nonce.clone(),owner:owner.clone(),
+            state:VoiceReply {phase:"offer"},offer:a.offer.clone(),expires:now+LIVE_TIMEOUT}
+        return .Ok(calls.phone.state.clone())
+    }
+    if !handset_matches(calls.phone,a,owner) { return .Err("A ligação não está ativa neste aparelho.") }
+    if a.op=="stop" {
+        calls.phone=Handset {}
+        return .Ok(VoiceReply {phase:"ended"})
+    }
+    if calls.phone.state.phase=="ended" { return .Ok(calls.phone.state.clone()) }
+    if a.op=="ready" {
+        if calls.phone.state.phase!="answer" { return .Err(LIVE_DROPPED) }
+        calls.phone.ready=true
+        calls.phone.state.sdp=""
+        calls.phone.state.phase="connecting"
+    } else if a.op=="mute" || a.op=="unmute" {
+        calls.phone.muted=a.op=="mute"
+    } else if a.op=="skip" || a.op=="send" {
+        if calls.phone.state.phase!="confirm" || a.item=="" || a.item!=calls.phone.state.item ||
+            !calls.phone.ready || (a.op=="send" && !a.consent) { return .Err("O pedido mudou. Confira a ligação.") }
+        if a.op=="skip" {
+            calls.phone.result="O usuário descartou o pedido."
+        }
+        let reply=calls.phone.state.clone()
+        calls.phone.awaiting=a.item.clone()
+        calls.phone.state.item=""
+        calls.phone.state.prompt=""
+        calls.phone.state.phase="working"
+        calls.phone.state.note=""
+        calls.phone.expires=now+LIVE_TIMEOUT
+        return .Ok(reply)
+    } else if a.op!="pulse" { return .Err("Comando de voz inválido.") }
+    calls.phone.expires=now+LIVE_TIMEOUT
+    .Ok(calls.phone.state.clone())
+}
+
+fn voice_finish(shared: std.sync.Shared<std.sync.Mutex<Calls>>, a: VoiceCommand, owner: str, item: str, message: str, note: str) {
+    std.sync.Shared.with_mutex<Calls,()>(shared, |mut c: Calls| {
+        if handset_matches(c.phone,a,owner) && c.phone.awaiting==item && item!="" {
+            c.phone.result=message.clone()
+            c.phone.state.note=note.clone()
+        }
+    })
+}
+
+fn live_phone(mut m: Memory, shared: std.sync.Shared<std.sync.Mutex<Calls>>, owner: str, a: VoiceCommand) -> Reply
+    needs {std.os.Libc,std.sys.Unix,std.sys.Net,std.sys.Env,std.sys.Fs,std.sys.Clock,HcSqlite,SystemCrypto} {
+    let now=std.sys.Clock.now()/1_000_000
+    if a.op=="stop" {
+        // Browser keepalive can overtake the initial offer on another
+        // connection. Reserve this nonce so a cancelled call cannot dial.
+        if a.nonce.len()>=24 && voice_token(a.nonce,128) {
+            let _=begin_action(mut m,owner,a.nonce)
+        }
+        let reply=std.sync.Shared.with_mutex<Calls,Result<VoiceReply,str>>(shared,|mut calls: Calls| -> Result<VoiceReply,str> {
+            voice_control(mut calls,a,owner,now)
+        })
+        if reply.is_ok() { m.voice=VoiceTurn {} }
+        return json_reply(VoiceReply {phase:"ended"})
+    }
+    if a.op=="offer" && (!a.consent || !voice_sdp(a.offer)) { return rejected(400,"Confirme o uso do microfone.") }
+    if a.op!="offer" && a.offer!="" { return rejected(400,"Dados de voz inválidos.") }
+    let .Ok(pane)=active_pane(mut m,a.id,a.key,true) else { return rejected(409,"Confira a conversa antes de ligar.") }
+    if pane.agent!="codex" { return rejected(400,"Este agente usa o áudio do computador.") }
+    if a.op=="offer" && !begin_action(mut m,owner,a.nonce) { return rejected(409,"Reabra a ligação.") }
+    let result=std.sync.Shared.with_mutex<Calls,Result<VoiceReply,str>>(shared,|mut c: Calls| -> Result<VoiceReply,str> {
+        voice_control(mut c,a,owner,now)
+    })
+    let .Ok(state)=result else {
+        if result is .Err(msg) { return rejected(409,msg) }
+        return rejected(409,LIVE_DROPPED)
+    }
+    if a.op=="offer" { m.voice=VoiceTurn {} }
+    if a.op=="send" && state.phase=="confirm" {
+        let reader=session_reader(pane)
+        let held=voice_watch(reader,state.prompt,a.nonce,a.item,now)
+        let .Ok(grid)=hc_read_ansi(a.id,0) else {
+            voice_finish(shared,a,owner,a.item,"A tela ficou indisponível.","Não consegui consultar o agente.")
+            return json_reply(VoiceReply {phase:"working"})
+        }
+        let drafts=HcDrafts {}
+        let ok=can_submit("codex",grid) && valid_message(state.prompt) && !state.prompt.starts_with("/") &&
+            hc_send(mut drafts,a.id,state.prompt,true) is .Ok(true)
+        if !ok {
+            voice_finish(shared,a,owner,a.item,"Não consegui confirmar o envio.","Confira o pedido no chat ou no terminal.")
+        } else if held is .Some(watch) {
+            m.voice=watch.clone()
+        } else {
+            voice_finish(shared,a,owner,a.item,NO_VOICE_RESULT,NO_VOICE_RESULT)
+        }
+        return json_reply(VoiceReply {phase:"working"})
+    }
+    if a.op=="skip" { return json_reply(VoiceReply {phase:"working"}) }
+    if a.op=="pulse" && state.phase=="working" && m.voice.nonce==a.nonce && m.voice.item!="" && now>=m.voice.next {
+        let reader=session_reader(pane)
+        let message=voice_check_turn(mut m.voice,reader,now)
+        if message!="" {
+            let note=if message==NO_VOICE_RESULT { NO_VOICE_RESULT } else { "" }
+            voice_finish(shared,a,owner,m.voice.item,message,note)
+            m.voice=VoiceTurn {}
+        }
+    }
+    json_reply(state)
+}

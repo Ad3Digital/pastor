@@ -1,0 +1,142 @@
+/// One bounded, local JSON-RPC exchange per request. A closed socket cancels a
+/// send still held by herdr-core. Never replay a write after losing its reply.
+namespace pastor
+
+const HC_READ_MS: u64 = 5_000
+const HC_WRITE_MS: u64 = 30_000
+const HC_FRAME_LIMIT: u64 = 32 * 1024 * 1024
+const HC_MISSING: str = "Terminal indisponível."
+const HC_WIRE_ERROR: str = "Falha de comunicação com o Herdr."
+const HC_MALFORMED: str = "Resposta inválida do Herdr."
+const HC_TIMEOUT: str = "O Herdr não confirmou a operação a tempo."
+
+fn hc_alnum(c: u8) -> bool {
+    (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57)
+}
+
+fn hc_address(id: str) -> bool {
+    if id.len() < 2 || id.len() > 64 || id.byte(0) != 116 { return false }
+    for i in 1..id.len() {
+        let c = id.byte(i)
+        if !hc_alnum(c) || (c >= 65 && c <= 90) { return false }
+    }
+    true
+}
+
+fn hc_identifier(id: str) -> bool {
+    if id == "" || id.len() > 128 { return false }
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        if !hc_alnum(c) && c != 95 && c != 45 && c != 46 && c != 58 { return false }
+    }
+    true
+}
+
+fn hc_path() -> str needs { std.sys.Env } {
+    if (try std.os.env("HC_SOCKET")) is .Ok(path) { return path }
+    let .Some(uid) = std.os.current_euid() else { return "" }
+    let runtime = std.os.env("XDG_RUNTIME_DIR") ?? "/run/user/${uid}"
+    let name = std.os.env("HC_SESSION") ?? "default"
+    if !runtime.starts_with("/") || !hc_identifier(name) { return "" }
+    "${runtime}/herdr-core/${name}.sock"
+}
+
+// poll(2) uses the remaining budget for the entire RPC, including partial
+// writes and split UTF-8 reads. A slow peer cannot restart it on each byte.
+priv fn hc_ready(fd: std.os.Fd, event: i16, deadline: u64) -> bool needs { std.os.Libc, std.sys.Clock } {
+    loop {
+        let now = std.sys.Clock.now()
+        if now >= deadline { return false }
+        let ms = ((deadline - now + 999_999) / 1_000_000).to_i32()
+        let fds = std.os.poll_batch_fd(fd.borrow(), event)
+        let result = try {
+            std.os.Libc.poll(mut fds, std.ffi.CNfds.from_u64(1), ms)?
+        }
+        match result {
+            .Ok(n) => return n > 0
+            .Err(e) => if e.code != std.os.EINTR { return false }
+        }
+    }
+}
+
+fn hc_exchange(path: str, request: str, timeout_ms: u64) -> Result<str, str>
+    needs { std.os.Libc, std.sys.Unix, std.sys.Net, std.sys.Clock } {
+    if !path.starts_with("/") || path.len() > std.os.UNIX_PATH_MAX || request.len() > HC_FRAME_LIMIT {
+        return .Err(HC_WIRE_ERROR)
+    }
+    let end = std.sys.Clock.now() + timeout_ms * 1_000_000
+    let .Ok(fd) = try { std.os.unix_connect_nonblocking(path)? }
+        else { return .Err(HC_WIRE_ERROR) }
+    defer std.sys.Net.close_quiet(move fd)
+    let .Ok(peer) = try std.sys.Unix.peer(fd) else { return .Err(HC_WIRE_ERROR) }
+    if std.os.current_euid() != .Some(peer.uid()) { return .Err(HC_WIRE_ERROR) }
+
+    let tx = std.bytes.Bytes.with_capacity(request.len() + 1)
+    tx.push_str(request)
+    tx.push_byte(10)
+    let sent: u64 = 0
+    while sent < tx.len() {
+        if !hc_ready(fd, std.os.POLLOUT, end) { return .Err(HC_TIMEOUT) }
+        match (try std.sys.Net.send_from(fd, tx, sent)) {
+            .Ok(n) => {
+                if n == 0 { return .Err(HC_WIRE_ERROR) }
+                sent += n
+            }
+            .Err(e) => if !(e.kind is .WouldBlock) { return .Err(HC_WIRE_ERROR) }
+        }
+    }
+
+    let rx = std.bytes.Bytes.new()
+    while rx.len() < HC_FRAME_LIMIT {
+        if !hc_ready(fd, std.os.POLLIN, end) { return .Err(HC_TIMEOUT) }
+        let start = rx.len()
+        let limit = std.num.min(65_536u64, HC_FRAME_LIMIT - start)
+        match (try std.sys.Net.recv_upto(fd, mut rx, limit)) {
+            .Ok(n) => {
+                if n == 0 { return .Err(HC_WIRE_ERROR) }
+                let stop = std.bytes.find_byte(rx.view_of(), start, rx.len(), 10)
+                if stop < rx.len() {
+                    let .Ok(line) = try std.text.from_utf8_slice(rx.view_of()[0..stop]) else { return .Err(HC_MALFORMED) }
+                    return .Ok(line)
+                }
+            }
+            .Err(e) => if !(e.kind is .WouldBlock) { return .Err(HC_WIRE_ERROR) }
+        }
+    }
+    .Err(HC_MALFORMED)
+}
+
+fn hc_field(data: std.json.Cursor, key: str) -> str { data.str_or(key, "") ?? "" }
+
+fn hc_reply(line: str) -> Result<str, str> {
+    let doc = std.json.Cursor.new(line)
+    let .Ok(_) = try doc.skip_value() else { return .Err(HC_MALFORMED) }
+    if !doc.at_end() { return .Err(HC_MALFORMED) }
+    let root = std.json.Cursor.new(line)
+    if (root.u64_or("id", 0) ?? 0) != 1 || hc_field(root, "jsonrpc") != "2.0" {
+        return .Err(HC_MALFORMED)
+    }
+    if (try root.field("error")) is .Ok(err) {
+        let kind = if (try err.field("data")) is .Ok(data) { hc_field(data, "kind") } else { "" }
+        // Do not echo untrusted core errors, arguments, screen text or filenames.
+        return .Err(match kind {
+            "not_found" | "finished" | "machine_unknown" => HC_MISSING
+            "blocked" => "O terminal aguarda uma decisão ou tem um rascunho aberto."
+            "cancelled" | "unavailable" => HC_TIMEOUT
+            _ => "O Herdr recusou a operação."
+        })
+    }
+    let .Ok(result) = try { root.field("result")?.raw()? } else { return .Err(HC_MALFORMED) }
+    let .Ok(value) = try std.text.from_utf8_slice(result) else { return .Err(HC_MALFORMED) }
+    .Ok(value)
+}
+
+fn hc_rpc(method: str, params: str, timeout_ms: u64) -> Result<str, str>
+    needs { std.os.Libc, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Clock } {
+    let path = hc_path()
+    let request = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":${std.json.encode(method)},\"params\":${params}}"
+    match hc_exchange(path, request, timeout_ms) {
+        .Ok(line) => hc_reply(line)
+        .Err(reason) => .Err(reason)
+    }
+}

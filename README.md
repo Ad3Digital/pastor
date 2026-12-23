@@ -1,8 +1,101 @@
-# Pastor
+# Pastor Blood
 
-A interface para celular já está na `main`. Os instaladores abaixo seguem a versão publicada mais recente.
-Se você usa duas instalações no mesmo PC, cada endereço tem seu próprio pareamento. Use o comando
-que aparece no celular, `pastor pair` no principal ou `pastor-next pair` na prévia separada.
+**Português (Brasil)** · [English](README.en.md) · [Instalação do Blood](blood/docs/INSTALACAO.md) · [Pastor clássico](#pastor-clássico)
+
+**Um agente implementa. Outro revisa. Você acompanha pelo celular.**
+
+O Pastor reúne as conversas dos agentes que rodam no seu computador. Abra uma conversa no
+OpenCode, confira os arquivos alterados e peça ao Codex uma segunda opinião. Antes de enviar,
+você vê o texto e escolhe o destino. Os rascunhos ficam separados por conversa.
+
+![Pastor Blood em vermelho com uma conversa do Antigravity e a escolha de executor e revisor no celular. Dados de exemplo.](assets/pastor-blood.png)
+
+## O que muda no dia a dia
+
+- **Abra o chat direto nos balões.** Veja o código em cores, expanda uma ferramenta ou mude para
+  o terminal. Escolha o vermelho suave ou o azul e use a preferência de movimento do aparelho.
+- **Encontre uma conversa entre centenas.** Pesquise as abas do OpenCode por número ou nome.
+  Renomeie no aparelho, busque mensagens antigas e abra o trecho com o contexto em volta.
+- **Acompanhe o trabalho sem perder a pergunta.** A engrenagem indica a atividade e o arquivo
+  em uso. Ações concluídas ficam agrupadas. Erros e pedidos de aprovação continuam à vista.
+- **Escolha o modelo e acompanhe o consumo.** Use **Rápido → Modelos** ou `/models`. A faixa
+  mostra limites de cinco horas e da semana, renovação, contexto e tokens por segundo quando
+  o agente fornece esses dados.
+- **Combine ferramentas e computadores.** Abra perfis de execução e revisão, como DeepSeek no
+  OpenCode e Astra no Codex. Confira a prévia antes de encaminhar. Cada estação tem seu próprio
+  pareamento. Os modelos, permissões e custos dependem das suas contas.
+- **Use o celular ou a janela Linux.** Abra anexos, confira mudanças e, com uma conta compatível,
+  fale com o Codex pelo microfone do celular. A janela Linux usa Blood Native UI.
+
+[Guia de uso](blood/README.md) · [Perfis](blood/docs/INSTALACAO.md#escolher-executor-revisor-e-estação) · [Voz](blood/docs/INSTALACAO.md#voz) · [Código do servidor](blood/src/host) · [Código da interface](blood/src/mobile)
+
+## Quanto tempo leva para abrir uma conversa?
+
+Ao abrir uma conversa de **40 mensagens**, a versão desta publicação ficou **4,1× mais
+rápida no WebKit** e **2,7× no Chromium** em relação à prévia anterior feita com React e Blood.
+
+| Navegador | Prévia anterior | Pastor Blood | Ganho |
+| --- | ---: | ---: | ---: |
+| WebKit | 272 ms | 67 ms | **4,1×** |
+| Chromium | 128 ms | 48 ms | **2,7×** |
+
+São medianas de 11 rodadas locais por versão e navegador em Linux com dados simulados.
+A medição vai do toque na conversa até a exibição dos 40 balões. O tempo para o modelo
+responder, a rede móvel e um iPhone físico ficaram fora do teste.
+
+[Método, versões e limites](blood/docs/VALIDACAO.md) · [Dados das rodadas](blood/docs/medicoes-main.json)
+
+<details>
+<summary>Ver também a primeira medição, com ganhos de 4× e 3×</summary>
+
+A primeira compilação testada (`blood-fa42acd99d6c`) usou o mesmo cenário.
+A tabela acima mostra a repetição com a compilação desta publicação (`blood-36055ad84fad`).
+
+![Primeira medição. O WebKit passou de 303 para 76 ms e o Chromium de 143 para 47 ms.](assets/pastor-blood-benchmark.png)
+
+[Dados da primeira medição](blood/docs/medicoes.json)
+
+</details>
+
+## Qual versão instalar?
+
+| Seu objetivo | Caminho |
+| --- | --- |
+| Testar o Blood com Herdr Core em Linux x86-64 | [Preparar o computador](blood/docs/INSTALACAO.md) |
+| Abrir o Blood no celular pela rede privada | [Conectar pelo Tailscale](blood/docs/INSTALACAO.md#acesso-pelo-tailscale) |
+| Usar os instaladores e o atualizador da versão estável | [Windows](#instalar-no-windows) ou [Linux](#instalar-no-linux) |
+
+O Blood está na `main` como **prévia opcional**. O servidor e a linha de comando são
+executáveis Blood. O navegador roda Blood em WebAssembly, com HTML, CSS e JavaScript para
+acessar os recursos do aparelho. Essa edição dispensa React e Bun. A interface está em português.
+
+> [!IMPORTANT]
+> [Blood](https://blood-lang.org/) está em pré-alfa. Comece com um projeto de teste, em uma
+> estação privada. A instalação fica separada do Pastor clássico. O comando `pastor update`
+> continua na edição estável.
+
+Com os [pré-requisitos](blood/docs/INSTALACAO.md#pré-requisitos) instalados, execute no Linux
+como seu usuário, sem `sudo`.
+
+```bash
+git clone --depth 1 --branch main https://github.com/Ad3Digital/pastor.git pastor-blood
+cd pastor-blood/blood
+./scripts/setup-linux.sh
+~/.local/bin/pastor-blood-native pair
+PASTOR_PORT=18798 ~/.local/bin/pastor-blood-native serve
+```
+
+Abra [127.0.0.1:18798](http://127.0.0.1:18798/) **no mesmo computador** e digite o código.
+Deixe o terminal aberto. Para ver uma conversa, inicie um agente no [Herdr Core](https://herdr.dev/core/).
+Se a turma já recebeu um endereço privado, use o [guia do celular](blood/docs/INSTALACAO.md#iphone-e-estações-privadas).
+
+---
+
+## Pastor clássico
+
+Os instaladores desta seção acompanham a versão estável. Se você usa duas instalações no mesmo
+PC, cada endereço tem seu próprio pareamento. Use o comando que aparece no celular, `pastor pair`
+no principal ou `pastor-next pair` na prévia clássica separada.
 
 <p align="center">
   <img src="assets/social-card.png" alt="O cajado do Pastor ao lado do nome Pastor e da frase: seus agentes de IA, no seu celular." width="640">

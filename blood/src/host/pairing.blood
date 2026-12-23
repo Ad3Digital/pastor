@@ -1,0 +1,229 @@
+namespace pastor
+
+const CODE_ALPHABET: str = "23456789ABCDEFGHJKMNPQRSTWXYZ"
+
+@derive(std.Json)
+struct Pending {
+    @std.Json(rename: "codeHash") hash: str
+    @std.Json(rename: "expiresAt") expires: u64
+    @std.Json(rename: "attemptsLeft") attempts: u64
+    @std.Json(rename: "tokenLifetimeMs", omit_empty: true) lifetime: Option<u64> = .None
+}
+
+@derive(std.Json)
+struct Device {
+    label: str
+    @std.Json(rename: "tokenHash") digest: str
+    @std.Json(rename: "linkedHashes", omit_empty: true) linked: Vec<str> = []
+    @std.Json(rename: "createdAt") created: u64 = 0
+    @std.Json(rename: "lastSeenAt") seen: u64 = 0
+    @std.Json(rename: "expiresAt", omit_empty: true) expires: Option<u64> = .None
+    @std.Json(omit_empty: true) companion: str = ""
+    imported: bool = false
+}
+
+@derive(std.Json)
+struct Registry {
+    devices: Vec<Device>
+    @std.Json(omit_empty: true) revoked: Vec<str> = []
+    @std.Json(omit_empty: true) previous: Map<str,u64> = Map.new()
+}
+
+fn normal_code(raw: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for c in raw.chars() {
+        if c > 127 { continue }
+        let b: u32 = if c >= 97 && c <= 122 { c - 32 } else { c }
+        for i in 0..CODE_ALPHABET.len() {
+            if CODE_ALPHABET.byte(i).to_u32() == b { out.push_byte(b.to_u8()); break }
+        }
+    }
+    out.to_str() ?? ""
+}
+
+fn valid_label(label: str) -> bool {
+    if label.trim() == "" || label.trim() != label || label.len() > 192 { return false }
+    let n = 0u64
+    for c in label.chars() {
+        if c < 32 || (c >= 127 && c <= 159) || (c >= 0x200b && c <= 0x200f) ||
+            (c >= 0x2028 && c <= 0x202e) || (c >= 0x2060 && c <= 0x206f) ||
+            c == 0xfeff || c == 0xad || c == 0x061c { return false }
+        n += if c > 65535 { 2 } else { 1 }
+    }
+    n <= 48
+}
+
+fn live_device(d: Device, now: u64) -> bool {
+    if d.expires is .Some(until) { return now < until }
+    true
+}
+
+fn read_registry_file(root: str) -> Option<Registry> needs { std.sys.Fs } {
+    let file = "$root/paired-devices.json"
+    if !(std.sys.Fs.exists(file) ?? true) { return .Some(Registry { devices: [] }) }
+    let .Ok(data) = try file_text(file, 1_048_576) else { return .None }
+    let .Ok(reg) = try std.json.decode<Registry>(data) else { return .None }
+    let seen: Set<str> = Set.new()
+    for d in reg.devices {
+        if !valid_label(d.label) || d.digest.len() != 64 || d.linked.len() > 4 || !seen.insert(d.label.clone()) { return .None }
+        for h in d.linked { if h.len() != 64 { return .None } }
+    }
+    .Some(move reg)
+}
+
+/// The old registry is an optional, read-only source. No bearer or hash is
+/// copied into the new devices array. Revoking an old device in either
+/// instance invalidates that key here. One origin can never mix both registries.
+fn read_registry(root: str) -> Option<Registry> needs { std.sys.Fs, std.sys.Env } {
+    let .Some(result) = read_registry_file(root) else { return .None }
+    for d in result.devices { if d.imported { return .None } }
+    let earlier = env("PASTOR_IMPORT_DIR")
+    if earlier == "" { return .Some(move result) }
+    if earlier == root || !earlier.starts_with("/") || (std.sys.Fs.resolve(earlier) ?? "") != earlier {
+        return .None
+    }
+    let .Ok(info) = try std.sys.Fs.stat(earlier) else { return .None }
+    if !(info.kind is .Dir) || (info.mode & 63) != 0 { return .None }
+    let .Some(old) = read_registry_file(earlier) else { return .None }
+    let used: Set<str> = Set.new()
+    for d in result.devices { let _ = used.insert(d.label.clone()) }
+    for d in old.devices {
+        if result.revoked.contains(d.digest) || used.contains(d.label) || d.companion != "" { continue }
+        let imported = d.clone()
+        imported.imported = true
+        imported.seen = std.num.max(d.seen,result.previous.get(d.digest) ?? 0)
+        result.devices.push(move imported)
+    }
+    .Some(move result)
+}
+
+fn persist_registry(root: str, reg: Registry) -> bool needs { std.sys.Fs, SystemCrypto } {
+    let disk = Registry {devices:[],revoked:reg.revoked.clone()}
+    for device in reg.devices {
+        if device.imported { disk.previous.insert(device.digest.clone(),device.seen) }
+        else { disk.devices.push(device.clone()) }
+    }
+    let body = std.json.encode(disk)
+    body.len() <= 1_048_576 && secure_save("$root/paired-devices.json", body)
+}
+
+fn find_token(reg: Registry, token: str) -> Option<u64> needs { SystemCrypto } {
+    if token == "" || token.len() > 512 { return .None }
+    let digest = sha256(token)
+    let found: Option<u64> = .None
+    for i in 0..reg.devices.len() {
+        let d = reg.devices[i]
+        if hash_equal(digest, d.digest) { found = .Some(i) }
+        for h in d.linked {
+            if hash_equal(digest, h) { found = .Some(i) }
+        }
+    }
+    found
+}
+
+fn public_list(reg: Registry, current: str, now: u64) -> Vec<PublicDevice> {
+    let out: Vec<PublicDevice> = []
+    for d in reg.devices {
+        out.push(PublicDevice { label: d.label.clone(), created: d.created, seen: d.seen,
+            expires: d.expires, current: d.label == current, expired: !live_device(d, now) })
+    }
+    move out
+}
+
+fn begin_pair(root: str, now: u64, lifetime: u64) -> str needs { std.sys.Fs, SystemCrypto } {
+    if lifetime > 315_360_000_000 { return "" }
+    let code = random_code()
+    let hash = sha256(code)
+    if code.len() != 8 || hash.len() != 64 { return "" }
+    let pending = Pending { hash, attempts: 5, expires: now + 600_000,
+        lifetime: if lifetime == 0 { .None } else { .Some(lifetime) } }
+    if secure_save("$root/pairing-pending.json", std.json.encode(pending)) { code } else { "" }
+}
+
+fn enroll(root: str, request: PairRequest, now: u64) -> Result<Enrolled, str>
+    needs { std.sys.Fs, SystemCrypto, std.sys.Env } {
+    let label = request.label.trim()
+    if !valid_label(label) { return .Err("Nome do dispositivo inválido.") }
+    let file = "$root/pairing-pending.json"
+    let .Ok(raw) = try file_text(file, 2048) else { return .Err("Gere um novo código no computador.") }
+    let .Ok(pending) = try std.json.decode<Pending>(raw) else { return .Err("Código indisponível.") }
+    if pending.attempts == 0 || pending.attempts > 5 || now >= pending.expires {
+        std.sys.Fs.remove(file) ?? ()
+        return .Err("Código expirado.")
+    }
+    let code = normal_code(request.code)
+    if code.len() != 8 || !hash_equal(sha256(code), pending.hash) {
+        pending.attempts -= 1
+        if pending.attempts == 0 || !secure_save(file, std.json.encode(pending)) {
+            std.sys.Fs.remove(file) ?? ()
+        }
+        return .Err("Código inválido.")
+    }
+    let .Some(reg) = read_registry(root) else { return .Err("Registro de dispositivos indisponível.") }
+    let entries: Vec<Device> = []
+    for d in reg.devices {
+        if label != d.label { entries.push(d.clone()) }
+        else if live_device(d, now) { return .Err("Esse nome já está em uso.") }
+    }
+    let token = random_token()
+    let digest = sha256(token)
+    if token.len() != 43 || digest.len() != 64 { return .Err("Falha ao criar o token.") }
+    let expires: Option<u64> = .None
+    if pending.lifetime is .Some(age) {
+        if age == 0 || age > 315_360_000_000 { return .Err("Validade inválida.") }
+        expires = .Some(now + age)
+    }
+    entries.push(Device { label: label.clone(), digest, created: now, seen: now, expires })
+    // Spend the code before inserting its bearer. A failed write requires a new code.
+    reg.devices = move entries
+    if (try std.sys.Fs.remove(file)).is_err() || !persist_registry(root, reg) {
+        return .Err("Não foi possível concluir o pareamento.")
+    }
+    .Ok(Enrolled { token, label })
+}
+
+fn revoke(root: str, name: str) -> bool needs { std.sys.Fs, SystemCrypto, std.sys.Env } {
+    let .Some(reg) = read_registry(root) else { return false }
+    let entries: Vec<Device> = []
+    let removed = ""
+    for d in reg.devices {
+        if d.label == name {
+            removed = d.digest.clone()
+            if d.imported { reg.revoked.push(removed.clone()) }
+            break
+        }
+    }
+    if removed == "" { return false }
+    for d in reg.devices {
+        if d.label != name && d.companion != removed { entries.push(d.clone()) }
+    }
+    reg.devices = move entries
+    persist_registry(root, reg)
+}
+
+test "paired-devices registry is compatible, including companion tokens and expiry" {
+    provide { SystemCrypto } {
+        let token = "existing"
+        let digest = sha256(token)
+        let linked = sha256("companion")
+        let data = "{\"devices\":[{\"label\":\"iPhone\",\"tokenHash\":\"$digest\",\"linkedHashes\":[\"$linked\"],\"createdAt\":1,\"lastSeenAt\":3}]}"
+        let .Ok(reg) = try std.json.decode<Registry>(data) else { assert(false); return }
+        assert(find_token(reg, token).is_some())
+        assert(find_token(reg, "companion").is_some())
+        assert(find_token(reg, "").is_none())
+        assert(find_token(reg, "wrong").is_none())
+        assert(live_device(reg.devices[0], 30))
+        reg.devices[0].expires = .Some(30)
+        assert(!live_device(reg.devices[0], 30))
+        let public = std.json.encode(public_list(reg, "iPhone", 31))
+        assert(!public.contains(digest) && !public.contains(linked))
+        assert(std.json.encode(reg).contains("\"tokenHash\""))
+    }
+}
+
+test "pairing code and names" {
+    assert(normal_code("23gk-poQy z") == "23GKPQYZ")
+    assert(!valid_label("ABC\nX"))
+    assert(!valid_label("") && valid_label("Antônio"))
+    assert(!valid_label("expiração\u{202e}"))
+}

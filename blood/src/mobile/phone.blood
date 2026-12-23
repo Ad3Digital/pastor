@@ -1,0 +1,42 @@
+namespace pastor
+
+fn call_label(m: Model) -> str {
+    if !in_call(m) { return "Ligação com o Codex" }
+    match m.call.live.phase {
+        "microphone" => "Liberar microfone"
+        "working" => "Codex trabalhando"
+        "confirm" => "Conferir pedido"
+        "listening" => if m.call.muted { "Microfone desligado" } else { "Ouvindo" }
+        _ => "Conectando…"
+    }
+}
+
+fn call_panel(m: Model) -> str {
+    let .Some(ch)=current(m) else { return "" }
+    let header="<div class=call-id>${logo(ch.agent)}<span><strong>${html(channel_name(m,ch))}</strong><small>Codex · ${html(m.inbox.station)}</small></span></div>"
+    let out = header.clone()
+    if !in_call(m) {
+        out.push("<p>O áudio deste aparelho vai para a OpenAI pela conta do Codex do computador. A ligação pode consumir a sua cota.</p>")
+        out.push("<p>Confira o pedido antes de enviar. O Codex lê a resposta final em voz alta. Mantenha esta tela aberta durante a ligação.</p>")
+        out.push(text_button("call","start","Ligar neste aparelho","primary large","phone",busy(m,"live") || busy(m,"hangup")))
+        out.push(line_button("call","local","Usar o microfone do computador","device","Atalho F8"))
+        return out
+    }
+    let live=m.call.live
+    if live.user!="" { out.push("<div class='speech own'><small>Você</small><p>${html(live.user)}</p></div>") }
+    if live.speaker!="" { out.push("<div class=speech><small>Codex</small><p>${html(live.speaker)}</p></div>") }
+    if live.note!="" { out.push("<p class=notice>${html(live.note)}</p>") }
+    if live.phase=="confirm" && live.item!="" {
+        out.push("<h3>Enviar ao Codex</h3><p class=review>${html(live.prompt)}</p>")
+        let wait=m.call_intent!="" || m.call.pending=="send" || m.call.pending=="skip"
+        let reject=text_button("call","skip","Descartar","line","",wait)
+        let send=text_button("call","send","Enviar","primary","send",wait)
+        out.push("<div class='split speech-actions'>$reject$send</div>")
+    }
+    if m.call.needs_sound { out.push(text_button("call","sound","Ouvir a ligação","line","phone")) }
+    let mute=if m.call.muted { "Ativar microfone" } else { "Silenciar" }
+    let controls=text_button("call","toggle",mute,"line",if m.call.muted { "mic" } else { "mute" },!m.call.linked)
+    let stop=text_button("call","stop","Desligar","line destructive","phone")
+    out.push("<div class='split speech-actions'>$controls$stop</div>")
+    out
+}

@@ -1,0 +1,149 @@
+namespace pastor
+
+struct CallState {
+    id: str = ""
+    key: str = ""
+    nonce: str = ""
+    live: VoiceReply = VoiceReply {}
+    muted: bool = false
+    linked: bool = false
+    posted: bool = false
+    new_audio: bool = false
+    open: u64 = 0
+    next: u64 = 0
+    pending: str = ""
+    needs_sound: bool = false
+}
+
+fn in_call(m: Model) -> bool { m.call.nonce!="" }
+
+fn can_phone(m: Model) -> bool {
+    if !m.rtc || !m.inbox.phone_voice || !m.inbox.writable || m.terminal || !m.online || m.key=="" { return false }
+    if current(m) is .Some(c) { return c.agent=="codex" && c.key==m.key }
+    false
+}
+
+fn send_phone(mut m: Model, op: str, data: str="") {
+    if !in_call(m) || (busy(m,"live") && op!="stop") { return }
+    let cmd = VoiceCommand {op:op.clone(),id:m.call.id.clone(),key:m.call.key.clone(),nonce:m.call.nonce.clone(),
+        offer:if op=="offer" { data.clone() } else { "" },
+        item:if op=="send" || op=="skip" { m.call.live.item.clone() } else { "" },
+        consent:op=="send" || op=="offer"}
+    let nonce=m.call.nonce.clone()
+    let kind=if op=="stop" { "hangup" } else { "live" }
+    if op=="offer" { m.call.posted=true }
+    m.call.pending=op.clone()
+    m.call.next=m.now+850
+    request(mut m,kind,"/api/live",std.json.encode(cmd),nonce)
+}
+
+fn media(mut m: Model, name: str, value: str="") {
+    push(mut m,Effect {kind:"media",name:name.clone(),extra:m.call.nonce.clone(),value:value.clone()})
+}
+
+fn hang_up(mut m: Model, message: str="") {
+    if !in_call(m) { return }
+    media(mut m,"stop")
+    if m.call.posted && m.token!="" { send_phone(mut m,"stop") }
+    m.call_intent=""
+    m.call_item=""
+    m.call=CallState {}
+    if m.panel=="call" { m.panel="" }
+    if message!="" { warning(mut m,message) }
+    m.dirty=true
+}
+
+fn next_call(mut m: Model) {
+    if !in_call(m) { return }
+    if !can_phone(m) || m.panel!="call" || m.key!=m.call.key || m.id!=m.call.id || m.paused {
+        hang_up(mut m)
+        return
+    }
+    if !m.call.linked && m.now>m.call.open+48_000 { hang_up(mut m,"A ligação não conectou a tempo."); return }
+    if busy(m,"live") || !m.call.posted { return }
+    if m.call.next<=m.now && m.call.live.phase!="binding" { send_phone(mut m,"pulse") }
+}
+
+fn call_click(mut m: Model, action: str) {
+    if m.panel!="call" { return }
+    if action=="stop" { hang_up(mut m); m.panel=""; return }
+    if !can_phone(m) { hang_up(mut m); return }
+    if action=="start" && !in_call(m) {
+        if m.seed.len()<16 || busy(m,"live") || busy(m,"hangup") { return }
+        m.next+=1
+        m.call=CallState {nonce:"${m.seed}-${m.now}-${m.next}",id:m.id.clone(),key:m.key.clone(),
+            live:VoiceReply {phase:"microphone"},open:m.now}
+        media(mut m,"start")
+        return
+    }
+    if action=="local" && !in_call(m) { choose_action(mut m,"voice",""); return }
+    if !in_call(m) { return }
+    if action=="sound" { m.call.needs_sound=false; media(mut m,"sound"); return }
+    if action=="toggle" && m.call.linked {
+        m.call.muted=!m.call.muted
+        let op=if m.call.muted { "mute" } else { "unmute" }
+        media(mut m,op)
+        m.call.new_audio=true
+        if !busy(m,"live") { m.call.new_audio=false; send_phone(mut m,op) }
+        return
+    }
+    if (action=="send" || action=="skip") && m.call.live.phase=="confirm" &&
+        m.call.live.item!="" && m.call.live.prompt!="" && m.call.pending!="send" && m.call.pending!="skip" {
+        if busy(m,"live") {
+            // The in-flight heartbeat must complete before this one explicit
+            // command. Preserve its item id so an incoming prompt cannot win.
+            m.call_intent=action.clone()
+            m.call_item=m.call.live.item.clone()
+        } else { send_phone(mut m,action) }
+    }
+}
+
+fn phone_media(mut m: Model,s: Signal) {
+    if !in_call(m) || s.seed!=m.call.nonce { return }
+    if s.name=="offer" && m.call.live.phase=="microphone" {
+        m.call.live.phase="offer"
+        send_phone(mut m,"offer",s.value)
+    } else if s.name=="connected" && m.call.live.phase=="binding" {
+        m.call.live.phase="connecting"
+        send_phone(mut m,"ready")
+    } else if s.name=="sound" { m.call.needs_sound=true }
+    else if s.name=="denied" { hang_up(mut m,"O navegador não liberou o microfone.") }
+    else if s.name=="failed" { hang_up(mut m,"A ligação foi interrompida.") }
+    m.dirty=true
+}
+
+fn phone_response(mut m: Model,r: Request,s: Signal) {
+    if !in_call(m) || m.call.nonce!=r.detail { return }
+    if s.status!=200 {
+        let body = std.json.Cursor.new(s.value)
+        let message = cut(val(body,"error"),240)
+        hang_up(mut m,if message=="" { "A ligação caiu. Confira a conversa antes de tentar de novo." } else { message })
+        return
+    }
+    let .Ok(state) = try std.json.decode<VoiceReply>(s.value) else { hang_up(mut m,"Não consegui interpretar a ligação."); return }
+    if state.phase=="ended" { hang_up(mut m,state.note); return }
+    let op=m.call.pending.clone()
+    m.call.pending=""
+    if op=="send" { m.read_at=0 }
+    if state.phase=="answer" && state.sdp!="" {
+        media(mut m,"answer",state.sdp)
+        state.sdp=""
+        state.phase="binding"
+    }
+    if !m.call.linked && (state.phase=="listening" || state.phase=="confirm" || state.phase=="working") {
+        m.call.linked=true
+        if !m.call.muted { media(mut m,"unmute") }
+    }
+    if op!="pulse" || std.json.encode(state)!=std.json.encode(m.call.live) { m.dirty=true }
+    m.call.live=move state
+    if m.call_intent!="" {
+        let action=std.mem.replace<str>(mut m.call_intent,"")
+        let item=std.mem.replace<str>(mut m.call_item,"")
+        if m.call.live.item==item { call_click(mut m,action) }
+        else { toast(mut m,"O pedido de voz mudou. Confira de novo.") }
+    }
+    if m.call.new_audio && !busy(m,"live") {
+        m.call.new_audio=false
+        send_phone(mut m,if m.call.muted { "mute" } else { "unmute" })
+    }
+}

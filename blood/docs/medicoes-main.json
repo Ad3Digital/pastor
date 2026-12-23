@@ -1,0 +1,262 @@
+{
+  "release": "blood-36055ad84fad",
+  "trials": 11,
+  "wk": {
+    "version": "26.5",
+    "data": {
+      "blood": [
+        {
+          "list": 112,
+          "chat": 68,
+          "bytes": 499563
+        },
+        {
+          "list": 118,
+          "chat": 66,
+          "bytes": 499563
+        },
+        {
+          "list": 112,
+          "chat": 67,
+          "bytes": 499563
+        },
+        {
+          "list": 110,
+          "chat": 67,
+          "bytes": 499563
+        },
+        {
+          "list": 112,
+          "chat": 65,
+          "bytes": 499563
+        },
+        {
+          "list": 111,
+          "chat": 66,
+          "bytes": 499563
+        },
+        {
+          "list": 112,
+          "chat": 69,
+          "bytes": 499563
+        },
+        {
+          "list": 111,
+          "chat": 69,
+          "bytes": 499563
+        },
+        {
+          "list": 109,
+          "chat": 66,
+          "bytes": 499563
+        },
+        {
+          "list": 121,
+          "chat": 65,
+          "bytes": 499563
+        },
+        {
+          "list": 114,
+          "chat": 67,
+          "bytes": 499563
+        }
+      ],
+      "hybrid": [
+        {
+          "list": 222,
+          "chat": 274,
+          "bytes": 903391
+        },
+        {
+          "list": 227,
+          "chat": 267,
+          "bytes": 903391
+        },
+        {
+          "list": 227,
+          "chat": 269,
+          "bytes": 903391
+        },
+        {
+          "list": 220,
+          "chat": 275,
+          "bytes": 903391
+        },
+        {
+          "list": 217,
+          "chat": 278,
+          "bytes": 903391
+        },
+        {
+          "list": 221,
+          "chat": 272,
+          "bytes": 903391
+        },
+        {
+          "list": 220,
+          "chat": 274,
+          "bytes": 903391
+        },
+        {
+          "list": 219,
+          "chat": 268,
+          "bytes": 903391
+        },
+        {
+          "list": 230,
+          "chat": 271,
+          "bytes": 903391
+        },
+        {
+          "list": 225,
+          "chat": 269,
+          "bytes": 903391
+        },
+        {
+          "list": 223,
+          "chat": 278,
+          "bytes": 903391
+        }
+      ]
+    },
+    "blood": {
+      "list": 112,
+      "chat": 67,
+      "bytes": 499563
+    },
+    "hybrid": {
+      "list": 222,
+      "chat": 272,
+      "bytes": 903391
+    }
+  },
+  "cr": {
+    "version": "159.0.8154.58",
+    "data": {
+      "blood": [
+        {
+          "list": 67,
+          "chat": 48,
+          "bytes": 500985
+        },
+        {
+          "list": 79,
+          "chat": 47,
+          "bytes": 500985
+        },
+        {
+          "list": 81,
+          "chat": 48,
+          "bytes": 500985
+        },
+        {
+          "list": 84,
+          "chat": 48,
+          "bytes": 500985
+        },
+        {
+          "list": 68,
+          "chat": 48,
+          "bytes": 500985
+        },
+        {
+          "list": 81,
+          "chat": 48,
+          "bytes": 500985
+        },
+        {
+          "list": 70,
+          "chat": 48,
+          "bytes": 500985
+        },
+        {
+          "list": 79,
+          "chat": 48,
+          "bytes": 500985
+        },
+        {
+          "list": 83,
+          "chat": 48,
+          "bytes": 500985
+        },
+        {
+          "list": 81,
+          "chat": 48,
+          "bytes": 500985
+        },
+        {
+          "list": 70,
+          "chat": 48,
+          "bytes": 500985
+        }
+      ],
+      "hybrid": [
+        {
+          "list": 156,
+          "chat": 144,
+          "bytes": 908770
+        },
+        {
+          "list": 149,
+          "chat": 111,
+          "bytes": 908770
+        },
+        {
+          "list": 140,
+          "chat": 129,
+          "bytes": 908770
+        },
+        {
+          "list": 150,
+          "chat": 111,
+          "bytes": 908770
+        },
+        {
+          "list": 153,
+          "chat": 127,
+          "bytes": 908770
+        },
+        {
+          "list": 152,
+          "chat": 128,
+          "bytes": 908770
+        },
+        {
+          "list": 151,
+          "chat": 128,
+          "bytes": 908770
+        },
+        {
+          "list": 152,
+          "chat": 127,
+          "bytes": 908770
+        },
+        {
+          "list": 152,
+          "chat": 128,
+          "bytes": 908770
+        },
+        {
+          "list": 149,
+          "chat": 145,
+          "bytes": 908770
+        },
+        {
+          "list": 154,
+          "chat": 127,
+          "bytes": 908770
+        }
+      ]
+    },
+    "blood": {
+      "list": 79,
+      "chat": 48,
+      "bytes": 500985
+    },
+    "hybrid": {
+      "list": 152,
+      "chat": 128,
+      "bytes": 908770
+    }
+  }
+}

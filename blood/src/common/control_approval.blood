@@ -1,0 +1,252 @@
+/// Only one-shot permission and rejection can become buttons. Never lift
+/// permanent trust, a default change, a feedback input or a hidden subject.
+namespace pastor
+
+priv fn ctl_card(body: str, yes: str, no: str, focus: u64, last: u64) -> ControlMenu {
+    if body.trim() == "" || body.len() > 32_000 || ctl_unsafe(body) || redact(body) != body ||
+       body.contains("lines hidden)") || body.contains("ch elided") || body.contains("Provider safety checks:") ||
+       body.contains("… +") || body.contains("••••") { return ControlMenu {} }
+    let options: Vec<Pick> = [
+        Pick { key:"once", title:"Permitir uma vez", selected:focus == 0 },
+        Pick { key:"reject", title:"Recusar", selected:focus == last },
+    ]
+    ControlMenu { view:Picker { kind:"approval", title:"Pedido de permissão", options, note:body.trim() },
+        confirm:yes.clone(), reject:no.clone(), cursor:focus }
+}
+
+priv fn ctl_middle(family: str, label: str) -> bool {
+    let text = std.text.ascii_lower_str(label).replace("’","'")
+    if family == "codex" { return text.starts_with("yes, and don't ask again") }
+    if family == "muse" {
+        return text.starts_with("always allow ") || text.starts_with("yes, don't ask again this session ")
+    }
+    text.starts_with("yes, and don't ask again") || text.starts_with("yes, and always allow ") ||
+        text.starts_with("yes, allow all edits during this session") || text.starts_with("yes, and switch to auto mode") ||
+        text.starts_with("yes, and switch to accept edits")
+}
+
+priv fn ctl_permission(rows: Vec<str>, family: str) -> ControlMenu {
+    let n = rows.len()
+    if n < 4 { return ControlMenu {} }
+    let end = n
+    let last = rows[n-1].trim()
+    if family == "codex" {
+        if last != "Press enter to confirm or esc to cancel" { return ControlMenu {} }
+        end -= 1
+    } else if family == "agy" {
+        if !last.starts_with("esc to cancel") || !rows[n-2].trim().starts_with("↑/↓ Navigate · tab Amend") {
+            return ControlMenu {}
+        }
+        end -= 2
+    } else if family == "claude" {
+        if last.starts_with("Esc to cancel") { end -= 1 }
+        else if !last.ends_with("No, and tell Claude what to do differently (esc)") { return ControlMenu {} }
+    } else if family == "muse" {
+        if !ctl_rule(rows[n-2]) || !last.starts_with("muse-") { return ControlMenu {} }
+        end -= 2
+        while end > 0 && rows[end-1] == "" { end -= 1 }
+        if end > 0 && rows[end-1].trim() == "Change approval defaults in /permissions" { end -= 1 }
+    } else { return ControlMenu {} }
+    while end > 0 && rows[end-1] == "" { end -= 1 }
+    let first = end
+    while first > 0 && end-first < 32 {
+        first -= 1
+        let item = ctl_number(rows[first])
+        if item.index == 1 { break }
+        if item.index == 0 && !rows[first].starts_with("     ") { return ControlMenu {} }
+    }
+    if first == 0 || first+2 > end { return ControlMenu {} }
+    let labels: Vec<str> = []
+    let pointer = 10u64
+    for i in first..end {
+        let item = ctl_number(rows[i])
+        if item.index == 0 {
+            if labels.is_empty() || !rows[i].starts_with("     ") || rows[i].trim() == "" { return ControlMenu {} }
+            let j = labels.len()-1
+            labels[j].push(" ${rows[i].trim()}")
+            continue
+        }
+        if item.index != labels.len()+1 || item.index > 9 { return ControlMenu {} }
+        if item.pointed {
+            if pointer != 10 { return ControlMenu {} }
+            pointer = labels.len()
+        }
+        labels.push(item.text.clone())
+    }
+    if pointer == 10 || labels.len() < 2 { return ControlMenu {} }
+    let count = labels.len()
+    let yes = labels[0]
+    let no = labels[count-1]
+    for i in 1..count-1 {
+        if !ctl_middle(family,labels[i]) { return ControlMenu {} }
+    }
+    let start = first
+    let patch = false
+    let has_title = false
+    while start > 0 && first-start < 40 {
+        start -= 1
+        let t = rows[start].trim()
+        if family == "codex" || family == "muse" {
+            patch = family == "codex" && t == "Would you like to make the following edits?"
+            has_title = patch || t == "Would you like to run the following command?" ||
+                (family == "muse" && t == "Would you like to allow this network access?")
+        } else if family == "agy" { has_title = t == "Requesting permission for:" }
+        else {
+            has_title = t == "Bash command" || t.starts_with("Bash command · from the ") || t == "Edit file" || t == "Create file" ||
+                t == "Update file" || t == "Fetch" || t == "Web Fetch" || t == "Write file"
+        }
+        if has_title { break }
+        if ctl_number(t).index != 0 && family != "claude" { return ControlMenu {} }
+    }
+    if !has_title || first-start < 2 { return ControlMenu {} }
+    let body = std.text.join(rows.slice(start,first),"\n").trim()
+    if family == "codex" {
+        if yes != "Yes, proceed (y)" || no != "No, and tell Codex what to do differently (esc)" { return ControlMenu {} }
+        if patch {
+            if !body.contains("Destination: ") { return ControlMenu {} }
+            return ctl_card(body,"y","Escape",pointer,count-1)
+        }
+        if !body.contains("$$ ") { return ControlMenu {} }
+    } else if family == "muse" {
+        if yes == "Allow this stage once (y)" && no == "Abort the entire command (esc)" {
+            if !body.contains("$$ ") || !body.contains("Stage ") || !body.contains("Current argv:") { return ControlMenu {} }
+        } else if yes == "Yes, proceed (y)" && no == "No, and tell Muse Code what to do differently (esc)" {
+            if !body.contains("network: ") || !body.contains("full URL: ") { return ControlMenu {} }
+        } else { return ControlMenu {} }
+    } else {
+        if yes != "Yes" || (no != "No" && !(family == "claude" &&
+           no == "No, and tell Claude what to do differently (esc)")) { return ControlMenu {} }
+        if !body.contains("Do you want to ") || !body.ends_with("?") { return ControlMenu {} }
+    }
+    ctl_card(body,"1","$count",pointer,count-1)
+}
+
+priv fn ctl_code_permission(rows: Vec<str>, grid: str) -> ControlMenu {
+    let n = rows.len()
+    let end = n
+    while end > 0 && n-end <= 2 && (rows[end-1] == "" || rows[end-1].trim() == "┃") { end -= 1 }
+    if end < 3 || !ctl_words(rows[end-1]).ends_with("⇆ select enter confirm") { return ControlMenu {} }
+    let row = end-1
+    while row > 0 && end-row < 4 && !rows[row].contains("Allow once") { row -= 1 }
+    let strip = ctl_words(rows[row])
+    if strip != "┃ Allow once Allow always Reject" &&
+       strip != "┃ Allow once Allow always Reject ctrl+f fullscreen ⇆ select enter confirm" &&
+       strip != "┃ Allow once Allow always Reject ⇆ select enter confirm" { return ControlMenu {} }
+    let raw = grid.lines()
+    if raw.len() < end { return ControlMenu {} }
+    let offset = rows[end-1].find("⇆") ?? rows[end-1].len()
+    let base = ctl_paint(raw[end-1],offset,3)
+    if base.mixed || base.bg == "" { return ControlMenu {} }
+    let selected = 3u64
+    let names = ["Allow once","Allow always","Reject"]
+    for i in 0..names.len() {
+        let at = rows[row].find(names[i]) ?? rows[row].len()
+        let paint = ctl_paint(raw[row],at,names[i].len())
+        if paint.bg == "" || paint.mixed { return ControlMenu {} }
+        if paint.bg != base.bg {
+            if selected != 3 { return ControlMenu {} }
+            selected = i
+        }
+    }
+    if selected == 3 { return ControlMenu {} }
+    let start = row
+    while start > 0 && row-start < 16 && rows[start].trim() != "┃  △ Permission required" { start -= 1 }
+    if rows[start].trim() != "┃  △ Permission required" || start+1 >= row { return ControlMenu {} }
+    let subject: Vec<str> = []
+    for i in start+1..row {
+        let t = rows[i].trim()
+        if !t.starts_with("┃") { return ControlMenu {} }
+        let value = t[3..].clone()
+        if value.trim() != "" { subject.push(value) }
+    }
+    if subject.is_empty() { return ControlMenu {} }
+    let body = std.text.join(subject,"\n").trim()
+    if !(body.starts_with("# Shell command") && body.contains("$$ ")) &&
+        !body.starts_with("→ Edit ") && !body.starts_with("% WebFetch ") { return ControlMenu {} }
+    ctl_card(body,"Enter","Enter",selected,2)
+}
+
+priv fn ctl_omp_permission(rows: Vec<str>) -> ControlMenu {
+    let n = rows.len()
+    if n < 10 { return ControlMenu {} }
+    let end = n-1
+    if !rows[end].starts_with("╰─") && rows[end].split(" · ").len() >= 4 { end -= 1 }
+    if end < 9 || !rows[end].starts_with("╰─") || !rows[end].ends_with("╯") { return ControlMenu {} }
+    let footer = ctl_words(rows[end-2])
+    let mark = if footer == "│ ↑/↓ navigate ⏎ select ⎋ cancel │" { "❯" }
+        else if footer == "│ up/down navigate enter select esc cancel │" { "" }
+        else { return ControlMenu {} }
+    for pos in [end-1,end-3,end-6] {
+        if ctl_words(rows[pos]) != "│ │" { return ControlMenu {} }
+    }
+    let allow = ctl_words(rows[end-5])
+    let deny = ctl_words(rows[end-4])
+    let cursor = if allow == "│ $mark Approve │" && deny == "│ Deny │" { 0u64 }
+        else if allow == "│ Approve │" && deny == "│ $mark Deny │" { 1u64 }
+        else { return ControlMenu {} }
+    let start = end-6
+    while start > 0 && end-start < 40 && rows[start].starts_with("│") { start -= 1 }
+    let title = rows[start]
+    if start+2 >= end-6 || !title.ends_with("╮") || ctl_words(rows[start+1]) != "│ │" { return ControlMenu {} }
+    let content: Vec<str> = []
+    for i in start+2..end-6 {
+        let row = rows[i]
+        if !row.starts_with("│ ") || !row.ends_with("│") || row.len() < 7 { return ControlMenu {} }
+        content.push(std.text.trim_end(row[4..row.len()-3]))
+    }
+    let body = std.text.join(content,"\n")
+    if title.starts_with("╭─ Allow tool: bash ─") && body.contains("Command: ") {
+        return ctl_card("bash\n$body","Enter","Enter",cursor,1)
+    }
+    if title.starts_with("╭─ Allow tool: write ─") && body.contains("Path: ") && body.contains("\nContent:\n") {
+        return ctl_card("write\n$body","Enter","Enter",cursor,1)
+    }
+    ControlMenu {}
+}
+
+priv fn ctl_grok_permission(rows: Vec<str>) -> ControlMenu {
+    let n = rows.len()
+    if n < 7 { return ControlMenu {} }
+    let footer = ctl_words(rows[n-1])
+    let count = if footer.starts_with("1/3:select ") { 3u64 } else if footer.starts_with("1/4:select ") { 4u64 } else { return ControlMenu {} }
+    if footer != "1/$count:select │ Tab:next option │ Ctrl+o:always-approve │ Ctrl+c:cancel │ Esc:scrollback" { return ControlMenu {} }
+    let end = n-1
+    while end > 0 && rows[end-1] == "" { end -= 1 }
+    if end < count+4 || rows[end-1].trim() != "┃" { return ControlMenu {} }
+    let first = end-1-count
+    if rows[first-1].trim() != "┃" { return ControlMenu {} }
+    let focus = 9u64
+    for i in 0..count {
+        let line = ctl_words(rows[first+i])
+        let active = "┃ ${i+1} (●) "
+        let other = "┃ ${i+1} (○) "
+        if line.starts_with(active) {
+            if focus != 9 { return ControlMenu {} }
+            focus = i
+        } else if !line.starts_with(other) { return ControlMenu {} }
+        let label = line[active.len()..]
+        if i == 0 {
+            if label != "Yes, and don't ask again for anything (always-approve mode)" { return ControlMenu {} }
+        } else if i == count-1 {
+            if label != "No, reject (type to add feedback)" { return ControlMenu {} }
+        } else if i == count-2 {
+            if label != "Yes" && label != "Yes, proceed" { return ControlMenu {} }
+        } else if label != "Yes, allow all edits during this session" { return ControlMenu {} }
+    }
+    if focus == 9 { return ControlMenu {} }
+    let top = first-1
+    while top > 0 && first-top <= 20 && rows[top-1].trim().starts_with("┃  ") { top -= 1 }
+    if top == 0 || top == first-1 || rows[top-1].trim() != "┃" { return ControlMenu {} }
+    let subject = std.text.join(rows.slice(top,first-1),"\n")
+    let cursor = if focus == count-2 { 0u64 } else if focus == count-1 { count-1 } else { count }
+    ctl_card(subject,"${count-1}","$count",cursor,count-1)
+}
+
+fn ctl_approval(family: str, rows: Vec<str>, grid: str) -> ControlMenu {
+    match family {
+        "opencode" => ctl_code_permission(rows,grid)
+        "omp" => ctl_omp_permission(rows)
+        "grok" => ctl_grok_permission(rows)
+        _ => ctl_permission(rows,family)
+    }
+}

@@ -1,0 +1,232 @@
+/// OpenCode 2 stores a tab strip per working directory or globally. A file
+/// entry alone is insufficient evidence to expose a title or bind a journal.
+namespace pastor
+
+fn hc_opencode_db() -> str needs { std.sys.Env } {
+    let data = std.os.env("XDG_DATA_HOME") ?? ""
+    if data.starts_with("/") { return "${data}/opencode/opencode.db" }
+    if data != "" { return "" }
+    let home = std.os.env("HOME") ?? ""
+    if !home.starts_with("/") { return "" }
+    "${home}/.local/share/opencode/opencode.db"
+}
+
+fn hc_session_id(id: str) -> bool {
+    if !id.starts_with("ses_") || id.len() < 12 || id.len() > 68 { return false }
+    for i in 4..id.len() { if !hc_alnum(id.byte(i)) { return false } }
+    true
+}
+
+priv fn hc_tab_path() -> str needs { std.sys.Env } {
+    let state = std.os.env("XDG_STATE_HOME") ?? ""
+    if state.starts_with("/") { return "${state}/opencode/latest/tui/tabs.json" }
+    if state != "" { return "" }
+    let home = std.os.env("HOME") ?? ""
+    if !home.starts_with("/") { return "" }
+    "${home}/.local/state/opencode/latest/tui/tabs.json"
+}
+
+fn hc_tab_file(path: str) -> str needs { std.sys.Fs } {
+    if !path.starts_with("/") { return "" }
+    let .Ok(fd) = try std.sys.Fs.open(path, .ReadNonBlockNoFollow) else { return "" }
+    defer std.sys.Fs.close_quiet(move fd)
+    let .Ok(info) = try std.sys.Fs.stat_fd(fd) else { return "" }
+    if !(info.kind is .File) || info.len == 0 || info.len > 1_048_576 { return "" }
+    let buf = std.bytes.Bytes.with_capacity(info.len + 1)
+    if (std.sys.Fs.read_at(fd, 0, info.len + 1, mut buf) ?? 0) != info.len { return "" }
+    let .Ok(after) = try std.sys.Fs.stat_fd(fd) else { return "" }
+    if info != after { return "" }
+    buf.to_str() ?? ""
+}
+
+// Count scalars for visible prefixes. OSC truncation also occurs in UTF-16.
+fn hc_prefix(s: str, n: u64) -> str {
+    let at = 0u64
+    for _ in 0..n {
+        if at >= s.len() { break }
+        at += std.text.scalar_len(s.byte(at))
+    }
+    s[0..at].clone()
+}
+
+fn hc_units(s: str, utf16: bool) -> u64 {
+    let count = 0u64
+    let at = 0u64
+    while at < s.len() {
+        let n = std.text.scalar_len(s.byte(at))
+        at += n
+        count += if n == 4 && utf16 { 2 } else { 1 }
+    }
+    count
+}
+
+// Reject C0, C1 and format characters, including bidi controls and invisible
+// direction marks. They must never survive a title comparison or a path check.
+fn hc_single_line(s: str) -> bool {
+    let i = 0u64
+    while i < s.len() {
+        let c = s.scalar_at(i)
+        if c < 32 || (c >= 127 && c <= 159) || c == 0xad || (c >= 0x600 && c <= 0x605)
+            || c == 0x61c || c == 0x6dd || c == 0x70f || c == 0x890 || c == 0x891
+            || c == 0x8e2 || c == 0x180e || (c >= 0x200b && c <= 0x200f)
+            || (c >= 0x2028 && c <= 0x202e) || (c >= 0x2060 && c <= 0x206f)
+            || c == 0xfeff || (c >= 0xfff9 && c <= 0xfffb)
+            || c == 0x110bd || c == 0x110cd || (c >= 0x13430 && c <= 0x1343f)
+            || (c >= 0x1bca0 && c <= 0x1bca3) || (c >= 0x1d173 && c <= 0x1d17a)
+            || c == 0xe0001 || (c >= 0xe0020 && c <= 0xe007f) { return false }
+        i += std.text.scalar_len(s.byte(i))
+    }
+    true
+}
+
+fn hc_tab_rows(group: std.json.Cursor) -> Vec<HcTab> {
+    let .Ok(arr) = try group.field("tabs") else { return [] }
+    let ids = Map.new<str, bool>()
+    let rows: Vec<HcTab> = []
+    loop {
+        let .Ok(next) = try arr.next_elem() else { return [] }
+        let .Some(row) = next else { break }
+        let id = hc_field(row, "sessionID")
+        let title = hc_field(row, "title")
+        if rows.len() >= 512 || !hc_session_id(id) || ids.contains(id) || title.len() > 4096 ||
+            title.trim() == "" || hc_units(title, true) > 1024 || !hc_single_line(title) { return [] }
+        ids.insert(id.clone(), true)
+        rows.push(HcTab { id, title: title.trim().clone() })
+    }
+    move rows
+}
+
+fn hc_title_match(full: str, reported: str) -> bool {
+    if full == reported { return true }
+    if !reported.ends_with("…") { return false }
+    let prefix = reported[0..reported.len()-3]
+    (hc_units(prefix, false) == 37 || hc_units(prefix, true) == 37) && full.starts_with(prefix)
+}
+
+fn hc_tab_visible(header: str, title: str) -> bool {
+    header.contains(hc_prefix(title, 11)) || (hc_units(header, true) < 75 && header.contains(hc_prefix(title, 6)))
+}
+
+
+fn hc_oc_program(raw: str) -> bool {
+    let name = std.text.lower(hc_base(raw))
+    !raw.ends_with("/") && !raw.ends_with("\\") && (name == "opencode" || name == "opencode.exe")
+}
+
+fn hc_eligible(terminal: HcTerminal) -> bool {
+    terminal.pane.agent == "opencode" && hc_address(terminal.pane.id) &&
+        terminal.pane.cwd.starts_with("/") && hc_oc_program(terminal.foreground) &&
+        (terminal.resumed == "" || hc_oc_program(terminal.resumed)) &&
+        (terminal.osc == "OpenCode" || (terminal.osc.starts_with("OC | ") &&
+            terminal.osc[5..terminal.osc.len()].trim() != "" && terminal.osc.len() <= 4096 && hc_single_line(terminal.osc)))
+}
+
+fn hc_tab_candidates(raw: str, cwd: str, title: str) -> Vec<Vec<HcTab>> {
+    let check = std.json.Cursor.new(raw)
+    let .Ok(_) = try check.skip_value() else { return [] }
+    if !check.at_end() { return [] }
+    let doc = std.json.Cursor.new(raw)
+    let none = std.json.Cursor.new("{}")
+    let here = doc.field("cwd") ?? none
+    let options: Vec<Vec<HcTab>> = []
+    for group in [here.field(cwd) ?? none, doc.field("global") ?? none] {
+        let rows = hc_tab_rows(group)
+        for row in rows {
+            if title == "" || hc_title_match(row.title, title) {
+                options.push(rows.clone())
+                break
+            }
+        }
+    }
+    move options
+}
+
+fn hc_strip(grid: str, title: str, candidates: Vec<Vec<HcTab>>) -> Vec<HcTab> {
+    let n = 0u64
+    while n < grid.len() && grid.byte(n) != 10 { n += 1 }
+    if n == 0 || n > 16_384 { return [] }
+    let header = grid[0..n].trim()
+    if title == "" {
+        if !header.ends_with("New session") { return [] }
+        let prefix = header[0..header.len()-11]
+        if prefix.len() == prefix.trim().len() || !prefix.trim().ends_with("+") { return [] }
+    } else {
+        if !header.ends_with("+") && !header.ends_with("›") && !header.ends_with("»") && !header.ends_with("…") { return [] }
+        if !hc_tab_visible(header, title) { return [] }
+    }
+    let answer: Vec<HcTab> = []
+    for rows in candidates {
+        for row in rows {
+            if title != "" || hc_tab_visible(header, row.title) {
+                // Never guess between a project strip and a global strip.
+                if !answer.is_empty() { return [] }
+                answer = rows.clone()
+                break
+            }
+        }
+    }
+    move answer
+}
+
+fn hc_publish_tabs(mut pane: Pane, rows: Vec<HcTab>, title: str) -> bool needs { SystemCrypto } {
+    let tabs: Vec<OpenTab> = []
+    let selected = 0u64
+    let count = 0u64
+    for i in 0..rows.len() {
+        let row = rows[i]
+        let token = sha256("pastor:opencode:tab:${row.id}")
+        if token.len() != 64 { return false }
+        let visible = hc_prefix(redact(row.title), 180)
+        tabs.push(OpenTab { id: token[0..20].clone(), title: visible, index: i })
+        if title != "" && hc_title_match(row.title, title) {
+            count += 1
+            selected = i
+        }
+    }
+    pane.session = ""
+    if title == "" { pane.title = "Nova conversa" }
+    if count == 1 {
+        tabs[selected].active = true
+        pane.session = rows[selected].id.clone()
+        pane.title = tabs[selected].title.clone()
+    }
+    pane.tabs = move tabs
+    true
+}
+
+// Failure to bind one pane leaves the rest of the dashboard available.
+// The caller uses this exact screen again to check the composer before input.
+fn hc_bind_tabs(mut terminal: HcTerminal, raw: str) -> str
+    needs { std.os.Libc, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Clock, std.sys.Fs, SystemCrypto, HcSqlite } {
+    if !hc_eligible(terminal) || raw == "" { return "" }
+    let title = if terminal.osc == "OpenCode" { "" } else { terminal.osc[5..terminal.osc.len()].trim().clone() }
+    let candidates = hc_tab_candidates(raw, terminal.pane.cwd, title)
+    if candidates.is_empty() { return "" }
+    let .Ok(grid) = hc_read(terminal.pane.id, 0) else { return "" }
+    let rows = hc_strip(grid, title, candidates)
+    if rows.is_empty() || !hc_verify_tabs(hc_opencode_db(), terminal.pane.cwd, rows) { return "" }
+    if !hc_publish_tabs(mut terminal.pane, rows, title) { return "" }
+    grid
+}
+
+fn hc_list() -> Result<Vec<Pane>, str>
+    needs { std.os.Libc, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Clock, std.sys.Fs, SystemCrypto, HcSqlite } {
+    let terminals = match hc_list_raw() {
+        .Ok(data) => data
+        .Err(reason) => return .Err(reason)
+    }
+    let panes: Vec<Pane> = []
+    let raw = ""
+    let loaded = false
+    for i in 0..terminals.len() {
+        if hc_eligible(terminals[i]) {
+            if !loaded {
+                raw = hc_tab_file(hc_tab_path())
+                loaded = true
+            }
+            let _ = hc_bind_tabs(mut terminals[i], raw)
+        }
+        panes.push(terminals[i].pane.clone())
+    }
+    .Ok(move panes)
+}

@@ -1,0 +1,455 @@
+namespace pastor
+
+priv fn ct_codex(input: str) -> str {
+    "────────────────\n› $input\n────────────────\n  gpt-test · Context 72% left · weekly 63% left\n  folder · branch · test\n  mode · queue · low\n  ← for agents · ? for shortcuts"
+}
+
+priv fn ct_ag(input: str) -> str {
+    "────────────────\n> $input\n────────────────\nGemini | ctx 32% | 12 tok/s\n5h 84% livre (2h30m) | sem 37% livre (1d8h)"
+}
+
+priv fn ct_code(input: str) -> str {
+    " Tarefa A   Tarefa B    +\n\n  ┃  Mensagem\n\n     Resposta\n\n  ┃\n  ┃  $input\n  ┃\n  ┃  Build · Test 2 Local · medium\n  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\n ~/teste                 shift+tab agents  ctrl+p commands\n\n2.0.29"
+}
+
+test "controls only accept a verified empty composer" {
+    assert(can_submit("codex",ct_codex("Ask Codex to do anything")))
+    assert(can_submit("agy",ct_ag("")))
+    assert(can_submit("antigravity",ct_ag("")))
+    assert(can_submit("opencode",ct_code("Ask anything…")))
+    assert(can_submit("opencode",ct_code("")))
+    assert(can_submit("claude-code", "─────────\n❯ \n─────────\n  ← for agents"))
+    assert(!can_submit("codex",ct_codex("draft")))
+    assert(can_submit("codex",ct_codex("")))
+    assert(!can_submit("codex","› Ask Codex to do anything"))
+    assert(!can_submit("agy",ct_ag("draft")))
+    assert(!can_submit("opencode",ct_code("draft")))
+    assert(!can_submit("opencode",ct_code("primeira\n  ┃ segunda\n  ┃ ]")))
+    assert(!can_submit("opencode","Rename session                esc\n${ct_code("")}"))
+    assert(!can_submit("opencode","Select variant                 esc\n\nlow\n\nlow\n\n${ct_code("")}"))
+    assert(!can_submit("opencode",ct_code("").replace("ctrl+p commands","esc to interrupt")))
+    assert(!can_submit("agy","────────\n>\n────────\nPassword:"))
+    assert(!can_submit("unknown",ct_ag("")))
+    assert(!can_submit("codex; /exit",ct_codex("")))
+    assert(!can_submit("",""))
+    assert(!can_submit("codex",""))
+}
+
+test "controls read limits only under the prompt and preserve zero" {
+    let now = 1_799_999_000_000u64
+    let agy = grid_usage_at("agy",ct_ag(""),now)
+    assert(agy.percent == 32.0 && agy.five == 84 && agy.weekly == 37)
+    assert(agy.speed == 12.0 && agy.model == "Gemini" && agy.sampled == now)
+    assert(agy.reset_five == now+9_000_000 && agy.reset_week == now+115_200_000)
+    let ag2 = grid_usage_at("antigravity","────────\n>\n────────\nGemini Neon (Medium) | ctx 28,5% | 20,1 tok/s | 5h 71% livre (reset 2h5m) | sem 12% livre (1d7h)",now)
+    assert(ag2.percent == 28.5 && ag2.speed == 20.1 && ag2.reset_five == now+7_500_000)
+    assert(ag2.model == "Gemini Neon" && ag2.effort == "medium")
+    let bad = grid_usage_at("agy","────────\n>\n────────\nctx 0% | 5h 0% livre (10h) | semana 150% livre (1d)",now)
+    assert(bad.five == 0 && bad.reset_five == 0 && bad.percent == 0.0 && bad.weekly == -1)
+    let codex = grid_usage("codex",ct_codex("").replace("weekly 63% left","5h 18% used · weekly 31% left"))
+    assert(codex.percent == 28.0 && codex.five == 82 && codex.weekly == 31)
+    assert(codex.model == "gpt-test")
+    let code = grid_usage("opencode",ct_code(""))
+    assert(code.model == "Test 2 Local" && code.effort == "medium")
+    assert(grid_usage("opencode",ct_codex("")).percent < 0.0)
+    assert(grid_usage("agy","Gemini | ctx 25% | 5h 90% livre").five == -1)
+    assert(grid_usage("codex","gpt-test · Context 70% left · weekly 63% left").weekly == -1)
+    assert(grid_usage("agy","────────\n>\n────────\n5h 18% livre | semana 31% livre").weekly == -1)
+}
+
+priv fn ct_gravity() -> str {
+    "Earlier log\n─────\n>\n─────\nSwitch Model\n\n  Search:\n          ────────────────────\n\n  Gemini Neon      (current)\n> Gemini Carbon\n  Claude Sonnet 5.5\n\n  Effort  ◂     ●━━━━━━◉──────○──────○    ▸\n             low   medium   high  xhigh\n     Description\n\nKeyboard: ↑/↓ Navigate  ←/→ Effort  enter Select  esc Go Back\n\nGemini Neon (Medium) | ctx 34% | 5h 35%"
+}
+
+priv fn ct_list() -> str {
+    "  Select Model and Effort\n\n› 1. Alpha\n  2. Bravo\n  3. Charlie\n\n  enter select · esc back"
+}
+
+test "controls distinguish the configured model from the cursor" {
+    let a = ctl_gravity(ctl_rows(ct_gravity())).view
+    assert(a.options.len() == 3 && a.options[0].title == "Gemini Neon")
+    assert(a.options[0].current && !a.options[0].selected && a.options[1].selected)
+    assert(a.efforts.len() == 4 && a.efforts[1].selected && a.efforts[2].key == "high")
+    assert(ctl_gravity(ctl_rows(ct_gravity().replace("◉","○"))).view.efforts.is_empty())
+    assert(ctl_gravity(ctl_rows(ct_gravity().replace("  Claude","> Claude"))).view.kind == "")
+    assert(ctl_gravity(ctl_rows(ct_gravity().replace("Search:","Approve?"))).view.kind == "")
+    assert(ctl_gravity(ctl_rows(ct_gravity().replace("Go Back",""))).view.kind == "")
+    assert(ctl_gravity(ctl_rows("${ct_gravity()}\nAllow access?")).view.kind == "")
+    let m = ctl_numbered(ctl_rows(ct_list()))
+    assert(m.view.kind == "models" && m.view.options[0].selected && m.confirm == "Enter")
+    assert(ctl_numbered(ctl_rows(ct_list().replace("2.","3."))).view.kind == "")
+    assert(ctl_numbered(ctl_rows(ct_list().replace("Bravo","Yes, allow permission"))).view.kind == "")
+    assert(ctl_numbered(ctl_rows(ct_list().replace("›"," "))).view.kind == "")
+    assert(ctl_numbered(ctl_rows("${ct_list()}\n› different prompt")).view.kind == "")
+    let reason = ct_list().replace("Model and Effort","Reasoning Level for Alpha").replace("enter select","enter default · s session")
+    let m2 = ctl_numbered(ctl_rows(reason))
+    assert(m2.view.kind == "effort" && m2.confirm == "s")
+    assert(ctl_numbered(ctl_rows(reason.replace(" · s session",""))).view.kind == "")
+    let claude = "  Select model\n   ❯ 1. Default (recommended) ✔  Opus 5\n     2. Sonnet   Sonnet 5\n\n   ◐ Medium effort ←/→ to adjust\n   Enter to set as default · s to use this session only · Esc to cancel"
+    let m3 = ctl_numbered(ctl_rows(claude))
+    assert(m3.confirm == "s" && m3.view.options[1].title == "Sonnet")
+    let panel = "  >_ Session status      v0.177.4\n\n  Overview   Configuration   Session\n  Model: test\n  ←/→ tabs · u usage settings · esc close"
+    assert(ctl_codex_status(ctl_rows(panel)).view.note == "Model: test")
+    assert(ctl_codex_status(ctl_rows("$panel\n› prompt")).view.kind == "")
+}
+
+priv fn ct_code_menu(filter: str, items: str) -> str {
+    "Select model                                     esc\n\n$filter\n\n$items\n\nView all integrations ctrl+a"
+}
+
+priv fn ct_sessions(filter: str, items: str) -> str {
+    "Sessions for app                                                              esc\n\n$filter\n\nToday\n$items\n\ndelete ctrl+d  rename ctrl+r                                   all projects ctrl+a"
+}
+
+priv fn ct_oc(raw: str) -> ControlMenu {
+    ctl_code_menu(ctl_rows(raw),raw)
+}
+
+test "controls parse OpenCode overlays in their own columns" {
+    let rows = "● Aurora\n\x1b[48;5;216m\x1b[1m  Eclipse\x1b[0m\n  Nebula"
+    let menu = ct_oc(ct_code_menu("Search",rows))
+    assert(menu.view.options.len() == 3)
+    assert(menu.view.options[0].current && !menu.view.options[0].selected)
+    assert(menu.view.options[1].selected && menu.view.options[1].title == "Eclipse")
+    let plain = ct_oc(ct_code_menu("Search","Recent\n● Aurora\n  Eclipse\n  Nebula"))
+    assert(plain.view.options.len() == 3 && ctl_code_query(plain.view,1) == "eclipse")
+    let sessions = ct_oc(ct_sessions("Search","Revisar o projeto\nRevisar as cores\nNew session - 2026-12-23T03:40:29.374Z"))
+    assert(sessions.view.options.len() == 3 && sessions.view.options[2].key == "")
+    assert(ctl_code_query(sessions.view,1) == "cores")
+    assert(ct_oc(ct_sessions("Search","abc\nabc")).view.options[0].key == "")
+    let variant = "Select variant                                   esc\n\nSearch\n\n● Default\n  low\n  medium\n  high\n\n\n${ct_code("")}"
+    let v = ct_oc(variant)
+    assert(v.view.kind == "variant" && v.view.options.len() == 4)
+    assert(ct_oc(variant.replace("Search","two words")).view.kind == "")
+    let status = "  Status                                               esc\n\n  No MCP servers\n\n\n${ct_code("")}"
+    assert(ct_oc(status).view.note == "No MCP servers")
+    assert(ct_oc(status.replace("No MCP servers","Approve action?")).view.kind == "")
+    let wide = "界   Select model                                     esc\n\n     Search\n\n     ● Aster\n     Azul\n\n     View all integrations ctrl+a"
+    assert(ct_oc(wide).view.options[1].title == "Azul")
+}
+
+priv fn ct_approval() -> str {
+    "  Would you like to run the following command?\n\n  Environment: local\n  $$ echo demo\n\n› 1. Yes, proceed (y)\n  2. Yes, and don't ask again for commands that\n     start with \x60echo\x60 (p)\n  3. No, and tell Codex what to do differently\n     (esc)\n  Press enter to confirm or esc to cancel"
+}
+
+priv fn ct_ap(family: str, raw: str) -> ControlMenu { ctl_approval(family,ctl_rows(raw),raw) }
+
+priv fn ct_chips(one: str, persistent: str, reject: str) -> str {
+    "  ┃  △ Permission required\n  ┃    # Shell command\n  ┃\n  ┃  $$ echo test\n  ┃\n  ┃   \x1b[${one}mAllow once   \x1b[${persistent}mAllow always   \x1b[${reject}mReject  \x1b[40mctrl+f fullscreen ⇆ select enter confirm\x1b[0m\n  ┃"
+}
+
+test "controls expose only the exact one-shot permission and rejection" {
+    let active = ct_approval()
+    let menu = ct_ap("codex",active)
+    assert(menu.view.options.len() == 2 && menu.view.options[0].key == "once")
+    assert(menu.confirm == "1" && menu.reject == "3" && menu.view.note.contains("echo demo"))
+    assert(ct_ap("codex",active.replace("Yes, proceed","Yes, proceed and remember forever")).view.kind == "")
+    assert(ct_ap("codex",active.replace("don't ask again","try this")).view.kind == "")
+    assert(ct_ap("codex",active.replace("2. Yes","1. Yes")).view.kind == "")
+    assert(ct_ap("codex","$active\n› other").view.kind == "")
+    let patch = active.replace("run the following command","make the following edits").replace("$$ echo demo","Destination: src/demo")
+    assert(ct_ap("codex",patch).confirm == "y" && ct_ap("codex",patch).reject == "Escape")
+    assert(ct_ap("codex",patch.replace("(y)","(a)")).view.kind == "")
+    let agy = "Requesting permission for:\n   echo 1\nDo you want to proceed?\n> 1. Yes\n  2. Yes, and always allow this command\n  3. No\n  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command\nesc to cancel    Gemini · low"
+    assert(ct_ap("agy",agy).reject == "3")
+    let claude = " Bash command\n  echo 1\n Do you want to proceed?\n ❯ 1. Yes\n   2. Yes, and don’t ask again for: echo *\n   3. No\n Esc to cancel · Tab to amend"
+    assert(ct_ap("claude",claude).confirm == "1")
+    assert(ct_ap("claude",claude.replace("1. Yes","1. Yes, and tell Claude what to do next")).view.kind == "")
+    let omp = "╭─ Allow tool: bash ─────╮\n│     │\n│ Command: ls │\n│     │\n│  ❯ Approve │\n│    Deny    │\n│     │\n│ ↑/↓ navigate  ⏎ select  ⎋ cancel │\n│     │\n╰─────────╯"
+    assert(ct_ap("omp",omp).view.options[0].selected)
+    let oc = ct_chips("48;2;250;244;2","40","40")
+    assert(ct_ap("opencode",oc).view.options[0].selected)
+    assert(ct_ap("opencode",clean(oc)).view.kind == "")
+    assert(ct_ap("opencode",ct_chips("40","41","42")).view.kind == "")
+    assert(ct_ap("opencode",ct_chips("40","40","40")).view.kind == "")
+    assert(ct_ap("opencode",oc.replace("Permission required","Always allow")).view.kind == "")
+}
+
+priv fn ct_do(agent: str, grid: str, action: str) -> Instruction { instruct(agent,grid,Control { action:action.clone() }) }
+
+test "controls advertise only known actions and never overwrite a draft" {
+    assert(quick_actions("unknown; /exit").is_empty())
+    assert(quick_actions("pi").len() == 5)
+    assert(ct_do("codex",ct_codex(""),"usage").keys.is_empty())
+    assert(ct_do("codex",ct_codex(""),"usage").text == "")
+    assert(ct_do("codex",ct_codex(""),"models").text == "/model")
+    assert(ct_do("codex",ct_codex(""),"clear").text == "/clear")
+    assert(ct_do("codex",ct_codex(""),"status").text == "/status")
+    assert(ct_do("agy",ct_ag(""),"voice").text == "/voice live")
+    assert(ct_do("antigravity",ct_ag(""),"voice_stop").text == "/voice stop")
+    assert(ct_do("agy",ct_ag(""),"status").text == "/context")
+    assert(ct_do("agy",ct_ag(""),"usage").text == "/usage")
+    assert(ct_do("agy",ct_ag(""),"sessions").text == "/resume")
+    assert(ct_do("agy",ct_ag(""),"compact").text == "/compact")
+    assert(std.text.join(ct_do("codex",ct_codex(""),"voice").keys,"") == "F8")
+    assert(ct_do("codex",ct_codex("draft"),"voice").error != "")
+    assert(ct_do("codex",ct_approval(),"voice").error != "")
+    assert(ct_do("opencode",ct_code(""),"voice").error != "")
+    assert(ct_do("codex",ct_codex("draft"),"clear").error != "")
+    assert(ct_do("codex",ct_list(),"clear").error != "")
+    assert(ct_do("codex",ct_codex(""),"/exit").error != "")
+    assert(ct_do("opencode",ct_code(""),"clear").keys[1] == "n")
+    assert(ct_do("opencode",ct_code(""),"sessions").keys[1] == "l")
+    assert(ct_do("opencode",ct_code(""),"status").keys[1] == "s")
+    let draft = ct_code("não apagar")
+    assert(ct_do("opencode",draft,"clear").error != "")
+    assert(ct_do("opencode",draft,"status").error != "")
+    assert(ct_do("opencode",draft,"sessions").error != "")
+    assert(ct_do("opencode",draft,"compact").error != "")
+    assert(std.text.join(ct_do("opencode",draft,"models").keys," ") == "ctrl+x m")
+    assert(ct_do("opencode","Rename session      esc\n$draft","models").error != "")
+    assert(ct_do("opencode",ct_code_menu("Search","● A\n  B"),"clear").error != "")
+}
+
+test "controls re-read the whole menu and exact focus before committing" {
+    let old = ct_list()
+    let current = old.replace("› 1.","  1.").replace("  2.","› 2.")
+    let choice = Control { action:"choose", option:picker("codex",old).options[1].key.clone() }
+    let first = instruct("codex",old,choice)
+    assert(first.wait && first.next == "confirm" && std.text.join(first.keys,"") == "Down")
+    assert(confirm_choice("codex",old,current,choice).keys[0] == "Enter")
+    assert(confirm_choice("codex",old,current.replace("Charlie","Delta"),choice).error != "")
+    assert(confirm_choice("codex",old,current.replace("enter select","enter default · s session"),choice).error != "")
+    assert(confirm_choice("codex",old,old,choice).error != "")
+    assert(confirm_choice("codex",old,ct_approval(),choice).error != "")
+    let reason = old.replace("Model and Effort","Reasoning Level for Bravo").replace("enter select","enter default · s session")
+    let moved = reason.replace("› 1.","  1.").replace("  2.","› 2.")
+    let effort = Control { action:"choose", option:picker("codex",reason).options[1].key.clone() }
+    assert(confirm_choice("codex",reason,moved,effort).keys[0] == "s")
+    assert(confirm_choice("codex",reason,moved.replace("for Bravo","for A"),effort).error != "")
+    let ag = ct_gravity()
+    let focus = instruct("agy",ag,Control { action:"focus", option:"models-3" })
+    assert(std.text.join(focus.keys,"") == "Down" && !focus.wait)
+    assert(instruct("agy",ag,Control { action:"choose", option:"models-3" }).error != "")
+    assert(instruct("agy",ag,Control { action:"effort", effort:"high" }).keys[0] == "Right")
+    assert(instruct("agy",ag,Control { action:"choose", option:"models-2" }).keys[0] == "Enter")
+    assert(ct_do("agy",ag,"cancel").keys[0] == "Escape")
+    assert(ct_do("agy",ct_ag(""),"cancel").error != "")
+}
+
+test "controls never submit a search result unless unique and exact" {
+    let plain = ct_code_menu("Search","Recent\n● Aurora\n  Eclipse\n  Nebula")
+    let cmd = Control { action:"choose", option:"models-2" }
+    let first = instruct("opencode",plain,cmd)
+    assert(first.wait && std.text.join(first.keys,"") == "eclipse")
+    let exact = ct_code_menu("eclipse","Eclipse")
+    assert(confirm_choice("opencode",plain,exact,cmd).keys[0] == "Enter")
+    assert(confirm_choice("opencode",plain,ct_code_menu("eclipse","Eclipse\nEclipse Lite"),cmd).error != "")
+    assert(confirm_choice("opencode",plain,ct_code_menu("eclipse","Eclipse Lite"),cmd).error != "")
+    assert(confirm_choice("opencode",plain,ct_code_menu("eclips","Eclipse"),cmd).error != "")
+    assert(confirm_choice("opencode",plain,ct_code(""),cmd).error != "")
+    assert(ct_do("opencode",exact,"reset").keys.len() == 7)
+    let sessions = ct_sessions("Search","Revisar o projeto\nRevisar as cores\nNew session - 2026-12-23T03:40:29.374Z")
+    let chat = Control { action:"choose", option:"sessions-2" }
+    assert(std.text.join(instruct("opencode",sessions,chat).keys,"") == "cores")
+    assert(confirm_choice("opencode",sessions,ct_sessions("cores","Revisar as cores"),chat).keys[0] == "Enter")
+    assert(confirm_choice("opencode",sessions,ct_sessions("cores","Revisar as cores").replace("for app","for other"),chat).error != "")
+    let colors = ct_code_menu("Search","\x1b[48;5;216m\x1b[1m● Aurora\x1b[0m\n  Eclipse\n  Nebula")
+    let fresh = ct_code_menu("Search","● Aurora\n\x1b[48;5;216m\x1b[1m  Eclipse\x1b[0m\n  Nebula")
+    assert(std.text.join(instruct("opencode",colors,cmd).keys,"") == "Down")
+    assert(confirm_choice("opencode",colors,fresh,cmd).keys[0] == "Enter")
+    assert(confirm_choice("opencode",colors,clean(fresh),cmd).error != "")
+    assert(confirm_choice("opencode",colors,fresh.replace("Nebula","Other"),cmd).error != "")
+}
+
+test "controls revalidate an OpenCode permission before Enter" {
+    let before = ct_chips("40","41","40")
+    let after = ct_chips("41","40","40")
+    let cmd = Control { action:"choose", option:"once" }
+    let step = instruct("opencode",before,cmd)
+    assert(step.wait && std.text.join(step.keys,"") == "Left")
+    assert(confirm_choice("opencode",before,after,cmd).keys[0] == "Enter")
+    assert(confirm_choice("opencode",before,after.replace("echo test","echo changed"),cmd).error != "")
+    assert(confirm_choice("opencode",before,ct_chips("40","40","41"),cmd).error != "")
+    assert(instruct("opencode",before,Control { action:"choose", option:"always" }).error != "")
+    assert(instruct("codex",ct_approval(),cmd).keys[0] == "1")
+    assert(instruct("codex",ct_approval(),Control { action:"choose", option:"reject" }).keys[0] == "3")
+}
+
+priv fn ct_omp_switch() -> str {
+    "╭─ Switch Model ─────────╮\n│  Session-only switch — role models stay unchanged │\n│  🔍 >     │\n│   │\n│ ❯ local/alpha ●  20k ◫  free │\n│   lab/bravo    30k ◫  free │\n│   lab/compact ⦸ context>3k   3k ◫  free │\n│   lab/abc…   4k ◫   free │\n│   ──────  │\n│    │\n│   Alpha · 20k ctx · 8k out │\n│   ● current   │\n│ ↑/↓ models · ⏎ use for this session · type to search · @ quick roles · ⎋ close · Alt+P task model   │\n╰─────────╯"
+}
+
+test "controls use session-only model and effort actions on Oh My Pi and Claude" {
+    assert(quick_actions("omp")[0].detail == "/switch")
+    let omp = ct_omp_switch()
+    let model = picker("omp",omp)
+    assert(model.options.len() == 4 && model.options[0].selected && model.options[0].key == "")
+    assert(model.options[1].key != "" && model.options[2].key == "" && model.options[3].key == "")
+    let moved = omp.replace("❯ local","  local").replace("  lab/bravo","❯ lab/bravo").replace("● current","○ default")
+    let cmd = Control { action:"choose", option:"models-2" }
+    assert(instruct("omp",omp,cmd).keys[0] == "Down")
+    assert(confirm_choice("omp",omp,moved,cmd).keys[0] == "Enter")
+    assert(confirm_choice("omp",omp,moved.replace("lab/bravo","lab/new"),cmd).error != "")
+    assert(picker("omp",omp.replace("use for this session","assign roles")).kind == "")
+    let low = "──────────────\n  Effort\n\n   Faster                                  Smarter\n   ─▲───────────────────────────────────────────────\n   low     medium     high     xhigh      max       ultracode\n\n   ←/→ to adjust · Enter to confirm · s for this session only · Esc to cancel"
+    let next = low.replace("─▲───────────────────────────────────────────────","──────────▲──────────────────────────────────────")
+    let change = Control { action:"choose", option:"effort-2" }
+    assert(instruct("claude",low,change).keys[0] == "Right")
+    assert(confirm_choice("claude",low,next,change).keys[0] == "s")
+    assert(picker("claude",low.replace("s for this session only · ","")).kind == "")
+}
+
+test "controls identify a Grok model stage and never select persistent approval" {
+    let list = "  ─────2─\n    ❯ Grok 4.7 (current) Description\n      Grok 4.7 Fast    Other\n  ──────\n  ╭────╮\n  │ ❯ /model <model> [window] [effort]  │\n  ╰───── Grok 4.7 (high) ─╯\n\n  Enter:send │ Shift+Tab:mode │ Ctrl+.:shortcuts"
+    let moved = list.replace("❯ Grok","  Grok").replace("  Grok 4.7 Fast","❯ Grok 4.7 Fast")
+    let cmd = Control { action:"choose", option:"models-2" }
+    assert(instruct("grok",list,cmd).keys[0] == "Down")
+    assert(confirm_choice("grok",list,moved,cmd).keys[0] == "Enter")
+    assert(picker("grok",list.replace("2─","3─")).kind == "")
+    assert(ct_do("grok",list,"cancel").keys[0] == "ctrl+c")
+    let request = "  ┃\n  ┃  echo demo\n  ┃\n  ┃  1 (●) Yes, and don't ask again for anything (always-approve mode)\n  ┃  2 (○) Yes, proceed\n  ┃  3 (○) No, reject (type to add feedback)\n  ┃\n\n  1/3:select  │  Tab:next option  │  Ctrl+o:always-approve  │  Ctrl+c:cancel  │  Esc:scrollback"
+    let once = Control { action:"choose", option:"once" }
+    assert(instruct("grok",request,once).keys[0] == "2")
+    assert(instruct("grok",request.replace("Yes, proceed","Yes, always allow"),once).error != "")
+}
+
+test "controls refuse pending questions, busy footers and typed placeholder drafts" {
+    let code = ct_code("Ask anything… \"example question?\"").replace("\n2.0.29","\n\n\n\n\n\n\n\n\n\n\n2.0.29")
+    assert(can_submit("opencode",code))
+    assert(!can_submit("opencode",ct_code("Ask anything… followed by real text")))
+    assert(!can_submit("codex",ct_codex("").replace("weekly 63% left","weekly 63% left · ⠋")))
+    assert(!can_submit("codex",ct_codex("\x1b[1mAsk Codex to do anything\x1b[0m")))
+    assert(can_submit("codex",ct_codex("\x1b[2mAsk Codex to do anything\x1b[0m")))
+    let claude = "────────\n❯ \x1b[2mTry a suggestion\x1b[0m\n────────\n  sonnet · main · ctx 12%"
+    assert(can_submit("claude",claude))
+    assert(!can_submit("claude",clean(claude)))
+    assert(!can_submit("claude","✻ Compacting conversation… (0s)\n$claude"))
+    let pi = "────────\n❯\n────────\n~/project • 0/200K (0.0%) (auto)\n(😺 OmO Native by Q Kim)"
+    assert(can_submit("pi",pi))
+    assert(!can_submit("pi","? Question pending (1 unanswered)\n$pi"))
+    assert(!can_submit("muse","Enter to toggle · Submit row to continue\n── Voice input (⌥ + v to start) ───────\n❯\n──────────\n  muse-spark-1.3 · high"))
+}
+
+test "controls reject a stale composer, hidden input and invisible menu changes" {
+    for suffix in ["[sudo] password for test:","Password:","Senha para demo:","unrelated shell output","$$ ","\x00"] {
+        let stale = "${ct_code("")}\n$suffix"
+        assert(!can_submit("opencode",stale))
+        assert(ct_do("opencode",stale,"models").error != "")
+        assert(ct_do("opencode",stale,"clear").error != "")
+    }
+    let unsafe = ct_list().replace("enter select","enter overwrite settings")
+    assert(picker("codex",unsafe).kind == "")
+    assert(picker("codex",ct_list().replace("enter select","enter default uses session")).kind == "")
+    let before = ct_list().replace("Bravo","Bravo\n     Same provider")
+    let after = before.replace("› 1.","  1.").replace("  2.","› 2.").replace("Same provider","Other provider")
+    let cmd = Control { action:"choose", option:"models-2" }
+    assert(confirm_choice("codex",before,after,cmd).error != "")
+    let duplicate = ct_code_menu("Search","Recent\n● Aurora\n  Eclipse\n  Eclipse")
+    assert(picker("opencode",duplicate).options[1].key == "")
+    assert(instruct("opencode",duplicate,cmd).error != "")
+}
+
+test "OpenCode wide session keeps the sidebar outside the editable columns" {
+    let grid = "  Example   +\n\n  ┃                               Claude, GPT, Gemini\n  ┃\n  ┃                               Connect provider\n  ┃  Build · Test 1 Local\n  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\n  ~/wd         ctrl+p commands    ~/wd"
+    assert(can_submit("opencode",grid))
+    assert(!can_submit("opencode",grid.replace("  ┃\n","  ┃  draft\n")))
+    assert(!can_submit("opencode",grid.replace("ctrl+p commands","esc to cancel")))
+}
+
+test "controls model filters are a bounded batch of literal keys without confirmation" {
+    for agent in ["opencode","agy","antigravity"] {
+        let raw = if agent == "opencode" {
+            ct_code_menu("Search","● Aurora\n\x1b[48;5;216m\x1b[1m  Eclipse\x1b[0m")
+        } else { ct_gravity() }
+        assert(can_filter_picker(agent,picker(agent,raw)))
+        for word in ["DeepSeek","Test2","Enter","F8","x",std.text.repeat("A",38)] {
+            let command = Control { action:"query", query:word.clone() }
+            let plan = instruct(agent,raw,command)
+            assert(!plan.wait && !plan.submit && plan.error == "" && plan.next == "" && plan.text == "")
+            assert(plan.keys.len() == word.len() && std.text.join(plan.keys,"") == std.text.ascii_lower_str(word))
+            for key in plan.keys { assert(key.len() == 1 && std.text.is_ascii_alnum(key.byte(0))) }
+            assert(confirm_choice(agent,raw,raw.replace("Search","deepseek"),command).error != "")
+        }
+        for query in ["","/clear","ctrl+x","auto complete","a/b","a-b","DeepSeek\n","\t","\x00","\x1b[A",
+           " x","x ","x.1","🅰","olá","\u{202e}cmd",std.text.repeat("a",39)] {
+            let step = instruct(agent,raw,Control { action:"query", query:query.clone() })
+            assert(step.error != "" && step.keys.is_empty() && !step.wait && !step.submit && step.text == "")
+        }
+        for action in ["choose","focus","effort","cancel","reset","models","status","clear"] {
+            let cmd = Control { action:action.clone(), query:"test", option:"models-2", effort:"low" }
+            assert(instruct(agent,raw,cmd).error != "")
+        }
+        assert(instruct(agent,raw,Control { action:"query", query:"test", option:"models-2" }).error != "")
+        assert(instruct(agent,raw,Control { action:"query", query:"test", effort:"low" }).error != "")
+    }
+}
+
+test "controls keep search off drafts, permission prompts and other selectors" {
+    let command = Control { action:"query", query:"deepseek" }
+    let oc = ct_code_menu("Search","● Aurora\nEclipse")
+    let variant = "Select variant                                   esc\n\nSearch\n\n● Default\n  low\n  high\n\n\n${ct_code("")}"
+    for raw in [ct_code(""),ct_code("host draft"),ct_chips("40","41","40"),ct_sessions("Search","Test"),variant,
+        oc.replace("ctrl+a",""),oc.replace("\n\nSearch","\nPassword:\nSearch"),
+        oc.replace("Search\n\n","Search\n> draft\n"),"$oc\n$ ", "$oc\nApprove?",
+        "$oc\n› Send a message", "$oc\nPassword:", "$oc\noutput after old picker",
+        "$oc\n${ct_code("host draft")}", "$oc\n△ Permission required", "$oc\nRename session       esc"] {
+        assert(!can_filter_picker("opencode",picker("opencode",raw)))
+        assert(instruct("opencode",raw,command).error != "")
+    }
+    for raw in [ct_gravity().replace("Search:","Search: /clear"),"${ct_gravity()}\n> draft",
+        "${ct_gravity()}\nPassword: | ctx 12%",ct_gravity().replace("Keyboard:","log:"),
+        ct_gravity().replace("> Gemini Carbon","  Gemini Carbon"),"──────\n> Draft\n──────\nModel | ctx 32%"] {
+        assert(!can_filter_picker("agy",picker("agy",raw)))
+        assert(instruct("agy",raw,command).error != "")
+    }
+    for family in ["codex","claude","omp","pi","grok","muse","shell",""] {
+        assert(!can_filter_picker(family,picker("opencode",oc)))
+        for raw in [oc.clone(),ct_list(),ct_approval(),ct_omp_switch(),ct_gravity()] {
+            assert(instruct(family,raw,command).error != "")
+        }
+    }
+}
+
+test "controls choose explicitly in a filtered OpenCode menu and reject changed results" {
+    let three = ct_code_menu("test","● Test 1\nTest 2\nTest 3")
+    let exact = ct_code_menu("test2","Test 2")
+    let empty = ct_code_menu("zzzzzz","No results found")
+    let cmd = Control { action:"choose", option:"models-2" }
+    let step = instruct("opencode",three,cmd)
+    assert(step.wait && step.next == "confirm" && std.text.join(step.keys,"") == "2")
+    assert(confirm_choice("opencode",three,exact,cmd).keys[0] == "Enter")
+    for changed in [empty.clone(),three.clone(),ct_code_menu("test2","Test 20"),ct_code_menu("test","Test 2"),
+        ct_code_menu("test2","Test 2\nTest 20"),"$exact\nPassword:",ct_sessions("test2","Test 2")] {
+        assert(confirm_choice("opencode",three,changed,cmd).error != "")
+    }
+    let tap = instruct("opencode",exact,Control { action:"choose", option:"models-1" })
+    assert(!tap.wait && tap.keys.len() == 1 && tap.keys[0] == "Enter")
+    let clear = ct_do("opencode",empty,"reset")
+    assert(!clear.wait && clear.keys.len() == 6)
+    for key in clear.keys { assert(key == "Backspace") }
+    for raw in [three,exact,empty.clone()] {
+        let shown = picker("opencode",raw)
+        assert(shown.kind == "models" && shown.search && !can_filter_picker("opencode",shown))
+        assert(instruct("opencode",raw,Control { action:"query",query:"next" }).error != "")
+    }
+    let absent = picker("opencode",empty)
+    assert(absent.options.is_empty() && absent.note.contains("Nenhum modelo"))
+    assert(instruct("opencode",empty,Control { action:"choose", option:"models-1" }).error != "")
+    assert(picker("opencode",empty.replace("No results found","No results found\nTest 2")).kind == "")
+    let filtered = ct_code_menu("seek","DeepSeek V4\nDeepSeek Pro")
+    let swap = instruct("opencode",filtered,cmd)
+    assert(swap.wait && std.text.join(swap.keys,"") == "BackspaceBackspaceBackspaceBackspacedeepseekpro")
+    assert(confirm_choice("opencode",filtered,ct_code_menu("deepseekpro","DeepSeek Pro"),cmd).keys[0] == "Enter")
+    let focused = ct_code_menu("deep","DeepSeek Lite\n\x1b[48;5;216m\x1b[1m  DeepSeek Pro\x1b[0m")
+    let explicit = instruct("opencode",focused,cmd)
+    assert(!explicit.wait && explicit.keys.len() == 1 && explicit.keys[0] == "Enter")
+}
+
+test "controls Antigravity model search preserves the effort slider and requires a new screen" {
+    let narrowed = ct_gravity().replace("Search:","Search: gemini")
+    let menu = picker("antigravity",narrowed)
+    assert(menu.search && !can_filter_picker("agy",menu))
+    assert(menu.options.len() == 3 && menu.options[1].selected && menu.efforts[1].selected)
+    assert(instruct("agy",narrowed,Control { action:"query",query:"new" }).error != "")
+    assert(instruct("agy",narrowed,Control { action:"choose",option:"models-2" }).keys[0] == "Enter")
+    let eraser = ct_do("agy",narrowed,"reset")
+    assert(eraser.keys.len() == 6 && !eraser.wait && !eraser.submit)
+    for key in eraser.keys { assert(key == "Backspace") }
+    assert(ct_do("agy",ct_gravity(),"reset").error != "")
+    let none = "Switch Model\n\n  Search: zzzz\n          ─────────────\n\n  No matching models\n\nKeyboard: ↑/↓ Navigate enter Select esc Go Back"
+    let empty = picker("agy",none)
+    assert(empty.kind == "models" && empty.search && empty.note != "" && empty.options.is_empty())
+    assert(ct_do("agy",none,"reset").keys.len() == 4)
+    assert(instruct("agy",none,Control { action:"choose", option:"models-1" }).error != "")
+}

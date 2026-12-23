@@ -1,0 +1,36 @@
+/// Sample Blood's own UI curves once. WebKit can then interpolate the
+/// transforms on its compositor without calling back into Wasm every frame.
+namespace pastor
+
+@export("pastor_motion")
+pub fn pastor_motion(kind: u32, mut samples: [f32]) -> u32 {
+    if samples.len() < 3 || samples.len() > 64 { return 0u32 }
+    let spring: ui.motion.Spring = match kind {
+        0u32 => ui.motion.INSTANT.enter
+        1u32 => ui.motion.POP.enter
+        2u32 => ui.motion.GLIDE.enter
+        3u32 => ui.motion.SWIFT.enter
+        _ => { return 0u32 }
+    }
+    let segment = ui.motion.segment(spring, 0.0, 0.0, 1.0)
+    let end = ui.motion.pose(segment, spring.duration).x
+    let last = samples.len() - 1
+    for i in 0..samples.len() {
+        let t = spring.duration * (i.to_f32() / last.to_f32())
+        samples[i] = ui.motion.pose(segment, t).x / end
+    }
+    (spring.duration * 1000.0 + 0.5).to_u32()
+}
+
+test "spring profiles have bounded duration, smooth starts and exact endpoints" {
+    let samples = [0.0f32; 25]
+    for i in 0..4 {
+        let duration = pastor_motion(i.to_u32(), mut samples[0..25])
+        assert duration >= 80u32 && duration <= 350u32
+        assert samples[0] == 0.0 && samples[24] == 1.0
+        assert samples[6] > 0.1 && samples[6] < samples[12] && samples[12] > 0.6
+        for s in samples { assert s >= 0.0 && s < 1.1 }
+    }
+    assert pastor_motion(4u32, mut samples[0..25]) == 0u32
+    assert pastor_motion(0u32, mut samples[0..1]) == 0u32
+}

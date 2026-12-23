@@ -1,0 +1,182 @@
+/// Shared native controls. All interaction goes through Signal and the
+/// controller. No terminal, filesystem or network operations in draw().
+namespace pastor
+
+struct DeskTheme {
+    base: u32 = 0x0d0c0d
+    rail: u32 = 0x141213
+    panel: u32 = 0x1d191a
+    tile: u32 = 0x211c1d
+    field: u32 = 0x2d2729
+    stroke: u32 = 0x3b3335
+    hover: u32 = 0x392e30
+    selected: u32 = 0x321f22
+    line: u32 = 0x965156
+    accent: u32 = 0xff8983
+    vivid: u32 = 0xff494e
+    strong: u32 = 0xfff7f6
+    body: u32 = 0xf0e7e7
+    soft: u32 = 0xc5b7b9
+    muted: u32 = 0xa99a9e
+    inverse: u32 = 0x371011
+    user: u32 = 0x302325
+    bubble: u32 = 0x1b1f23
+    muted_button: u32 = 0x282325
+    pressed: u32 = 0x532a2d
+    blue: bool = false
+}
+
+const DESK_GREEN: u32 = 0x77dabb
+const DESK_AMBER: u32 = 0xf5c379
+const DESK_VIOLET: u32 = 0xc8b2ff
+const DESK_SKY: u32 = 0x8dc6ff
+const DESK_DANGER: u32 = 0xff9999
+
+fn desk_theme(blue: bool) -> DeskTheme {
+    if !blue { return DeskTheme {} }
+    DeskTheme {
+        blue: true, base:0x0d1015, rail:0x12161d, panel:0x191d25, tile:0x1e232c,
+        field:0x252c37, stroke:0x343d4b, hover:0x2a3647, selected:0x172e4e,
+        line:0x47709e, accent:0x90bfff, vivid:0x529fff, strong:0xf3f7ff,
+        body:0xe3eaf6, soft:0xbbc7dc, muted:0x9baabe, inverse:0x081d38,
+        user:0x1c2d45, bubble:0x1b212b, muted_button:0x202630, pressed:0x274166
+    }
+}
+
+fn desk_rgb(value: u32) -> ui.Color { ui.Color.from_rgb(value, 1.0) }
+
+fn desk_click(name: str, value: str) -> Signal {
+    Signal { kind:"click", name:name.clone(), value:value.clone() }
+}
+
+fn desk_label(mut v: ui.View<Signal>, text: str, size: f32, color: u32, face: u8) {
+    let style = v.style(ui.Style { color:.Some(desk_rgb(color)), font:ui.Font.sized(size, face) })
+    v.label_styled(text, style)
+}
+
+fn desk_text(mut v: ui.View<Signal>, key: str, body: str, size: f32, color: u32, face: u8) {
+    let style = v.style(ui.Style { color:.Some(desk_rgb(color)), font:ui.Font.sized(size, face) })
+    v.text_box(key, body, .Fill, .Hug, style)
+}
+
+fn desk_short(mut v: ui.View<Signal>, text: str, width: f32, size: f32) -> str {
+    if width <= 12.0 { return "" }
+    let line = cut(text, 512).replace("\n", " ").replace("\t", " ")
+    let font = ui.Font.sized(size, ui.FACE_SEMIBOLD)
+    if v.measure_text(line, font) <= width { return line }
+    let high = line.len()
+    let low = 0u64
+    while high > low+1 {
+        let mid = (low+high)/2
+        if v.measure_text(cut(line, mid), font) > width { high = mid } else { low = mid }
+    }
+    cut(line, low)
+}
+
+fn desk_fill(mut v: ui.View<Signal>, color: u32, radius: f32) -> ui.StyleId {
+    v.style(ui.Style { bg:.Some(desk_rgb(color)), radius, clip_children:true, transition:.Snap })
+}
+
+fn desk_card(t: DeskTheme, mut v: ui.View<Signal>, selected: bool) -> ui.StyleId {
+    v.style(ui.Style {
+        bg:.Some(desk_rgb(if selected { t.selected } else { t.tile })),
+        border:.Some(desk_rgb(if selected { t.line } else { t.stroke })), border_w:1.0,
+        hover_bg:.Some(desk_rgb(t.hover)), hover_border:.Some(desk_rgb(t.line)),
+        pressed_bg:.Some(desk_rgb(t.pressed)), radius:14.0, clip_children:true
+    })
+}
+
+fn desk_rule(t: DeskTheme, mut v: ui.View<Signal>, key: str) {
+    let fill = desk_fill(mut v, t.stroke, 0.0)
+    v.rect(key, ui.Box { h:.Fixed(1.0), style:fill })
+}
+
+fn desk_badge(mut v: ui.View<Signal>, key: str, text: str, ink: u32, bg: u32) {
+    let style = desk_fill(mut v, bg, 7.0)
+    v.row(key, ui.Box { w:.Hug, pad:ui.Insets.xy(7.0, 4.0), style, align:.Center }) { mut v =>
+        desk_label(mut v, text, 11.5, ink, ui.FACE_SEMIBOLD)
+    }
+}
+
+fn desk_dot(mut v: ui.View<Signal>, color: u32) {
+    let style = desk_fill(mut v, color, 4.5)
+    v.rect("dot", ui.Box { w:.Fixed(9.0), h:.Fixed(9.0), style })
+}
+
+fn desk_state(status: str) -> str {
+    match status {
+        "working" => "Trabalhando"
+        "waiting" => "Aguardando"
+        "idle" => "Disponível"
+        _ => "Sem estado"
+    }
+}
+
+fn desk_status_color(status: str) -> u32 {
+    match status {
+        "working" => DESK_AMBER
+        "waiting" => DESK_DANGER
+        "idle" => DESK_GREEN
+        _ => 0xb9bac4
+    }
+}
+
+fn desk_agent_color(t: DeskTheme, name: str) -> u32 {
+    match name {
+        "codex" => DESK_SKY
+        "agy" | "antigravity" => DESK_GREEN
+        "claude" => DESK_AMBER
+        "opencode" => DESK_VIOLET
+        _ => t.accent
+    }
+}
+
+struct DeskButton {
+    name: str
+    value: str = ""
+    text: str = ""
+    icon: str = ""
+    label: str = ""
+    key: str = ""
+    w: ui.Sizing = .Fill
+    h: f32 = 40.0
+    tone: str = ""
+    selected: bool = false
+    disabled: bool = false
+    size: f32 = 14.0
+}
+
+fn desk_button(t: DeskTheme, mut v: ui.View<Signal>, b: DeskButton) {
+    let key = if b.key != "" { b.key.clone() } else if b.value != "" { "${b.name}-${b.value}" } else { b.name.clone() }
+    let bare = b.tone == "plain"
+    let accent = b.tone == "primary" && !b.disabled
+    let background = if accent { t.accent } else if b.selected { t.selected } else if b.tone == "danger" { 0x422329u32 } else { t.field }
+    let color = if b.disabled { t.muted } else if accent { t.inverse } else if b.tone == "danger" { DESK_DANGER }
+        else if b.selected || b.tone == "link" { t.accent } else if bare { t.soft } else { t.strong }
+    let style = v.style(ui.Style {
+        bg: if bare && !b.selected { .None } else { .Some(desk_rgb(background)) }
+        hover_bg: if b.disabled { .None } else if accent { .Some(ui.Color.mix_srgb(desk_rgb(t.accent), desk_rgb(t.strong), 0.16)) } else { .Some(desk_rgb(t.hover)) }
+        pressed_bg: .Some(desk_rgb(if accent { t.vivid } else { t.pressed }))
+        radius:if b.text == "" { b.h / 2.0 } else { 11.0 }
+        border_w:if b.selected && !bare { 1.0 } else { 0.0 }
+        border:.Some(desk_rgb(t.line))
+        clip_children:true
+    })
+    v.row(key, ui.Box { w:b.w, h:.Fixed(b.h), align:.Center, justify:.Center, style, gap:6.0 }) { mut v =>
+        if !b.disabled { v.on_click(desk_click(b.name, b.value)) }
+        let flags = if b.disabled { ui.DISABLED } else if b.selected { ui.SELECTED | ui.SELECTABLE } else { 0u8 }
+        v.describe(flags, if b.label == "" { b.text } else { b.label })
+        if b.icon != "" { desk_icon(mut v, b.icon, color) }
+        if b.text != "" { desk_label(mut v, b.text, b.size, color, ui.FACE_SEMIBOLD) }
+    }
+}
+
+fn desk_field(t: DeskTheme, mut v: ui.View<Signal>, key: str, prompt: str, value: str) {
+    let style = v.style(ui.Style {
+        bg:.Some(desk_rgb(t.field)), color:.Some(desk_rgb(t.strong)), caret_ink:.Some(desk_rgb(t.accent)),
+        border:.Some(desk_rgb(t.stroke)), pressed_border:.Some(desk_rgb(t.accent)), border_w:1.0,
+        pad:ui.Insets.xy(13.0, 10.0), radius:12.0, font:ui.Font.sized(15.5, ui.FACE_REGULAR)
+    })
+    v.field(key, prompt, value, ui.FieldSpec { h:.Fixed(44.0), style },
+        |move next| Signal { kind:"input", name:key.clone(), value:move next })
+}

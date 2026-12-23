@@ -1,0 +1,208 @@
+namespace pastor
+
+priv fn desk_test_model() -> Model {
+    let target = Channel {id:"t2",key:"session",agent:"opencode",title:"Notas do projeto",space:"s2",group:"Sala",tab:"internal-id",
+        project:"exemplo",status:"waiting",tabs:[OpenTab {id:"active",title:"Atual",active:true},OpenTab {id:"other",title:"Edição",index:1}]}
+    Model {boot:false,connected:true,screen:"chat",id:"t2",key:"session",
+        feed:Feed {id:"t2",key:"session",ready:true,writable:true,expected:"grid"},
+        inbox:Inbox {writable:true,channels:[target],launchers:[Pick {key:"opencode",title:"OpenCode"},Pick {key:"shell",title:"Terminal"}]}}
+}
+
+priv fn desk_test_on(mut m: Model, move event: Signal, move cmds: ui.Cmds<Signal>) -> ui.Cmds<Signal> {
+    handle(mut m,event)
+    cmds
+}
+
+priv fn desk_test_frame(m: Model, width: f32, height: f32) {
+    let w = ui.Scene.open<Signal>(512,width,height)
+    let shell = ui.FakeShell {}
+    w.prefer(.Instant)
+    let _ = w.step_with(m,mut shell,ui.OutlineText {},draw)
+    let issues = ui.lint_layout(w,ui.LayoutLintConfig {})
+    ui.lint_contrast(w,ui.ContrastConfig {},mut issues)
+    assert(issues.is_empty())
+    assert(w.a11y.curr.find(ui.Id.root().child("root").child("backdrop").child("sheet")).is_some())
+}
+
+test "desktop uses local time, remaining limits and used context without inventing missing metrics" {
+    assert(desk_event_time("2026-12-23T01:03:00Z",-180) == "22:03")
+    assert(desk_time(86_400_000,0,true)=="02/01 · 00:00")
+    assert(desk_time(0,0,true)=="" && desk_event_time("",0)=="")
+    assert(desk_event_time("23:59",0)=="23:59" && desk_event_time("24:00",0)=="" && desk_event_time("aa:bb",0)=="")
+    assert(desk_context(Usage {}) == -1)
+    assert(desk_context(Usage {tokens:66,capacity:200}) == 33)
+    assert(desk_context(Usage {tokens:10,capacity:2}) == 100)
+    assert(desk_context(Usage {tokens:30,capacity:30,percent:47.6}) == 48)
+    assert(desk_percent(-1)=="—" && desk_percent(0)=="0%" && desk_percent(100)=="100%")
+    assert(desk_used(Usage {tokens:12500,capacity:20000,approximate:true})=="≈12,5k / 20k")
+    assert(desk_speed(16.25)=="16,3" && desk_speed(0.0)=="—")
+    let m = desk_test_model()
+    m.panel = "usage"
+    m.feed.usage = Usage {tokens:12500,capacity:20000,approximate:true,speed:16.25,five:0,weekly:100}
+    desk_test_frame(m,390.0,844.0)
+}
+
+test "desktop pagination preserves accents, Unicode, line boundaries and final page" {
+    let sample = std.text.repeat("a",8191)
+    sample.push("🌻ç\n")
+    sample.push(std.text.repeat("ação\n",1910))
+    assert(desk_size(1024)=="1 KiB" && desk_size(1_048_576)=="1 MiB")
+    assert(desk_pages(sample)==3 && desk_pages("")==1)
+    assert(desk_page_text("",9)=="")
+    let first = desk_page_text(sample,0)
+    let second = desk_page_text(sample,1)
+    let last = desk_page_text(sample,2)
+    assert(first.len()==8191 && second.starts_with("🌻ç\n") && second.ends_with("\n"))
+    assert("${first}${second}${last}"==sample && desk_page_text(sample,200)==last)
+    let m = desk_test_model()
+    m.panel = "document"
+    m.doc = Document {path:"notas.md",language:"markdown",text:move sample}
+    m.document_page = 2
+    desk_test_frame(m,390.0,844.0)
+}
+
+test "desktop searches events, project and tab without displaying internal identifiers" {
+    let m = desk_test_model()
+    let ch = m.inbox.channels[0]
+    let e = Event {ts:"",role:"assistant",text:"arquivo",tool:"read_file",result:"Saída de teste",status:"done"}
+    assert(desk_tool_label(e)=="Leitura" && desk_tool_state(e)=="Concluída")
+    assert(desk_matches(e,"tools","saída") && !desk_matches(e,"messages",""))
+    assert(desk_space_caption(m,ch)=="Sala  ·  Aba 1")
+    assert(desk_tab_match("EDIÇÃO",ch.tabs[1]) && desk_tab_match("2",ch.tabs[1]))
+    assert(!desk_tab_match("other",ch.tabs[1]))
+    m.waiting = true
+    m.query = "EXEMPLO"
+    assert(desk_channel_match(m,ch))
+    m.query = "internal-id"
+    assert(!desk_channel_match(m,ch))
+    m.panel = "tabs"
+    m.tab_query = "EDIÇÃO"
+    desk_test_frame(m,1100.0,760.0)
+}
+
+test "desktop modal intercepts background input, applies theme and cancels sensitive actions with Escape" {
+    let m = desk_test_model()
+    let w = ui.Scene.open<Signal>(512,1100.0,760.0)
+    let shell = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    w.prefer(.Instant)
+    let _ = w.step_with(m,mut shell,text,draw)
+    assert(w.slab.shown.find(desk_focus_id(m,"query")).is_some())
+    assert(w.slab.shown.find(desk_focus_id(m,"draft")).is_some())
+    let root = ui.Id.root().child("root")
+    let settings = root.child("workspace").child("rail").child("brand").child("settings")
+    w.input_with(mut m,.Activate {id:settings},draw,desk_test_on)
+    let _ = w.step_with(m,mut shell,text,draw)
+    assert(m.panel=="settings")
+    let sheet = root.child("backdrop").child("sheet")
+    let panel = sheet.child("panel-settings")
+    let blue = panel.child("colors").child("theme-blue")
+    assert(w.a11y.curr.find(sheet).is_some() && w.a11y.curr.find(blue).is_some())
+    w.input_with(mut m,.Down {x:300.0,y:725.0},draw,desk_test_on)
+    w.input_with(mut m,.Up {x:300.0,y:725.0},draw,desk_test_on)
+    assert(m.panel=="settings")
+    w.input_with(mut m,.Activate {id:blue},draw,desk_test_on)
+    let _ = w.step_with(m,mut shell,text,draw)
+    assert(m.blue)
+    let _ = take_effects(mut m)
+    w.input_with(mut m,.Activate {id:panel.child("logout")},draw,desk_test_on)
+    let _ = w.step_with(m,mut shell,text,draw)
+    assert(m.panel=="confirm" && m.action.op=="logout" && m.effects.is_empty())
+    w.input_with(mut m,.Key {key:.Escape},draw,desk_test_on)
+    assert(m.panel=="settings" && m.effects.is_empty())
+}
+
+test "desktop narrow view preserves composer and keyboard ownership across overlays" {
+    let m = desk_test_model()
+    let w = ui.Scene.open<Signal>(512,390.0,844.0)
+    let shell = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    w.prefer(.Instant)
+    let _ = w.step_with(m,mut shell,text,draw)
+    assert(!w.slab.shown.find(desk_focus_id(m,"query")).is_some())
+    let .Some(i) = w.slab.shown.find(desk_focus_id(m,"draft")) else { assert(false); return }
+    let rect = w.slab.shown.presented[i]
+    assert(rect.y>700.0 && rect.y+rect.h<=844.0 && rect.w>=160.0)
+    assert(w.slab.shown.find(desk_feed_id(m)).is_some())
+    for name in ["search","tabs","rename","new"] {
+        ui.dispatch_with(mut w,mut m,desk_click(name,""),draw,desk_test_on)
+        let _ = w.step_with(m,mut shell,text,draw)
+        let field = if name=="rename" { "alias" } else if name=="new" { "launch_name" } else { name.clone() }
+        assert(w.a11y.curr.find(desk_focus_id(m,field)).is_some())
+        w.input_with(mut m,.Key {key:.Escape},draw,desk_test_on)
+        let _ = w.step_with(m,mut shell,text,draw)
+        assert(m.panel=="" && m.id=="t2" && m.screen=="chat")
+    }
+}
+
+test "desktop agent approval shows a separate confirmation and dismissal emits no write" {
+    let m = desk_test_model()
+    m.panel = "models"
+    m.feed.menu = Picker {kind:"approval",title:"Pedido de permissão",note:"Ação de teste no projeto",
+        options:[Pick {key:"once",title:"Permitir uma vez"},Pick {key:"reject",title:"Recusar"}]}
+    let w = ui.Scene.open<Signal>(512,390.0,844.0)
+    let shell = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    w.prefer(.Instant)
+    let _ = w.step_with(m,mut shell,text,draw)
+    let sheet = ui.Id.root().child("root").child("backdrop").child("sheet")
+    for option in ["once","reject"] {
+        let choice = sheet.child("panel-models").child("option-${option}")
+        assert(w.a11y.curr.find(choice).is_some())
+        w.input_with(mut m,.Activate {id:choice},draw,desk_test_on)
+        let _ = w.step_with(m,mut shell,text,draw)
+        assert(m.panel=="confirm" && m.confirm_note=="Ação de teste no projeto")
+        assert(m.action.control.option==option && !m.action.confirm)
+        assert(m.effects.is_empty() && !locked(m))
+        let cancel = sheet.child("panel-confirm").child("confirm-actions").child("no")
+        w.input_with(mut m,.Activate {id:cancel},draw,desk_test_on)
+        let _ = w.step_with(m,mut shell,text,draw)
+        assert(m.panel=="models" && m.effects.is_empty() && !locked(m))
+    }
+}
+
+test "desktop tool disclosure and document retain the command and full result" {
+    let m = desk_test_model()
+    m.history.events = [Event {role:"assistant",ts:"10:12",tool:"read_file",text:"src/main.blood",result:"Primeira linha\nSegunda linha",status:"done"}]
+    let w = ui.Scene.open<Signal>(512,1100.0,760.0)
+    let shell = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    w.prefer(.Instant)
+    let _ = w.step_with(m,mut shell,text,draw)
+    let tool = desk_feed_id(m).child("tool-0")
+    let actions = tool.child("body").child("actions")
+    assert(!w.a11y.curr.find(actions.child("expand-0")).is_some())
+    w.input_with(mut m,.Activate {id:tool.child("toggle")},draw,desk_test_on)
+    let _ = w.step_with(m,mut shell,text,draw)
+    assert(m.open_tool=="0")
+    w.input_with(mut m,.Activate {id:actions.child("expand-0")},draw,desk_test_on)
+    let _ = w.step_with(m,mut shell,text,draw)
+    assert(m.panel=="document" && m.doc.text=="src/main.blood\n\nPrimeira linha\nSegunda linha")
+    w.input_with(mut m,.Key {key:.Escape},draw,desk_test_on)
+    let _ = w.step_with(m,mut shell,text,draw)
+    w.input_with(mut m,.Activate {id:tool.child("toggle")},draw,desk_test_on)
+    assert(m.panel=="" && m.open_tool=="" && m.effects.is_empty())
+}
+
+test "native inline styles preserve Unicode, filenames and literal unmatched markers" {
+    let pieces=desk_spans("Recebi **coração** no \x60arquivo_🩸.md\x60 * hoje")
+    assert(pieces.len()==5 && pieces[1].style=="strong" && pieces[1].text=="coração")
+    assert(pieces[3].style=="code" && pieces[3].text=="arquivo_🩸.md")
+    assert(pieces[4].text==" * hoje")
+    let plain=desk_spans("Ainda **incompleto")
+    assert(plain.len()==1 && plain[0].text=="Ainda **incompleto")
+    let m=desk_test_model()
+    m.history.events=[
+        Event {ts:"",role:"assistant",text:"### Detalhes\nOrganizei as **mensagens** com o arquivo \x60Notas do projeto.md\x60 e preservei o contexto.\n> Trecho\n~~~diff\n+novo\n-antigo\n~~~\n- Mais **texto** de apoio."},
+        Event {ts:"",role:"assistant",text:"Notas do projeto.md",tool:"replace_file_content",status:"pending"}
+    ]
+    m.feed.status="working"
+    m.inbox.channels[0].workspace="area"
+    m.panel="menu"
+    assert(desk_tool_label(m.history.events[1])=="Edição")
+    desk_test_frame(m,390.0,844.0)
+    click(mut m,"review","")
+    assert(m.panel=="review")
+    desk_test_frame(m,320.0,668.0)
+    desk_test_frame(m,1100.0,760.0)
+}

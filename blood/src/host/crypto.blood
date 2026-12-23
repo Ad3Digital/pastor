@@ -1,0 +1,78 @@
+/// System OpenSSL only. These are the same token digests the paired phones already use.
+namespace pastor
+
+extern service SystemCrypto {
+    fn digest(data: [u8], @ptr mut out: [u8]) -> std.ffi.Ptr<u8> = "SHA256"
+    fn compare(@ptr left: [u8], right: [u8]) -> i32 = "CRYPTO_memcmp"
+    fn random(@ptr mut out: [u8], size: i32) -> i32 = "RAND_bytes"
+}
+
+fn lower_hex(data: [u8]) -> str {
+    let alphabet = "0123456789abcdef"
+    let out = std.bytes.Bytes.with_capacity(data.len * 2)
+    for c in data {
+        out.push_byte(alphabet.byte((c / 16).to_u64()))
+        out.push_byte(alphabet.byte((c % 16).to_u64()))
+    }
+    out.to_str() ?? ""
+}
+
+fn sha_bytes(data: [u8]) -> str needs { SystemCrypto } {
+    provide { std.mem.Arena } {
+        let out = std.slice.new<u8>(32, 0)
+        if SystemCrypto.digest(data, mut out).is_null() { return "" }
+        lower_hex(out)
+    }
+}
+
+fn sha256(data: str) -> str needs { SystemCrypto } { sha_bytes(data) }
+
+fn hash_equal(a: str, b: str) -> bool needs { SystemCrypto } {
+    if a.len() != 64 || b.len() != 64 { return false }
+    SystemCrypto.compare(a, b) == 0
+}
+
+fn new_secret() -> str needs { SystemCrypto } {
+    provide { std.mem.Arena } {
+        let out = std.slice.new<u8>(32, 0)
+        if SystemCrypto.random(mut out, 32) != 1 { return "" }
+        lower_hex(out)
+    }
+}
+
+test "paired token format interoperates with SHA256 hex" {
+    provide { SystemCrypto } {
+        let hash = sha256("abc")
+        assert(hash_equal(hash, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"))
+        assert(!hash_equal("", ""))
+        assert(!hash_equal(hash, sha256("abcd")))
+        let a = new_secret()
+        assert(a.len() == 64 && !hash_equal(a, new_secret()))
+    }
+}
+
+fn random_token() -> str needs { SystemCrypto } {
+    provide { std.mem.Arena } {
+        let out = std.slice.new<u8>(32, 0)
+        if SystemCrypto.random(mut out, 32) != 1 { return "" }
+        std.enc.base64_str(out, .UrlNoPad)
+    }
+}
+
+fn random_code() -> str needs { SystemCrypto } {
+    let buf = std.bytes.Bytes.new()
+    provide { std.mem.Arena } {
+        let bytes = std.slice.new<u8>(16, 0)
+        while buf.len() < 8 {
+            if SystemCrypto.random(mut bytes, 16) != 1 { return "" }
+            for b in bytes {
+                let n = b.to_u64()
+                if n < 256 / CODE_ALPHABET.len() * CODE_ALPHABET.len() {
+                    buf.push_byte(CODE_ALPHABET.byte(n % CODE_ALPHABET.len()))
+                    if buf.len() == 8 { break }
+                }
+            }
+        }
+    }
+    buf.to_str() ?? ""
+}

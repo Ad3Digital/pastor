@@ -1,0 +1,124 @@
+namespace pastor
+
+test "tree blocks broad roots, traversal, state files, controls and credentials" {
+    assert(tree_relative("") && tree_relative("src/uma ação.blood") && tree_relative(":(glob)*"))
+    for path in [".", "..", "/a", "a/", "a//b", "a/../b", "a/./b", "a\\b", "a\x00b", "a\nb",
+        ".GIT/config", ".env.local", "Paired-Devices.json.55.tmp", "push-subscriptions.json",
+        "dir/crew-trust.json", "nested/auth.json", "secret.enc.yaml", "a.pem", "key.p12",
+        ".ssh/id_rsa", "token=syntheticExample"] { assert(!tree_relative(path)) }
+    assert(!tree_narrow("/", "/home/test") && !tree_narrow("/home", "/home/test"))
+    assert(!tree_narrow("/home/test/", "/home/test") && !tree_narrow("/home/test", "/home/test"))
+    assert(!tree_narrow("/proc/self", "/home/test") && !tree_narrow("/home/test/..", "/home/test"))
+    assert(tree_narrow("/home/test/app", "/home/test") && tree_narrow("/srv/app", "/home/test"))
+    let root = TreeRoot { base:"/srv/app", private_paths:["/srv/app/data"] }
+    assert(!tree_allowed(root, "/srv/app/DATA/file") && !tree_allowed(root, "/srv/app2"))
+    assert(tree_allowed(root, "/srv/app/database"))
+}
+
+test "tree uses only regular files, hides private paths and never follows a link" {
+    provide { std.sys.Host, std.os.Libc } {
+        let td = std.r#test.TempDir.with_prefix("pastor-tree")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let home = td.path()
+        let base = "${home}/project"
+        std.sys.Fs.make_dir_all("${base}/folder")?
+        std.sys.Fs.make_dir_all("${base}/state")?
+        std.sys.write_text("${base}/a.md", "olá\ntoken=syntheticExample\n")?
+        std.sys.write_text("${base}/Z.txt", "text")?
+        std.sys.write_text("${base}/folder/b.blood", "namespace demo")?
+        std.sys.write_text("${base}/.env", "excluded")?
+        std.sys.write_text("${base}/state/visible.md", "excluded")?
+        std.sys.write_text("${home}/outside", "excluded")?
+        std.sys.Fs.symlink("${home}/outside", "${base}/link")?
+        std.sys.Fs.symlink("${base}/folder", "${base}/alias")?
+        std.sys.Fs.symlink(home, "${base}/up")?
+        let p = Pane { id:"t1", cwd:base.clone() }
+        provide { std.sys.Env.Test } {
+            std.sys.Env.Test.set("HOME", home)
+            std.sys.Env.Test.set("PASTOR_STATE_DIR", "${base}/state")
+            let .Ok(page) = tree_list(p, "") else { assert(false); return }
+            assert(page.items.len() == 3 && page.items[0].dir && page.items[0].path == "folder")
+            assert(page.items[1].name == "a.md" && page.items[2].name == "Z.txt")
+            let .Ok(doc) = tree_file(p, "a.md") else { assert(false); return }
+            assert(doc.text.contains("olá") && !doc.text.contains("syntheticExample") && doc.language == "markdown")
+            assert(tree_file(p, "folder/b.blood") is .Ok(file) && file.language == "blood")
+            for path in ["state/visible.md", "link", "alias/b.blood", "up/outside", ".env", "folder", "../outside"] {
+                assert(tree_file(p, path) is .Err(_))
+            }
+            assert(tree_list(p, "alias") is .Err(_) && tree_list(p, "state") is .Err(_))
+            assert(tree_list(Pane { id:"t2", cwd:home.clone() }, "") is .Err(_))
+            assert(tree_list(Pane { id:"t2", cwd:"${base}/alias" }, "") is .Err(_))
+        }
+    }
+}
+
+test "tree cuts on complete lines and masks before displaying text" {
+    assert(tree_cut("abc\n🌿", 6) == 4 && tree_cut("long", 3) == 0)
+    assert(tree_bytes("bytes", "abc\x00test").text == "")
+    let content = Document { path:"new.txt", text:"first\nsecond" }
+    let doc = tree_added(content)
+    assert(doc.language == "diff" && doc.text.contains("@@ -0,0 +1,2 @@\n+first\n+second\n"))
+    assert(doc.text.ends_with("\\ No newline at end of file\n"))
+    let many = std.bytes.Bytes.new()
+    for _ in 0..5100 { many.push_str("+one\n") }
+    let out = tree_diff_doc("x", many.to_str() ?? "", false)
+    assert(out.truncated && out.text.len() == 25000)
+    assert(tree_diff_doc("a", "Binary files a/a and b/a differ", false).text == "")
+    assert(!tree_diff_doc("b", "+token=syntheticExample\n", false).text.contains("syntheticExample"))
+}
+
+test "tree parses complete porcelain v2 records, including renamed paths with spaces" {
+    let first = "1 .M N... 100644 100644 100644 111 222 a b.txt\x00"
+    let second = "2 R. N... 100644 100644 100644 111 222 R100 new.md\x00old.md\x00"
+    let other = "? -x\x00? :(glob)*\x00? ../untrusted\x00? .git/config\x00? .env\x00? incomplete"
+    let parsed = tree_parse_status("${first}${second}${other}", true)
+    assert(parsed.truncated && parsed.items.len() == 4)
+    assert(parsed.items[0].path == "a b.txt" && parsed.items[0].status == "M")
+    assert(parsed.items[1].path == "new.md" && parsed.items[1].previous == "old.md" && parsed.items[1].status == "R")
+    assert(parsed.items[2].path == "-x" && parsed.items[3].path == ":(glob)*")
+    assert(tree_parse_status(first.replace("100644", "120000"), false).items.is_empty())
+    assert(tree_parse_status(second.replace("old.md", "paired-devices.json"), false).items.is_empty())
+    assert(tree_xy("A.") == "A" && tree_xy(".D") == "D" && tree_xy("AD") == "")
+}
+
+test "tree neutralizes configured Git filters and refuses unbounded configuration" {
+    let raw = "core.filemode\x00filter.test-driver.clean\x00filter.test-driver.process\x00"
+    let .Some(flags) = tree_filter_overrides(raw) else { assert(false); return }
+    assert(flags.len() == 8 && flags[1] == "filter.test-driver.process=" && flags[7] == "filter.test-driver.required=false")
+    assert(tree_filter_overrides("filter.bad=name.clean") is .None)
+    assert(tree_filter_overrides("includeIf.gitdir:other.path") is .None)
+    assert(tree_filter_overrides("core.worktree") is .None)
+}
+
+test "tree limits read-only Git queries to the live folder and rechecks diff membership" {
+    provide { std.sys.Host, std.os.Libc } {
+        let td = std.r#test.TempDir.with_prefix("pastor-tree-git")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let home = td.path()
+        let base = "${home}/project"
+        let git = "${base}/.git"
+        std.sys.Fs.make_dir_all("${git}/objects")?
+        std.sys.Fs.make_dir_all("${git}/refs/heads")?
+        std.sys.Fs.make_dir_all("${base}/src")?
+        std.sys.write_text("${git}/HEAD", "ref: refs/heads/main\n")?
+        std.sys.write_text("${git}/config", "[core]\n bare = false\n repositoryformatversion = 0\n")?
+        std.sys.write_text("${base}/outside.md", "outside")?
+        std.sys.write_text("${base}/src/.env", "excluded")?
+        std.sys.write_text("${base}/src/:(glob)*", "example\n")?
+        std.sys.Fs.symlink("${base}/outside.md", "${base}/src/link")?
+        let pane = Pane { id:"t1", cwd:"${base}/src" }
+        provide { std.sys.Env.Test } {
+            std.sys.Env.Test.set("HOME", home)
+            let .Ok(page) = tree_changes(pane) else { assert(false); return }
+            assert(page.items.len() == 1 && page.items[0].path == ":(glob)*" && page.items[0].status == "?")
+            let .Ok(doc) = tree_diff(pane, ":(glob)*") else { assert(false); return }
+            assert(doc.text.contains("+example") && !doc.text.contains("outside"))
+            assert(tree_diff(pane, "../outside.md") is .Err(_))
+            assert(tree_diff(pane, ".env") is .Err(_))
+            assert(tree_diff(pane, "link") is .Err(_))
+            std.sys.Fs.remove("${base}/src/:(glob)*")?
+            assert(tree_diff(pane, ":(glob)*") is .Err(_))
+            assert(!std.sys.Fs.exists("${git}/index")?)
+        }
+    }
+}

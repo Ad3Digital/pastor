@@ -1,0 +1,219 @@
+namespace pastor
+
+struct TreeRepos {
+    items: Vec<TreeRepo> = []
+    truncated: bool = false
+    unavailable: bool = false
+}
+
+struct TreeChange {
+    path: str
+    previous: str = ""
+    status: str
+}
+
+struct TreeChanges { items: Vec<TreeChange> = [], truncated: bool = false }
+
+fn tree_repository(base: str, root: TreeRoot, deadline: u64) -> Option<TreeRepo>
+    needs { std.sys.Fs, std.os.Libc } {
+    let .Ok(dir) = try tree_dir(base) else { return .None }
+    defer dir.close_quiet()
+    if !tree_named(dir.raw_fd(), base) { return .None }
+    let .Some(marker) = tree_leaf(dir, ".git") else { return .None }
+    if !(marker.kind is .Dir) { return .None }
+    let .Ok(meta) = try dir.open_dir_at_nofollow(".git") else { return .None }
+    defer meta.close_quiet()
+    let .Some(config) = tree_leaf(meta, "config") else { return .None }
+    if !(config.kind is .File) { return .None }
+    let repo = TreeRepo { base:base.clone(), deadline, marker, config }
+    if base != root.base {
+        if tree_within(root.base, base) { repo.scope = root.base[base.len()+1..].clone() }
+        else if tree_within(base, root.base) { repo.prefix = base[root.base.len()+1..].clone() }
+        else { return .None }
+    }
+    .Some(move repo)
+}
+
+priv fn tree_found(mut repos: TreeRepos, folder: str, root: TreeRoot, deadline: u64)
+    needs { std.sys.Fs, std.os.Libc } {
+    if tree_repository(folder, root, deadline) is .Some(repo) { repos.items.push(move repo) }
+    else { repos.unavailable = true }
+}
+
+// Find the containing repository without relying on core.worktree, then walk
+// only real, visible subdirectories. One time budget covers all repositories.
+fn tree_discover(root: TreeRoot) -> TreeRepos
+    needs { std.sys.Fs, std.sys.Env, std.os.Libc, std.sys.Clock } {
+    let deadline = std.sys.Clock.now() + TREE_GIT_NS
+    let repos = TreeRepos {}
+    let home = std.sys.Env.var("HOME") ?? ""
+    let folder = root.base.clone()
+    while tree_narrow(folder, home) {
+        if (std.sys.Fs.exists("${folder}/.git") ?? false) {
+            tree_found(mut repos, folder, root, deadline)
+            break
+        }
+        let .Ok(parent) = try std.path.parent(folder) else { break }
+        if parent == folder { break }
+        folder = parent.clone()
+    }
+    let level: Vec<str> = [""]
+    let left = 5000u64
+    for _ in 0..2 {
+        let next: Vec<str> = []
+        for parent in level {
+            if left == 0 || std.sys.Clock.now() >= deadline { repos.truncated = true; return move repos }
+            let .Ok(page) = tree_page(root, parent, left) else { repos.unavailable = true; continue }
+            if page.truncated { repos.truncated = true }
+            left -= page.items.len()
+            for entry in page.items {
+                let name = entry.name
+                if !entry.dir || name.starts_with(".") || name == "node_modules" || name == "vendor" ||
+                    name == "build" || name == "dist" || name == "target" { continue }
+                let base = tree_join(root.base, entry.path)
+                if (std.sys.Fs.exists("${base}/.git") ?? false) {
+                    if repos.items.len() >= 20 { repos.truncated = true; return move repos }
+                    tree_found(mut repos, base, root, deadline)
+                }
+                next.push(entry.path.clone())
+            }
+        }
+        level = move next
+    }
+    move repos
+}
+
+fn tree_xy(xy: str) -> str {
+    if xy.len() != 2 || xy == "AD" || xy == ".." { return "" }
+    if xy.starts_with("A") { return "A" }
+    if xy.contains("D") { return "D" }
+    if xy.contains("R") { return "R" }
+    if xy.contains("C") { return "C" }
+    if xy.contains("T") { return "T" }
+    if xy.contains("U") { return "U" }
+    if xy.contains("M") { return "M" }
+    ""
+}
+
+// In porcelain v2 -z, only the first fields have a space delimiter. A name
+// may contain spaces, tabs, dashes or pathspec metacharacters. Reject links,
+// submodules, incomplete records and unsafe names, including old rename paths.
+fn tree_parse_status(raw: str, capped: bool) -> TreeChanges {
+    let out = TreeChanges { truncated: capped }
+    let fields = raw.split("\x00")
+    let i = 0u64
+    while i+1 < fields.len() {
+        let row = fields[i]
+        i += 1
+        if row.len() < 3 || row.byte(1) != 32 { continue }
+        let n = match row.byte(0) {
+            63 => 1u64
+            49 => 8u64
+            50 => 9u64
+            117 => 10u64
+            _ => continue
+        }
+        let previous = ""
+        if n == 9 {
+            if i+1 >= fields.len() { break }
+            previous = fields[i].clone()
+            i += 1
+            if previous == "" || !tree_relative(previous) { continue }
+        }
+        let at = 0u64
+        let seen = 0u64
+        while at < row.len() && seen < n {
+            if row.byte(at) == 32 { seen += 1 }
+            at += 1
+        }
+        if seen != n || at >= row.len() { continue }
+        let status = "?"
+        if n > 1 {
+            if row.len() <= 6 || row.byte(4) != 32 || row.byte(5) == 83 ||
+                row[0..at].contains(" 120000 ") || row[0..at].contains(" 160000 ") { continue }
+            status = if n == 10 { "U" } else { tree_xy(row[2..4]) }
+            if status == "" { continue }
+        }
+        let path = row[at..].clone()
+        if !tree_relative(path) { continue }
+        if out.items.len() >= 1000 { out.truncated = true; break }
+        out.items.push(TreeChange { path, previous, status })
+    }
+    move out
+}
+
+fn tree_status(mut repo: TreeRepo) -> Option<TreeChanges>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock } {
+    if !tree_prepare(mut repo) { return .None }
+    let args: Vec<str> = ["status", "--porcelain=v2", "-z", "--untracked-files=all", "--ignore-submodules=all", "--find-renames", "--"]
+    if repo.scope != "" { args.push(repo.scope.clone()) }
+    let .Some(run) = tree_git(repo, args.view_of(), TREE_GIT_LIST) else { return .None }
+    if run.code != 0 { return .None }
+    .Some(tree_parse_status(run.text, run.truncated))
+}
+
+fn tree_public_path(repo: TreeRepo, file: str) -> str {
+    if !tree_relative(file) || file == "" { return "" }
+    if repo.scope != "" {
+        if !file.starts_with("${repo.scope}/") { return "" }
+        return file[repo.scope.len()+1..].clone()
+    }
+    tree_join(repo.prefix, file)
+}
+
+fn tree_changed_file(root: TreeRoot, repo: TreeRepo, file: str, deleted: bool) -> Option<TreeEntry>
+    needs { std.sys.Fs, std.os.Libc } {
+    let path = tree_public_path(repo, file)
+    if path == "" { return .None }
+    let full = tree_join(root.base, path)
+    if !tree_allowed(root, full) || (std.sys.Fs.resolve(full) ?? "") != full { return .None }
+    let name = hc_base(path)
+    if deleted && !(std.sys.Fs.exists(full) ?? true) { return .Some(TreeEntry { path, name }) }
+    let parent = full[0..full.len()-name.len()-1]
+    let .Ok(dir) = try tree_dir(parent) else { return .None }
+    defer dir.close_quiet()
+    if !tree_named(dir.raw_fd(), parent) { return .None }
+    let .Some(info) = tree_leaf(dir, name) else { return .None }
+    if !(info.kind is .File) { return .None }
+    .Some(TreeEntry { path, name, size:info.len })
+}
+
+fn tree_change(root: TreeRoot, repo: TreeRepo, change: TreeChange) -> Option<TreeEntry>
+    needs { std.sys.Fs, std.os.Libc } {
+    if change.previous != "" && tree_changed_file(root, repo, change.previous, true) is .None { return .None }
+    let .Some(entry) = tree_changed_file(root, repo, change.path, change.status == "D") else { return .None }
+    entry.status = change.status.clone()
+    .Some(move entry)
+}
+
+fn tree_changes(p: Pane) -> Result<TreePage, str>
+    needs { std.sys.Fs, std.sys.Env, std.os.Libc, std.sys.Process, std.sys.Clock } {
+    let .Some(root) = tree_root(p) else { return .Err(TREE_NO_ROOT) }
+    let repos = tree_discover(root)
+    let page = TreePage { path:"", truncated:repos.truncated }
+    let seen = Map.new<str, bool>()
+    let read = 0u64
+    for i in 0..repos.items.len() {
+        let .Some(status) = tree_status(mut repos.items[i]) else { repos.unavailable = true; continue }
+        read += 1
+        if status.truncated { page.truncated = true }
+        for change in status.items {
+            if page.items.len() == TREE_ENTRIES { page.truncated = true; break }
+            let .Some(item) = tree_change(root, repos.items[i], change) else { continue }
+            if seen.contains(item.path) { continue }
+            seen.insert(item.path.clone(), true)
+            page.items.push(move item)
+        }
+        if page.items.len() == TREE_ENTRIES {
+            if i+1 < repos.items.len() { page.truncated = true }
+            break
+        }
+    }
+    if read == 0 && repos.unavailable { return .Err(TREE_GIT_UNAVAILABLE) }
+    if repos.unavailable { page.truncated = true }
+    page.items.sort_by { (a: TreeEntry, b: TreeEntry) -> std.Ordering => a.path.cmp(b.path) }
+    if page.truncated { page.note = "Lista parcial de alterações." }
+    else if read == 0 { page.note = "Nenhum repositório Git encontrado nesta pasta." }
+    else if page.items.is_empty() { page.note = "Nenhuma alteração visível nesta pasta." }
+    .Ok(move page)
+}

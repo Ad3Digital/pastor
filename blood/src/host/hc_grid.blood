@@ -1,0 +1,57 @@
+namespace pastor
+
+struct HcGrid { text: str, complete: bool }
+
+fn hc_read_params(id: str, history: u64, ansi: bool) -> str {
+    let format = if ansi { ",\"format\":\"ansi\"" } else { "" }
+    let lines = std.num.min(history, 10_000u64)
+    "{\"terminal\":${std.json.encode(id)},\"lines\":${lines}${format}}"
+}
+
+fn hc_parse_grid(raw: str, full: bool) -> Result<HcGrid, str> {
+    let doc = std.json.Cursor.new(raw)
+    let .Ok(text) = try { doc.field("text")?.as_str()? } else { return .Err(HC_MALFORMED) }
+    let end = text.len()
+    while end > 0 && text.byte(end-1) == 10 { end -= 1 }
+    let complete = full && (doc.bool_or("complete", true) ?? false)
+    .Ok(HcGrid { text: text[0..end].clone(), complete })
+}
+
+fn hc_grid(id: str, history: u64, ansi: bool) -> Result<HcGrid, str>
+    needs { std.os.Libc, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Clock } {
+    if !hc_address(id) { return .Err(HC_MISSING) }
+    // A history read may time out. Only retry as a fresh viewport. A refusal,
+    // a missing pane or malformed data must not silently become a blank grid.
+    match hc_rpc("terminal.read", hc_read_params(id, history, ansi), HC_READ_MS) {
+        .Ok(raw) => {
+            let answer = hc_parse_grid(raw, true)
+            if !ansi || history == 0 { return answer }
+            if answer is .Ok(grid) && grid.text.trim() == "" {
+                std.sys.Clock.sleep(std.time.millis(80))
+            } else { return answer }
+        }
+        .Err(reason) => {
+            if history == 0 || (reason != HC_TIMEOUT && reason != HC_WIRE_ERROR) { return .Err(reason) }
+        }
+    }
+    match hc_rpc("terminal.read", hc_read_params(id, 0, ansi), HC_READ_MS) {
+        .Ok(raw) => hc_parse_grid(raw, false)
+        .Err(reason) => .Err(reason)
+    }
+}
+
+fn hc_read(id: str, history: u64) -> Result<str, str>
+    needs { std.os.Libc, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Clock } {
+    match hc_grid(id, history, false) {
+        .Ok(grid) => .Ok(grid.text)
+        .Err(reason) => .Err(reason)
+    }
+}
+
+fn hc_read_ansi(id: str, history: u64) -> Result<str, str>
+    needs { std.os.Libc, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Clock } {
+    match hc_grid(id, history, true) {
+        .Ok(grid) => .Ok(grid.text)
+        .Err(reason) => .Err(reason)
+    }
+}

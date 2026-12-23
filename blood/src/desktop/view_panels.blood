@@ -1,0 +1,237 @@
+namespace pastor
+
+fn desk_panel_title(m: Model) -> str {
+    match m.panel {
+        "menu" => "Opções da conversa"
+        "review" => transfer_title(m)
+        "review_draft" => "Conferir rascunho"
+        "settings" => "Opções do Pastor"
+        "news" => "Novidades do Pastor"
+        "new" => if m.previous=="tab" { "Nova aba" } else { "Nova sessão" }
+        "rename" => "Renomear conversa"
+        "devices" => "Aparelhos pareados"
+        "tabs" => "Abas do OpenCode"
+        "models" => if m.feed.menu.title != "" { m.feed.menu.title.clone() } else { "Controles do agente" }
+        "usage" => "Uso e limites"
+        "quick" => "Atalhos"
+        "confirm" => m.confirm_title.clone()
+        "document" => m.doc.path.clone()
+        _ => "Pastor"
+    }
+}
+
+priv fn desk_panel_height(m: Model) -> f32 {
+    match m.panel {
+        "news" => 668.0
+        "settings" => (if m.upgrade!="" { 490.0f32 } else { 442.0f32 }) + (if m.semantic_view { 48.0f32 } else { 0.0f32 })
+        "usage" => 445.0
+        "review" | "review_draft" => 680.0
+        "menu" => {
+            let height = if m.semantic_view { 272.0f32 } else { 224.0f32 }
+            if current(m) is .Some(ch) && ch.agent!="shell" {
+                height+=48.0
+                if can_delegate(m,ch) { height+=48.0 }
+                if reviewable(m,ch) { height+=48.0 }
+                if m.screen=="chat" { height+=48.0 }
+            }
+            if m.inbox.writable {
+                height+=105.0
+                if !m.inbox.launchers.is_empty() { height+=48.0 }
+            }
+            height
+        }
+        "rename" => 242.0
+        "new" => (if m.previous=="tab" { 240.0f32 } else { 215.0f32 }) + m.inbox.launchers.len().to_f32() * 65.0 + (if m.inbox.directory.profiles.is_empty() { 0.0f32 } else { 38.0 + 65.0 * m.inbox.directory.profiles.len().to_f32() })
+        "devices" => 180.0 + m.devices.devices.len().to_f32() * 90.0
+        "tabs" => if current(m) is .Some(ch) { 158.0 + desk_tabs(m,ch).len().to_f32() * 52.0 } else { 205.0 }
+        "quick" => if current(m) is .Some(ch) { 96.0 + quick_actions(ch.agent).len().to_f32() * 65.0 } else { 185.0 }
+        "models" => {
+            let size = 145.0f32
+            let menu = m.feed.menu
+            if !menu.efforts.is_empty() { size += 76.0 }
+            if current(m) is .Some(ch) && can_filter_picker(ch.agent,menu) { size += 104.0 }
+            if menu.search { size += 48.0 }
+            if menu.note!="" { size += 64.0+menu.note.len().to_f32()*0.6 }
+            if menu.kind=="models" && current(m) is .Some(ch) && control_family(ch.agent)=="agy" { size+=48.0 }
+            for item in menu.options { size+= if item.detail=="" { 52.0 } else { 65.0 } }
+            size
+        }
+        "confirm" => if m.action.op=="send" { 470.0f32 } else { (if m.action.id=="" { 188.0f32 } else { 213.0f32 }) + (m.confirm_note.len()/42).to_f32()*20.0 }
+        _ => 1200.0
+    }
+}
+
+priv fn desk_settings(t: DeskTheme, m: Model, mut v: ui.View<Signal>) {
+    v.row("device",ui.Box {gap:12.0,align:.Center,pad:ui.Insets.xy(0.0,5.0)}) {mut v =>
+        desk_mark(t,mut v)
+        v.col("station",ui.Box {gap:4.0}) {mut v =>
+            desk_text(mut v,"device",if m.inbox.device=="" { "Este aparelho" } else { m.inbox.device },16.0,t.strong,ui.FACE_SEMIBOLD)
+            if m.inbox.station!="" { desk_text(mut v,"name","Estação · ${m.inbox.station}",14.0,t.soft,ui.FACE_MEDIUM) }
+        }
+    }
+    desk_rule(t,mut v,"device-line")
+    desk_label(mut v,"Cor de destaque",13.5,t.soft,ui.FACE_SEMIBOLD)
+    v.row("colors",ui.Box {gap:8.0}) {mut v =>
+        for name in ["red","blue"] {
+            let active = m.blue == (name=="blue")
+            let color = desk_theme(name=="blue")
+            desk_button(color,mut v,DeskButton {name:"theme",value:name.clone(),text:if name=="red" { "Vermelho" } else { "Azul" },
+                icon:if active { "check" } else { "" },selected:active,tone:"link",h:43.0})
+        }
+    }
+    desk_rule(t,mut v,"color-line")
+    if m.semantic_view { desk_button(t,mut v,DeskButton {name:"semantic",text:"Interface para celular",icon:"chat"}) }
+    desk_button(t,mut v,DeskButton {name:"devices",text:"Aparelhos pareados",icon:"spaces"})
+    desk_button(t,mut v,DeskButton {name:"news",text:"Novidades",icon:"chat"})
+    desk_button(t,mut v,DeskButton {name:"refresh",text:"Atualizar conversas",icon:"refresh"})
+    if m.upgrade!="" { desk_button(t,mut v,DeskButton {name:"reload",text:"Recarregar aplicativo",tone:"link"}) }
+    desk_button(t,mut v,DeskButton {name:"logout",text:"Desconectar aparelho",tone:"danger"})
+}
+
+priv fn desk_devices(t: DeskTheme, m: Model, mut v: ui.View<Signal>, width: f32) {
+    if busy(m,"devices") { desk_label(mut v,"Atualizando aparelhos…",14.0,t.soft,ui.FACE_MEDIUM) }
+    else if m.devices.devices.is_empty() { desk_label(mut v,"Nenhum aparelho disponível.",14.0,t.soft,ui.FACE_MEDIUM) }
+    for device in m.devices.devices {
+        let style = desk_fill(mut v,t.tile,12.0)
+        let status = if device.current { "Este aparelho" } else if device.expired { "Expirado" } else { "Revogar" }
+        let can_revoke = !device.current && !device.expired
+        let label = desk_short(mut v,device.label,width-146.0,15.0)
+        v.row("device-${device.label}",ui.Box {style,pad:ui.Insets.xy(12.0,12.0),gap:8.0,align:.Center}) {mut v =>
+            v.col("data",ui.Box {gap:4.0}) {mut v =>
+                desk_label(mut v,label,15.0,t.strong,ui.FACE_SEMIBOLD)
+                let seen = desk_time(device.seen,m.offset,true)
+                if seen!="" { desk_label(mut v,"Visto em ${seen}",12.5,t.soft,ui.FACE_MEDIUM) }
+                if device.expires is .Some(expiry) {
+                    let when = desk_time(expiry,m.offset,true)
+                    if when!="" { desk_label(mut v,"Expira em ${when}",12.5,t.soft,ui.FACE_MEDIUM) }
+                }
+            }
+            if can_revoke {
+                desk_button(t,mut v,DeskButton {name:"revoke",value:device.label.clone(),text:status,tone:"danger",w:.Fixed(88.0),size:13.0,
+                    label:"Revogar acesso de ${device.label}",disabled:busy(m,"revoke") || !m.online})
+            } else { desk_badge(mut v,"state",status,if device.expired { t.soft } else { t.accent },t.field) }
+        }
+    }
+    if m.semantic_view { desk_button(t,mut v,DeskButton {name:"semantic",text:"Interface para celular",icon:"chat"}) }
+    desk_button(t,mut v,DeskButton {name:"devices",text:"Atualizar",icon:"refresh",disabled:busy(m,"devices")})
+}
+
+priv fn desk_menu(t: DeskTheme, m: Model, mut v: ui.View<Signal>, ch: Channel) {
+    let chat = m.screen == "chat"
+    v.row("target",ui.Box {gap:12.0,align:.Center}) {mut v =>
+        desk_avatar(t,mut v,ch.agent)
+        v.col("target-info",ui.Box {gap:4.0}) {mut v =>
+            desk_text(mut v,"name",desk_channel_title(m,ch),16.0,t.strong,ui.FACE_SEMIBOLD)
+            desk_text(mut v,"meta","${harness_name(ch.agent)} · ${desk_project(ch)}",13.0,t.soft,ui.FACE_MEDIUM)
+        }
+    }
+    desk_rule(t,mut v,"line")
+    if !chat { desk_button(t,mut v,DeskButton {name:"open",value:ch.id.clone(),icon:"chat",text:"Abrir conversa",tone:"primary"}) }
+    if chat && !m.terminal { desk_button(t,mut v,DeskButton {name:"search",icon:"search",text:"Buscar mensagens"}) }
+    if can_delegate(m,ch) { desk_button(t,mut v,DeskButton {name:"delegate",icon:"spaces",text:"Passar tarefa a outro agente"}) }
+    if reviewable(m,ch) { desk_button(t,mut v,DeskButton {name:"review",icon:"check",text:"Revisar com outro agente"}) }
+    if chat && ch.agent!="shell" {
+        desk_button(t,mut v,DeskButton {name:"terminal",icon:if m.terminal { "chat" } else { "terminal" },text:if m.terminal { "Ver conversa" } else { "Abrir terminal" }})
+    }
+    if ch.agent!="shell" { desk_button(t,mut v,DeskButton {name:"usage",text:"Uso e limites",icon:"bolt"}) }
+    desk_button(t,mut v,DeskButton {name:"rename",text:"Renomear conversa"})
+    if m.inbox.writable {
+        desk_button(t,mut v,DeskButton {name:"files",value:ch.id.clone(),text:"Arquivos e alterações",icon:"folder"})
+        if !m.inbox.launchers.is_empty() {
+            desk_button(t,mut v,DeskButton {name:"new_tab",text:"Nova aba neste espaço",icon:"plus"})
+        }
+        desk_rule(t,mut v,"end-line")
+        desk_button(t,mut v,DeskButton {name:"end",text:"Encerrar sessão",icon:"close",tone:"danger",disabled:!m.connected || !m.online})
+    }
+}
+
+priv fn desk_confirmation(t: DeskTheme, m: Model, mut v: ui.View<Signal>) {
+    if m.action.id!="" && current(m) is .Some(ch) {
+        desk_text(mut v,"target","${harness_name(ch.agent)} · ${desk_channel_title(m,ch)}",15.0,t.accent,ui.FACE_SEMIBOLD)
+    }
+    if m.confirm_note != "" {
+        desk_text(mut v,"note",m.confirm_note,15.5,t.body,if m.action.op=="terminal" { ui.FACE_MONO } else { ui.FACE_REGULAR })
+    }
+    let label = match m.action.op {
+        "logout" => "Desconectar"
+        "revoke" => "Revogar"
+        "close" => "Encerrar"
+        "terminal" | "key" | "send" => "Enviar"
+        _ => "Confirmar"
+    }
+    let risk = m.action.op=="revoke" || m.action.op=="logout" || m.action.op=="close"
+    v.row("confirm-actions",ui.Box {gap:9.0,pad:ui.Insets.xy(0.0,9.0)}) {mut v =>
+        desk_button(t,mut v,DeskButton {name:"no",text:"Cancelar",h:44.0})
+        desk_button(t,mut v,DeskButton {name:"yes",text:label,h:44.0,tone:if risk { "danger" } else { "primary" },disabled:locked(m)})
+    }
+}
+
+priv fn desk_panel_body(t: DeskTheme, m: Model, mut v: ui.View<Signal>, width: f32) {
+    match m.panel {
+        "settings" => desk_settings(t,m,mut v)
+        "devices" => desk_devices(t,m,mut v,width)
+        "document" => desk_document(t,m,mut v,width)
+        "confirm" => desk_confirmation(t,m,mut v)
+        "news" => {
+            for item in release_items() {
+                desk_text(mut v,"title-${item.key}",item.title,16.0,t.accent,ui.FACE_SEMIBOLD)
+                desk_text(mut v,"body-${item.key}",item.detail,14.5,t.body,ui.FACE_REGULAR)
+            }
+            if m.build!="" { desk_label(mut v,m.build,12.0,t.soft,ui.FACE_MONO) }
+            desk_button(t,mut v,DeskButton {name:"dismiss",text:"Entendi",tone:"primary"})
+        }
+        "new" => desk_create_panel(t,m,mut v,width)
+        "rename" => {
+            desk_field(t,mut v,"alias","Nome da conversa",m.alias)
+            v.on_key(.Enter,ui.Mods {},desk_click("save_name",""))
+            desk_text(mut v,"hint","O nome fica neste aparelho. Apague o texto para restaurar o título original.",14.0,t.soft,ui.FACE_REGULAR)
+            desk_button(t,mut v,DeskButton {name:"save_name",text:"Salvar nome",icon:"check",tone:"primary"})
+        }
+        _ => {
+            let .Some(ch) = current(m) else {
+                desk_label(mut v,"Conversa indisponível.",14.0,t.soft,ui.FACE_MEDIUM)
+                return
+            }
+            match m.panel {
+                "menu" => {
+                    if m.semantic_view { desk_button(t,mut v,DeskButton {name:"semantic",text:"Interface para celular",icon:"chat"}) }
+                    desk_menu(t,m,mut v,ch)
+                }
+                "review" | "review_draft" => desk_review(t,m,mut v,width,ch)
+                "usage" => desk_usage_panel(t,m,mut v,ch,width)
+                "quick" => desk_quick_panel(t,m,mut v,ch,width)
+                "tabs" => desk_tabs_panel(t,m,mut v,ch,width)
+                "models" => desk_models_panel(t,m,mut v,ch,width)
+                _ => {}
+            }
+        }
+    }
+}
+
+fn desk_modal(t: DeskTheme, m: Model, mut v: ui.View<Signal>, width: f32, height: f32) {
+    let document = m.panel == "document"
+    let w = std.num.min(width-22.0,if document { 904.0f32 } else { 498.0f32 })
+    let h = std.num.min(height-28.0,desk_panel_height(m))
+    let pad = if w < 410.0 { 14.0f32 } else { 19.0f32 }
+    let title = desk_short(mut v,desk_panel_title(m),w-92.0,19.0)
+    let background = v.style(ui.Style {overlay:true,blocks_input:true,bg:.Some(desk_rgb(0x050406).with_alpha(0.67))})
+    let frame = v.style(ui.Style {bg:.Some(desk_rgb(t.panel)),border:.Some(desk_rgb(t.stroke)),border_w:1.0,radius:20.0,
+        clip_children:true,shadow_alpha:0.32,shadow_blur:16.0})
+    v.col("backdrop",ui.Box {h:.Fill,align:.Center,justify:.Center,style:background}) {mut v =>
+        v.key(.Escape,ui.Mods {},desk_click("back",""))
+        v.col("sheet",ui.Box {w:.Fixed(w),h:.Fixed(h),style:frame}) {mut v =>
+            v.describe_dialog()
+            v.row("header",ui.Box {h:.Fixed(62.0),align:.Center,pad:ui.Insets.xy(pad,0.0)}) {mut v =>
+                desk_label(mut v,title,19.0,t.strong,ui.FACE_SEMIBOLD)
+                v.space()
+                desk_button(t,mut v,DeskButton {name:"back",label:"Fechar",icon:"close",w:.Fixed(36.0),h:36.0,tone:"plain"})
+            }
+            desk_rule(t,mut v,"divider")
+            let key = if document { "panel-document-${m.document_page}" } else { "panel-${m.panel}" }
+            v.scroll(key,ui.Box {h:.Fill,pad:ui.Insets.xy(pad,16.0),gap:8.0}) {mut v =>
+                desk_panel_body(t,m,mut v,w-2.0*pad)
+            }
+            if document { desk_pager(t,m,mut v) }
+        }
+    }
+}

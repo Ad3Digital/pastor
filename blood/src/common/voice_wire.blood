@@ -1,0 +1,23 @@
+namespace pastor
+
+@derive(std.Json)
+struct VoiceCommand {
+    op: str
+    id: str
+    key: str
+    nonce: str
+    offer: str = ""
+    item: str = ""
+    consent: bool = false
+}
+
+@derive(std.Json)
+struct VoiceReply {
+    phase: str = ""
+    sdp: str = ""
+    user: str = ""
+    speaker: str = ""
+    note: str = ""
+    prompt: str = ""
+    item: str = ""
+}

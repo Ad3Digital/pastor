@@ -1,0 +1,195 @@
+namespace pastor
+
+// An event is addressed by its source row (file byte or SQLite sequence)
+// plus its ordinal in that row. Appends do not move a page boundary.
+const LOG_STRIDE: u64 = 65_536
+const LOG_MAX_POS: u64 = LOG_SAFE_INT / LOG_STRIDE
+
+struct LogFrame {
+    journal: Journal = Journal {}
+    meter: LogReading = LogReading {}
+    marks: Vec<u64> = []
+    earlier: bool = false
+    clipped: bool = false
+    mismatch: bool = false
+    metadata: bool = false
+}
+
+fn log_mark(mut frame: LogFrame, pos: u64) {
+    let start = frame.marks.len()
+    for i in start..frame.journal.events.len() { frame.marks.push(pos * LOG_STRIDE + (i - start) + 1) }
+}
+
+fn log_valid(data: std.json.Cursor) -> bool {
+    let check = data
+    (try check.skip_value()).is_ok() && check.at_end()
+}
+
+fn log_private(msg: std.json.Cursor) -> bool {
+    for field in ["channel","phase"] {
+        let v = val(msg,field)
+        if v == "analysis" || v == "reasoning" || v == "thinking" || v == "private" || v == "hidden" { return true }
+    }
+    (msg.bool_or("hidden", false) ?? true) || (msg.bool_or("private", false) ?? true)
+}
+
+priv fn log_inner(body: str, tag: str) -> str {
+    let open = "<${tag}>"
+    let .Ok(pos) = try body.find(open) else { return "" }
+    let start = pos + open.len()
+    let .Ok(end) = try body.find_from("</${tag}>", start) else { return "" }
+    body[start..end].trim().clone()
+}
+
+priv fn log_claude_user(mut j: Journal, ts: str, raw: str) {
+    let text = raw.trim()
+    if text.starts_with("<system-reminder>") || text.starts_with("<local-command-caveat>") ||
+       text.starts_with("<cross-session-message") || text.starts_with("<agent-message") { return }
+    if text.starts_with("<command-name>") {
+        let name = log_inner(text, "command-name")
+        let args = log_inner(text, "command-args")
+        speech(mut j, "user", ts, "${name} ${args}".trim())
+    } else if text.starts_with("<local-command-stdout>") {
+        speech(mut j, "note", ts, log_inner(text, "local-command-stdout"))
+    } else if text.starts_with("<task-notification>") {
+        speech(mut j, "note", ts, log_inner(text, "summary"))
+    } else { speech(mut j, "user", ts, user_block(raw)) }
+}
+
+priv fn log_chat(mut f: LogFrame, agent: str, root: std.json.Cursor, ty: str) {
+    let claude = agent == "claude"
+    let ts = val(root, "timestamp")
+    if claude {
+        if root.bool_or("isSidechain", false) ?? true { return }
+        if ty == "custom-title" || ty == "ai-title" {
+            let title = if ty == "custom-title" { log_text(root, "customTitle") } else { log_text(root, "aiTitle") }
+            if title != "" { f.meter.title = title }
+            return
+        }
+        if ty == "summary" { speech(mut f.journal, "summary", ts, val(root, "summary")); return }
+        if ty != "assistant" && ty != "user" { return }
+    } else {
+        if ty == "session_info" { f.meter.title = log_text(root, "name") }
+        if ty == "model_change" { f.meter.usage.model = log_text(root, "modelId") }
+        if ty == "thinking_level_change" { f.meter.usage.effort = log_text(root, "thinkingLevel") }
+        if ty == "compaction" || ty == "branch_summary" { speech(mut f.journal, "summary", ts, val(root, "summary")) }
+        if ty == "custom_message" && (root.bool_or("display", false) ?? false) {
+            if (try root.field("content")) is .Ok(c) { speech(mut f.journal, "note", ts, block(c)) }
+        }
+        if ty != "message" { return }
+    }
+    if root.bool_or("isMeta", false) ?? true { return }
+    let .Ok(msg) = try root.field("message") else { return }
+    if log_private(msg) { return }
+    let role = val(msg, "role")
+    if claude && ty != role { return }
+    log_message_meter(mut f.meter, agent, root, msg, log_time(root, "timestamp"))
+    if f.metadata && role != "user" { return }
+    let summary = root.bool_or("isCompactSummary", false) ?? false
+    if claude && role == "user" && !summary {
+        if (try { msg.field("content")?.as_str()? }) is .Ok(body) {
+            log_claude_user(mut f.journal, ts, body)
+            return
+        }
+    }
+    message(mut f.journal, ts, msg, if summary { "summary" } else { "" })
+}
+
+fn log_arguments(item: std.json.Cursor, key: str) -> str {
+    let .Ok(args) = try item.field(key) else { return "" }
+    if (try args.as_str()) is .Ok(s) { return detail(std.json.Cursor.new(s)) }
+    detail(args)
+}
+
+priv fn log_grok(mut j: Journal, root: std.json.Cursor, ty: str) {
+    let ts = val(root, "timestamp")
+    if ty == "backend_tool_call" {
+        let .Ok(kind) = try root.field("kind") else { return }
+        let name = val(kind, "tool_type")
+        add(mut j, Event { role: "assistant", ts, text: log_arguments(kind, "action"), tool: name })
+        return
+    }
+    if ty != "assistant" && ty != "user" && ty != "tool_result" { return }
+    let body = if (try root.field("content")) is .Ok(c) { block(c) } else { "" }
+    if ty == "tool_result" {
+        result(mut j, ts, val(root, "tool_call_id"), Answer { text: body, status: "done" })
+    } else if ty == "user" {
+        if (try root.field("synthetic_reason")).is_ok() { return }
+        let query = log_inner(body, "user_query")
+        if query != "" { speech(mut j, "user", ts, query) }
+        else if (try { root.field("prompt_index")?.as_u64()? }).is_ok() { speech(mut j, "user", ts, body) }
+    } else {
+        speech(mut j, "assistant", ts, body)
+        let .Ok(calls) = try root.field("tool_calls") else { return }
+        while (calls.next_elem() ?? .None) is .Some(call) {
+            tool(mut j, ts, Call {name: val(call, "name"), id: val(call, "id")}, log_arguments(call, "arguments"))
+        }
+    }
+}
+
+priv fn log_muse(mut j: Journal, root: std.json.Cursor, id: str) {
+    let .Ok(stream) = try root.field("stream") else { return }
+    if val(stream, "kind") != "session" || val(stream, "id") != id || val(root, "record_type") != "event" { return }
+    let .Ok(payload) = try root.field("payload") else { return }
+    let ts = log_iso((root.u64_or("recorded_at", 0) ?? 0) / 1000)
+    let kind = val(root, "payload_type")
+    if kind == "runtime.user_intent.accepted" {
+        let .Ok(messages) = try payload.field("model_messages") else { return }
+        while (messages.next_elem() ?? .None) is .Some(msg) {
+            let .Ok(parts) = try msg.field("content") else { continue }
+            while (parts.next_elem() ?? .None) is .Some(part) {
+                if val(part, "kind") == "asset" { speech(mut j, "user", ts, "[Imagem anexada]") }
+                if val(part, "kind") == "text" { speech(mut j, "user", ts, val(part, "text")) }
+            }
+        }
+        return
+    }
+    if kind != "runtime.session" || val(payload, "kind") != "run" { return }
+    let .Ok(event) = try payload.field("event") else { return }
+    let ty = val(event, "kind")
+    if ty == "assistant_message_committed" {
+        speech(mut j, "assistant", ts, val(event, "text"))
+    } else if ty == "assistant_tool_calls_committed" {
+        let .Ok(calls) = try event.field("tool_calls") else { return }
+        while (calls.next_elem() ?? .None) is .Some(call) {
+            tool(mut j, ts, Call {name: val(call, "name"), id: val(call, "call_id")}, log_arguments(call, "args"))
+        }
+    } else if ty == "tool_result_batch_committed" {
+        let .Ok(results) = try event.field("results") else { return }
+        while (results.next_elem() ?? .None) is .Some(item) {
+            result(mut j, ts, val(item, "tool_call_id"), Answer { text: val(item, "text"), status: "done" })
+        }
+    } else if ty == "context_compaction_installed" {
+        let .Ok(repl) = try event.field("replacement") else { return }
+        if val(repl, "kind") == "summary_text" { speech(mut j, "summary", ts, val(repl, "text")) }
+    }
+}
+
+fn log_row(mut f: LogFrame, p: Pane, line: str, pos: u64) {
+    if line.trim() == "" { return }
+    let root = std.json.Cursor.new(line)
+    if !log_valid(root) { f.journal.invalid += 1; return }
+    if log_private(root) { return }
+    let ty = val(root, "type")
+    if p.agent == "codex" {
+        let .Ok(payload) = try root.field("payload") else { return }
+        if ty == "session_meta" && std.text.lower(val(payload, "id")) != std.text.lower(p.session) { f.mismatch = true; return }
+        log_codex_meter(mut f.meter, ty, payload, log_time(root, "timestamp"))
+        if ty == "response_item" && (!f.metadata || val(payload, "role") == "user" || val(payload, "type") == "realtime_delegation") {
+            log_codex_item(mut f.journal, val(root, "timestamp"), payload)
+        }
+    } else if log_agy(p.agent) {
+        if ty == "USER_INPUT" || (!f.metadata && (ty == "PLANNER_RESPONSE" || ty == "GENERIC")) {
+            agy(mut f.journal, ty, root)
+        }
+    } else if p.agent == "grok" { log_grok(mut f.journal, root, ty) }
+    else if p.agent == "muse" { log_muse(mut f.journal, root, p.session) }
+    else {
+        if p.agent == "claude" {
+            let sid = val(root, "sessionId")
+            if sid != "" && std.text.lower(sid) != std.text.lower(p.session) { return }
+        }
+        log_chat(mut f, p.agent, root, ty)
+    }
+    log_mark(mut f, pos)
+}

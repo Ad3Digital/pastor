@@ -1,0 +1,167 @@
+namespace pastor
+
+fn desk_matches(e: Event, filter: str, query: str) -> bool {
+    event_matches(e,filter,query)
+}
+
+fn desk_tool_label(e: Event) -> str {
+    let key=tool_class(e.tool)
+    if key=="settings" { e.tool.clone() } else { tool_name(key,false) }
+}
+
+fn desk_tool_state(e: Event) -> str {
+    match e.status {
+        "done" | "success" | "completed" => "Concluída"
+        "error" | "failed" => "Erro"
+        "denied" => "Recusada"
+        "working" | "running" => "Em curso"
+        _ => if e.result != "" { "Concluída" } else { "Pendente" }
+    }
+}
+
+fn desk_tool(t: DeskTheme, m: Model, mut v: ui.View<Signal>, e: Event, ix: u64, width: f32) {
+    let expanded = m.open_tool == "${ix}"
+    let status = desk_tool_state(e)
+    let color = if status == "Concluída" { DESK_GREEN } else if status == "Erro" || status == "Recusada" { DESK_DANGER } else { DESK_AMBER }
+    let box = std.num.min(width, if expanded { 800.0f32 } else { 472.0f32 })
+    let style = desk_card(t,mut v,expanded || m.highlight=="$ix")
+    let name = desk_short(mut v,desk_tool_label(e),box*0.37,14.0)
+    let detail = desk_short(mut v,e.text,box - (if box > 410.0 { 277.0 } else { 194.0 }),13.0)
+    v.col("tool-${ix}", ui.Box { style, w:.Fixed(box) }) { mut v =>
+        v.row("toggle", ui.Box { h:.Fixed(44.0), gap:8.0, pad:ui.Insets.xy(12.0,0.0), align:.Center }) { mut v =>
+            v.on_click(desk_click("tool","${ix}"))
+            v.describe(if expanded { ui.EXPANDED } else { 0u8 }, "${e.tool} · ${status}")
+            desk_icon(mut v,if name == "Comando" { "terminal" } else { "document" },color)
+            desk_label(mut v,name,13.5,color,ui.FACE_MEDIUM)
+            if detail != "" {
+                v.col("detail",ui.Box { }) { mut v => desk_label(mut v,detail,12.5,DESK_VIOLET,ui.FACE_MONO) }
+            } else { v.space() }
+            if box > 410.0 { desk_label(mut v,status,12.0,t.soft,ui.FACE_MEDIUM) }
+            desk_icon(mut v,if expanded { "up" } else { "down" },t.soft)
+        }
+        if expanded {
+            desk_rule(t,mut v,"rule")
+            v.col("body",ui.Box { gap:10.0,pad:ui.Insets.xy(14.0,12.0) }) { mut v =>
+                v.row("meta",ui.Box { align:.Center }) { mut v =>
+                    desk_label(mut v,status,13.0,color,ui.FACE_SEMIBOLD)
+                    v.space()
+                    desk_label(mut v,desk_event_time(e.ts,m.offset),12.0,t.soft,ui.FACE_MEDIUM)
+                }
+                if e.text != "" { desk_text(mut v,"command",cut(e.text,650),13.0,t.body,ui.FACE_MONO) }
+                if e.result != "" { desk_text(mut v,"result",cut(e.result,1800),13.0,t.soft,ui.FACE_MONO) }
+                else { desk_label(mut v,"Sem saída registrada.",13.0,t.muted,ui.FACE_REGULAR) }
+                v.row("actions",ui.Box { gap:8.0 }) { mut v =>
+                    desk_button(t,mut v,DeskButton { name:"expand", value:"${ix}", text:"Ler completo", h:36.0,size:13.0 })
+                    desk_button(t,mut v,DeskButton { name:"copy", value:"${ix}", text:"Copiar",icon:"copy", h:36.0,size:13.0 })
+                }
+            }
+        }
+    }
+}
+
+fn desk_bubble(t: DeskTheme, m: Model, mut v: ui.View<Signal>, ch: Channel, e: Event, ix: u64, width: f32) {
+    let user = e.role == "user"
+    let title = if user { "Você" } else if e.role == "assistant" { harness_name(ch.agent) }
+        else if e.role == "summary" { "Resumo" } else if e.role == "system" { "Sistema" } else { "Nota" }
+    let tint = if user { t.accent } else { desk_agent_color(t,ch.agent) }
+    let limit = if width < 490.0 { 1550u64 } else { 3200u64 }
+    let text = cut(e.text,limit)
+    let size = if width < 450.0 { 15.5f32 } else { 16.0f32 }
+    let max_width = std.num.min(720.0f32, width * (if width < 470.0 { 0.94 } else if user { 0.82 } else { 0.89 }))
+    let measured = if text.len() > 300 || text.contains("\n") { max_width } else { v.measure_text(text,ui.Font.sized(size,ui.FACE_REGULAR)) + 38.0 }
+    let block = std.num.min(max_width, std.num.max(if user { 182.0f32 } else { 229.0f32 },measured))
+    let corners = if user { ui.CornerRadii.new(17.0,17.0,4.0,17.0) } else { ui.CornerRadii.new(17.0,17.0,17.0,4.0) }
+    let box = v.style(ui.Style {
+        bg:.Some(desk_rgb(if user { t.user } else { t.bubble })), radii:.Some(corners),
+        border_w:if m.highlight=="$ix" { 2.0 } else { 1.0 },
+        border:if m.highlight=="$ix" { .Some(desk_rgb(DESK_SKY)) } else { .Some(desk_rgb(if user { t.line } else { 0x363b43u32 }).with_alpha(if user { 0.48 } else { 0.86 })) },
+        clip_children:true
+    })
+    v.row("message-${ix}", ui.Box {}) { mut v =>
+        if user { v.space() }
+        v.col("bubble", ui.Box { w:.Fixed(block), style:box, gap:5.0, pad:ui.Insets { left:15.0, top:8.0, right:15.0, bottom:14.0, specified:true } }) { mut v =>
+            v.row("speaker", ui.Box { align:.Center, gap:7.0, h:.Fixed(26.0) }) { mut v =>
+                desk_label(mut v,title,13.0,tint,ui.FACE_SEMIBOLD)
+                v.space()
+                let time = desk_event_time(e.ts,m.offset)
+                if time != "" { desk_label(mut v,time,12.0,t.soft,ui.FACE_MEDIUM) }
+                desk_button(t,mut v,DeskButton { name:"copy", value:"${ix}", icon:"copy", label:"Copiar mensagem", w:.Fixed(27.0), h:26.0, tone:"plain" })
+            }
+            if user { desk_text(mut v,"text",text,size,t.strong,ui.FACE_REGULAR) }
+            else { desk_rich(t,mut v,text,size,block-32.0) }
+            if e.text.len() > limit {
+                desk_button(t,mut v,DeskButton { name:"expand", value:"${ix}", text:"Ler mensagem completa", tone:"link", h:36.0 })
+            }
+        }
+    }
+}
+
+fn desk_feed_key(m: Model) -> str {
+    if m.terminal { "terminal-${m.key}" } else { "feed-${m.key}" }
+}
+
+fn desk_feed(t: DeskTheme, m: Model, mut v: ui.View<Signal>, ch: Channel, width: f32) {
+    let pad = if width < 520.0 { 15.0f32 } else { std.num.max(25.0f32,(width-895.0)/2.0) }
+    let visible = width - 2.0*pad
+    let narrow = width < 500.0
+    v.scroll(desk_feed_key(m),ui.Box { h:.Fill,pad:ui.Insets.xy(pad,14.0), gap:13.0 }) { mut v =>
+        if m.feed.notice != "" { desk_notice(t,mut v,m.feed.notice,true) }
+        if m.terminal {
+            if m.feed.terminal == "" {
+                desk_text(mut v,"empty-terminal",if busy(m,"read") { "Abrindo terminal…" } else { "O terminal está vazio." },14.0,t.soft,ui.FACE_MEDIUM)
+            } else {
+                desk_text(mut v,"terminal",clean(m.feed.terminal),if narrow { 12.5 } else { 14.0 },t.body,ui.FACE_MONO)
+            }
+        } else {
+            if m.history.more && m.history.offset > 0 {
+                let text=if m.scan.active || filtered(m) { seek_label(m) } else if busy(m,"older") { "Buscando…" } else { "Carregar histórico anterior" }
+                desk_button(t,mut v,DeskButton { name:seek_action(m), text,
+                    icon:if m.scan.active { "close" } else { "up" },tone:"plain",h:36.0,size:13.0,disabled:busy(m,"older") && !m.scan.active })
+            }
+            if m.history.notice != "" && m.history.notice != m.feed.notice {
+                desk_text(mut v,"history-notice",m.history.notice,13.0,DESK_AMBER,ui.FACE_MEDIUM)
+            }
+            if m.history.truncated { desk_text(mut v,"partial","Parte do histórico não está disponível.",13.0,t.soft,ui.FACE_MEDIUM) }
+            let shown = 0u64
+            for row in transcript_rows(m) {
+                let i=row.index
+                if row.count>1 {
+                    let label=group_title(row)
+                    desk_button(t,mut v,DeskButton {name:"tool_group",value:"$i",text:label,
+                        icon:if row.expanded { "up" } else { "down" },w:.Fixed(std.num.min(visible,235.0f32)),h:44.0,size:13.0})
+                    shown+=1
+                    continue
+                }
+                let e = m.history.events[i]
+                if e.tool != "" { desk_tool(t,m,mut v,e,i,visible) }
+                else if e.text != "" { desk_bubble(t,m,mut v,ch,e,i,visible) }
+                else { continue }
+                if filtered(m) {
+                    desk_button(t,mut v,DeskButton { name:"context",value:"$i",text:"Ver no contexto",icon:"chat",h:36.0,tone:"link",size:13.0 })
+                }
+                shown += 1
+            }
+            if reading_past(m) {
+                desk_button(t,mut v,DeskButton {name:"newer",text:"Mensagens seguintes",icon:"down",
+                    tone:"plain",h:36.0,size:13.0,disabled:busy(m,"older")})
+            }
+            if shown == 0 {
+                let note = if m.scan.active { "Procurando no histórico…" } else if filtered(m) { "Nenhum resultado nesta parte." }
+                    else if busy(m,"read") { "Carregando a conversa…" }
+                    else { "Ainda não há mensagens nesta conversa." }
+                desk_text(mut v,"empty",note,15.0,t.soft,ui.FACE_REGULAR)
+            }
+        }
+    }
+}
+
+
+fn desk_reveal_delta(scene: ui.Scene<Signal>,m: Model) -> f32 {
+    let i=std.num.parse_u64(m.highlight) ?? m.history.events.len()
+    if i>=m.history.events.len() { return 0.0 }
+    let key=if m.history.events[i].tool!="" { "tool-$i" } else { "message-$i" }
+    let feed=desk_feed_id(m)
+    let .Some(view)=scene.rect_of(feed) else { return 0.0 }
+    let .Some(target)=scene.rect_of(feed.child(key)) else { return 0.0 }
+    target.y-view.y-std.num.min(130.0f32,view.h*0.28)
+}

@@ -1,0 +1,168 @@
+namespace pastor
+
+fn message_html(m: Model, ch: Channel, i: u64) -> str {
+    let e = m.history.events[i]
+    let user = e.role == "user"
+    let note = e.role == "note" || e.role == "summary"
+    let cls = if user { "user" } else if note { "note" } else { "assistant" }
+    let who = if user { "Você" } else if note { "Contexto" } else { harness_name(ch.agent) }
+    let avatar = if user || note { "" } else { logo(ch.agent) }
+    let time = bubble_clock(e.ts,m)
+    let copy = small("copy","Copiar mensagem","copy","copy","$i")
+    let heading = "<div class=byline>$avatar<b>${html(who)}</b><time>${html(time)}</time>$copy</div>"
+    let body = if user { "<p>${html(e.text)}</p>" } else { rich_text(e.text) }
+    let focus=if m.highlight=="$i" { " located" } else { "" }
+    let context=if filtered(m) { text_button("context","$i","Ver no contexto","context","chat") } else { "" }
+    "<article class='bubble $cls$focus' data-anchor='$i' data-msg='$i'>$heading<div class=rich>$body</div>$context</article>"
+}
+
+fn tool_html(m: Model, i: u64) -> str {
+    let e = m.history.events[i]
+    let shown = m.open_tool == "$i"
+    let cls = tool_class(e.tool)
+    let name = tool_name(cls,false)
+    let text = tool_subject(e,cls)
+    let state = if e.status == "error" || e.status == "denied" { " failed" } else { "" }
+    let arrow = if shown { "up" } else { "down" }
+    let label = "${icon(cls)}<span>$name</span><code>${html(text)}</code>${icon(arrow)}"
+    let toggle = button("tool","$i","$name $text",label,"tool $cls$state")
+    let focus=if m.highlight=="$i" { " located" } else { "" }
+    let context=if filtered(m) { text_button("context","$i","Ver no contexto","context","chat") } else { "" }
+    if !shown { return "<div class='tool-set$focus' data-anchor='$i'>$toggle$context</div>" }
+    let status = match e.status {
+        "error" => "Erro"
+        "denied" => "Recusada"
+        "pending" => if m.feed.status == "working" { "Em andamento" } else { "Sem resultado" }
+        _ => "Concluída"
+    }
+    let expand = text_button("expand","$i","Detalhes","tag","file")
+    let preview = if e.result == "" { cut(e.text,2048) } else { cut(e.result,2048) }
+    let details = "<section class=tool-detail><header><b>${html(e.tool)}</b><small>$status</small></header><pre>${html(preview)}</pre>$expand</section>"
+    "<div class='tool-set expanded$focus' data-anchor='$i'>$toggle$details$context</div>"
+}
+
+fn tool_group_html(row: TranscriptRow) -> str {
+    let title=group_title(row)
+    let arrow=if row.expanded { "up" } else { "down" }
+    let show=if row.expanded { "true" } else { "false" }
+    "<div class=tool-set><button type=button class='tool group-tools' data-action=tool_group data-value='${row.index}' aria-expanded='$show'>${icon("check")}<span>$title</span>${icon(arrow)}</button></div>"
+}
+
+fn task_bar(m: Model) -> str {
+    if m.feed.menu.kind != "" && !m.terminal && m.panel == "" {
+        let title = if m.feed.menu.kind == "approval" { "Revisar solicitação" } else { m.feed.menu.title.clone() }
+        return text_button("models","",title,"pending","bell")
+    }
+    if m.feed.draft_at_host && !m.terminal && m.quick_pending=="" && !locked(m) {
+        return text_button("terminal","","Rascunho no computador · Ver terminal","pending","edit")
+    }
+    if m.feed.status == "waiting" {
+        if m.terminal { return "<div class='activity paused'>${icon("bell")}Aguardando você</div>" }
+        return text_button("terminal","","Agente aguardando · Ver terminal","pending","bell")
+    }
+    if m.feed.status != "working" && m.quick_pending == "" && !locked(m) { return "" }
+    let live=live_work(m)
+    let cls=if live { m.work.cls.clone() } else { "settings" }
+    let label=if m.quick_pending!="" { "Abrindo menu…" } else if busy(m,"upload") { "Anexando…" }
+        else if locked(m) { "Enviando…" } else if live { activity_caption(m.work) } else if !m.online { "Sem conexão" } else { "Trabalhando" }
+    let subject=if live { m.work.subject.clone() } else { "" }
+    let gear=if live { "<span class=rotor>${icon("settings")}</span>" } else { icon(cls) }
+    let mark=if live && subject!="" && cls!="settings" { icon(cls) } else { "<span class=working aria-hidden=true><i></i><i></i><i></i></span>" }
+    "<div class='activity $cls' role=status><span class=tool-mark>$gear</span><b>${html(label)}</b><code>${html(subject)}</code>$mark</div>"
+}
+
+fn composer(m: Model) -> str {
+    if !m.inbox.writable { return "<footer class=readonly>Dispositivo em modo de leitura</footer>" }
+    let file = if m.draft.file == "" { "" } else {
+        "<div class=attachment>${icon("file")}<span>${html(m.draft.label)}</span>${small("detach","Remover anexo","close")}</div>"
+    }
+    let quick = small("quick","Rápido","quick","tap round quick")
+    let label = if m.terminal { "Escrever no terminal…" } else { "Digite uma resposta…" }
+    let field = "<textarea data-field='draft' data-submit=send data-grow rows=1 maxlength=65536 autocapitalize=sentences aria-label='Escrever' placeholder='$label'>${html(m.draft.text)}</textarea>"
+    let attach = if m.terminal { "" } else { small("file","Anexar arquivo","attach","tap clip") }
+    let send = button("send","","Enviar",icon("send"),"round tap send",locked(m) || !m.online)
+    "<footer class=composer data-key='editor-${m.key}'>$file<div class=compose>$quick$field$attach$send</div></footer>"
+}
+
+fn chat_header(m: Model, ch: Channel) -> str {
+    let back = small("back","Voltar às conversas","back","round tap")
+    let title = channel_name(m,ch)
+    let title_data = "<div class=title><h1>${html(title)}</h1><small>${html(ch.project)}</small></div>"
+    let avatar = logo(ch.agent)
+    let settings = small("menu","Opções da conversa","dots")
+    let voice = ""
+    if m.inbox.writable {
+        for pick in quick_actions(ch.agent) {
+            if pick.key == "voice" { voice = small("command",pick.title,"phone","tap voice","voice"); break }
+        }
+    }
+    let tabs = if ch.agent == "opencode" {
+        let n = std.num.max(ch.tabs.len(),m.feed.tabs.len())
+        button("tabs","","Abas do OpenCode ($n)","${icon("tabs")}<b>$n</b>","tap tab-count")
+    } else { "" }
+    let glyph = if m.terminal { "chat" } else { "terminal" }
+    let mode = if m.terminal { "Conversa" } else { "Terminal" }
+    let switch = if ch.agent == "shell" { "" } else { text_button("terminal","",mode,"switch",glyph) }
+    let top = "<header class='top thread-top'>$back<div class=identity>$avatar$title_data</div>$voice$tabs$switch$settings</header>"
+    let marker = dot_state(m.feed.status)
+    let project = if ch.group != "" { ch.group.clone() } else { "Sessão" }
+    let badge = if ch.agent == "opencode" { "OpenCode" } else { project.clone() }
+    let find = small("search","Buscar na conversa","find","tap tiny")
+    let add = if m.inbox.writable { small("new_tab","Abrir nova aba","new","tap tiny") } else { "" }
+    let selector = button("command","models","Selecionar modelo","<span>${html(m.feed.usage.model)}</span>${icon("down")}","agent-model",!m.inbox.writable)
+    let model = if m.feed.usage.model != "" && !quick_actions(ch.agent).is_empty() { selector } else { "<span class=fill></span>" }
+    let strip = "<div class=tabline>$marker<b>${html(badge)}</b>$add$model$find</div>"
+    "$top${upgrade_notice(m)}${stats(m,false)}$strip"
+}
+
+fn transcript(m: Model, ch: Channel) -> str {
+    let result = ""
+    if m.history.more {
+        let label=if busy(m,"older") && !m.scan.active { "Buscando…" } else { seek_label(m) }
+        result.push(text_button(seek_action(m),"",label,"older",if m.scan.active { "close" } else { "up" },busy(m,"older") && !m.scan.active))
+    }
+    if m.history.truncated { result.push("<p class=notice>Alguns trechos ultrapassaram o limite de exibição.</p>") }
+    if m.history.notice != "" { result.push("<p class=notice>${html(m.history.notice)}</p>") }
+    if m.feed.notice != "" { result.push("<p class=notice>${html(m.feed.notice)}</p>") }
+    if m.history.events.is_empty() {
+        if m.feed.key == "" { result.push(empty_note("Abrindo conversa","Lendo o histórico no computador.","clock")) }
+        else if ch.agent == "opencode" && !ch.tabs.is_empty() && ch.title == "Nova conversa" && m.feed.ready {
+            result.push(empty_note("Nova conversa","Escreva uma mensagem para começar ou abra uma das abas do OpenCode.","chat"))
+        } else if m.history.notice == "" {
+            result.push(empty_note("Conversa aberta","As mensagens deste agente aparecem aqui.","chat"))
+        }
+        return result
+    }
+    let visible = 0u64
+    for row in transcript_rows(m) {
+        visible += 1
+        if row.count>1 { result.push(tool_group_html(row)); continue }
+        let i=row.index
+        let e=m.history.events[i]
+        if e.tool == "" { result.push(message_html(m,ch,i)) } else { result.push(tool_html(m,i)) }
+    }
+    if visible==0 && m.scan.active { result.push(empty_note("Procurando no histórico","Você pode parar a busca a qualquer momento.","find")) }
+    else if visible == 0 { result.push(empty_note("Sem resultados nesta parte","Tente outro termo ou carregue mais mensagens.","find")) }
+    if reading_past(m) {
+        result.push(text_button("newer","","Mensagens seguintes","older","down",busy(m,"older")))
+    }
+    result
+}
+
+fn threads(m: Model) -> str {
+    let .Some(ch) = current(m) else { return inbox_view(m) }
+    let header = chat_header(m,ch)
+    let filter = if m.search != "" || m.filter != "all" {
+        let text = if m.search != "" { m.search.clone() } else if m.filter == "tools" { "Ferramentas" } else { "Mensagens" }
+        text_button("clear_search","",text,"clear-filter","close")
+    } else { "" }
+    let feed = if m.terminal {
+        scrollable("<pre>${html(m.feed.terminal)}</pre>","terminal-${m.key}","console")
+    } else {
+        scrollable(transcript(m,ch),"conversation-${m.key}","messages")
+    }
+    let jump = if m.keep_latest && (m.terminal || !reading_past(m)) { "" } else {
+        "<div class=jump data-key=jump>${small("latest","Ir para o final","down","tap round")}</div>"
+    }
+    "$header$filter$feed$jump${task_bar(m)}${composer(m)}"
+}

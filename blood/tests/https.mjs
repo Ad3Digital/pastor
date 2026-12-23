@@ -1,0 +1,41 @@
+import {readFileSync} from 'node:fs'
+import assert from 'node:assert/strict'
+const {chromium,devices}=await import(process.env.PLAYWRIGHT_MODULE||'playwright')
+const {origin,cert,code}=JSON.parse(readFileSync(0,'utf8'))
+const browser=await chromium.launch({executablePath:process.env.CHROMIUM_BIN||'/usr/bin/chromium',
+ args:['--ignore-certificate-errors-spki-list='+cert,'--disable-background-networking']})
+try{
+ const page=await browser.newPage({...devices['iPhone 14'],isMobile:true,deviceScaleFactor:1})
+ const session=await page.context().newCDPSession(page)
+ await session.send('WebAuthn.enable')
+ const {authenticatorId}=await session.send('WebAuthn.addVirtualAuthenticator',{options:{
+  protocol:'ctap2',transport:'internal',hasResidentKey:true,hasUserVerification:true,isUserVerified:true,automaticPresenceSimulation:true
+ }})
+ const credential=()=>session.send('WebAuthn.getCredentials',{authenticatorId})
+ page.setDefaultTimeout(5000)
+ page.on('pageerror',e=>console.warn(e.name))
+ page.on('response',r=>{if(r.status()>=400)console.warn(new URL(r.url()).pathname,r.status())})
+ const act=async(name,value)=>page.locator('[data-action="'+name+'"]'+(value?'[data-value="'+value+'"]':'')).first().tap()
+ const fill=async(k,v)=>page.locator('[data-field="'+k+'"]').fill(v)
+ const list=async()=>page.locator('.room').first().waitFor()
+ await page.goto(origin)
+ await fill('code',code)
+ await fill('label','Test phone')
+ await act('pair')
+ await list()
+ await act('settings')
+ await act('passkey','register')
+ await page.getByText('Chave de acesso cadastrada.').waitFor()
+ assert.equal((await credential()).credentials.length,1)
+ await act('settings')
+ await act('logout')
+ await act('yes')
+ await fill('label','Test tablet')
+ await act('passkey','login')
+ await list()
+ await act('settings')
+ await act('devices')
+ await page.getByText('Test tablet',{exact:true}).waitFor()
+ assert.equal(await page.locator('.member').count(),2)
+ console.log('Chromium virtual authenticator: pair, register ES256, sign out, user-verified login, two devices OK')
+}finally{await browser.close()}

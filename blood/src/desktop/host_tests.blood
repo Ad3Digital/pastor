@@ -1,0 +1,169 @@
+namespace pastor
+
+test "desktop endpoint permits only loopback or a validated TLS authority without proxy credentials" {
+    provide { std.sys.Env.Test } {
+        let .Some(local) = desk_endpoint() else { assert(false); return }
+        assert(local.port == 18797 && local.host == "127.0.0.1:18797")
+        std.sys.Env.Test.set("PASTOR_PORT","54673")
+        std.sys.Env.Test.set("PASTOR_ORIGIN","https://fixture.invalid:443")
+        let .Some(ep) = desk_endpoint() else { assert(false); return }
+        assert(ep.port == 54673 && ep.host == "fixture.invalid:443")
+        std.sys.Env.Test.set("PASTOR_TRUSTED_USER","fixture")
+        assert(desk_endpoint() is .None)
+        std.sys.Env.Test.set("PASTOR_TRUSTED_USER","")
+        std.sys.Env.Test.set("PASTOR_ORIGIN","http://elsewhere.invalid")
+        assert(desk_endpoint() is .None)
+        std.sys.Env.Test.set("PASTOR_ORIGIN","https://a.invalid\nHost: other")
+        assert(desk_endpoint() is .None)
+        std.sys.Env.Test.set("PASTOR_ORIGIN","https://fixture.invalid")
+        std.sys.Env.Test.set("PASTOR_PORT","99999")
+        assert(desk_endpoint() is .None)
+    }
+}
+
+test "desktop saves private state atomically by origin and refuses loose files, hard paths and links" {
+    provide { std.sys.Host, std.os.Libc } {
+        let td = std.r#test.TempDir.with_prefix("pastor-desk-state")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let home = td.path()
+        provide { std.sys.Env.Test } {
+            std.sys.Env.Test.set("HOME",home)
+            let a = desk_root("https://one.invalid")
+            let b = desk_root("https://two.invalid")
+            assert(a != "" && b != "" && a != b)
+            assert((std.sys.Fs.stat(a)?.mode & 4095) == 448)
+            let name = "fixture/../../private"
+            let key = desk_key(a,name)
+            assert(!key.contains(".."))
+            assert(desk_save(a,name,"rascunho 1"))
+            assert(desk_load(a,name) == "rascunho 1" && desk_load(b,name) == "")
+            assert(desk_save(a,name,"rascunho 2"))
+            assert(desk_load(a,name) == "rascunho 2")
+            assert((std.sys.Fs.stat(key)?.mode & 4095) == 384)
+            let fd = std.sys.Fs.open(key,.ReadNonBlockNoFollow)?
+            defer std.sys.Fs.close_quiet(move fd)
+            std.os.fchmod(fd.borrow().raw_fd(),420)?
+            assert(desk_load(a,name) == "")
+            assert(desk_save(a,name,"") && desk_save(a,name,""))
+            assert(!(std.sys.Fs.exists(key) ?? true))
+            assert(desk_save(b,name,"outro dispositivo"))
+            std.sys.Fs.symlink(desk_key(b,name),key)?
+            assert(desk_load(a,name) == "")
+            assert(desk_save(a,name,"novo") && desk_load(b,name) == "outro dispositivo")
+            let link = "$home/link"
+            std.sys.Fs.symlink(a,link)?
+            assert(!desk_save(link,name,"outra origem"))
+            assert(desk_load(a,name) == "novo")
+        }
+    }
+}
+
+test "desktop wire preserves headers and rejects injection, redirects and ambiguous framing" {
+    let endpoint = DeskEndpoint {origin:"https://fixture.invalid:443",host:"fixture.invalid:443",port:18797}
+    let e = Effect {kind:"http",path:"/api/action",token:"temporary-unit",name:"POST",body:"{}"}
+    let .Some(bytes) = desk_wire(endpoint,e,"") else { assert(false); return }
+    let raw = bytes.to_str() ?? ""
+    assert(raw.starts_with("POST /api/action HTTP/1.1\r\nHost: fixture.invalid:443\r\n"))
+    assert(raw.contains("\r\nOrigin: https://fixture.invalid:443\r\n"))
+    assert(raw.contains("\r\nAuthorization: Bearer temporary-unit\r\n"))
+    assert(raw.contains("Content-Type: application/json\r\n") && raw.ends_with("Content-Length: 2\r\n\r\n{}"))
+    assert(!raw.contains("Tailscale-") && !raw.contains("Proxy-"))
+    e.name = "GET"
+    e.body = ""
+    for path in ["//elsewhere.invalid/api/x","/api//elsewhere.invalid","/api/../home","/api/a\r\nHost: b", "/api/a#b","/api/x\\y","/api/a b"] {
+        e.path = path.clone()
+        assert(desk_wire(endpoint,e,"") is .None)
+    }
+    e.path = "/api/snapshot"
+    e.token = "x\r\nInjected: 1"
+    assert(desk_wire(endpoint,e,"") is .None)
+    let file = Effect {kind:"upload",path:"/api/upload",name:"private-local-id",value:"t1",extra:"key-7",token:"temporary"}
+    let .Some(upload) = desk_wire(endpoint,file,"abc") else { assert(false); return }
+    let wire = upload.to_str() ?? ""
+    assert(wire.contains("Content-Type: application/octet-stream\r\nX-Pane: t1\r\nX-Session: key-7\r\n"))
+    assert(!wire.contains(file.name) && wire.ends_with("Content-Length: 3\r\n\r\nabc"))
+    file.extra = "key\nHost: injected"
+    assert(desk_wire(endpoint,file,"abc") is .None)
+
+    assert(desk_expected("HTTP/1.1 200 OK\r\n") == .Some(0))
+    for status in ["301 Moved","302 Found","307 Redirect","308 Redirect"] {
+        assert(desk_expected("HTTP/1.1 $status\r\nLocation: http://elsewhere.invalid\r\nContent-Length: 0\r\n\r\n") is .None)
+    }
+    assert(desk_expected("HTTP/1.1 200 OK\r\nContent-Length: 16777217\r\n\r\n") is .None)
+    assert(desk_expected("HTTP/1.1 200 OK\r\nContent-Length: 3\r\nContent-Length: 4\r\n\r\n") is .None)
+    assert(desk_expected("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n") is .None)
+}
+
+test "desktop asynchronous loopback reads split responses and releases pending sockets" {
+    provide { std.sys.Host, std.os.Libc } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0),std.sys.ListenOptions {backlog:2})?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let ep = DeskEndpoint {port, origin:"https://fixture.invalid", host:"fixture.invalid"}
+        let jobs = Vec.new_linear<DeskExchange>()
+        defer Vec.drain_with<DeskExchange>(move jobs,desk_disconnect)
+        let e = Effect {kind:"http", id:31, path:"/api/snapshot",name:"GET",token:"temporary"}
+        let model = Model {pending:[Request {id:31,kind:"list"}]}
+        assert(desk_start(mut jobs,ep,e,""))
+        let peer = std.sys.Net.accept(listener)?
+        defer std.sys.Net.close_quiet(move peer)
+        assert(desk_pump(mut jobs,model).is_empty())
+        let rx = std.bytes.Bytes.new()
+        std.sys.Net.set_nonblocking(peer,true)?
+        assert(std.sys.Net.recv_upto(peer,mut rx,4096)? > 0)
+        let raw = rx.to_str() ?? ""
+        assert(raw.starts_with("GET /api/snapshot HTTP/1.1\r\nHost: fixture.invalid\r\n"))
+        assert(raw.contains("Authorization: Bearer temporary\r\n"))
+        std.sys.Net.send(peer,"HTTP/1.1 200 OK\r\nX-Pastor-Build: unit\r\nContent-Length: 4\r\n\r")?
+        assert(desk_pump(mut jobs,model).is_empty())
+        std.sys.Net.send(peer,"\nOlá")?
+        let done = false
+        for _ in 0..30 {
+            let ready = desk_pump(mut jobs,model)
+            if !ready.is_empty() {
+                let s = ready[0]
+                assert(s.id == 31 && s.status == 200 && s.value == "Olá" && s.build == "unit")
+                done = true
+                break
+            }
+            std.sys.Clock.sleep(std.time.millis(2))
+        }
+        assert(done && jobs.is_empty_linear())
+
+        // A session switch cancels a stale request even before transmission.
+        assert(desk_start(mut jobs,ep,e,""))
+        let pending = std.sys.Net.accept(listener)?
+        defer std.sys.Net.close_quiet(move pending)
+        assert(desk_pump(mut jobs,Model {}).is_empty() && jobs.is_empty_linear())
+        let dropped = std.bytes.Bytes.new()
+        assert(std.sys.Net.recv_upto(pending,mut dropped,1)? == 0)
+
+        // Expiry must consume the request once and cannot cause a new send.
+        assert(desk_start(mut jobs,ep,e,""))
+        let expired = jobs.pop_linear()?
+        expired.budget = 0
+        jobs.push_linear(move expired)
+        let late = desk_pump(mut jobs,model)
+        assert(late.len()==1 && late[0].status==0 && late[0].id==31)
+        assert(jobs.is_empty_linear() && desk_pump(mut jobs,model).is_empty())
+    }
+}
+
+test "desktop file selection keeps absolute paths out of the model and skips symlinks" {
+    provide { std.sys.Host, std.os.Libc } {
+        let td = std.r#test.TempDir.with_prefix("pastor-desk-file")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let home = td.path()
+        let path = "$home/arquivo local.txt"
+        std.sys.write_text(path,"conteúdo")?
+        let file = DeskFile {}
+        let s = desk_chosen(mut file,"$path\n")
+        assert(s.kind == "selected" && s.value == "arquivo local.txt" && s.name == file.id)
+        assert(file.id.len() == 32 && (file.bytes.to_str() ?? "") == "conteúdo")
+        assert(!std.json.encode(s).contains(home))
+        std.sys.Fs.symlink(path,"$home/link")?
+        assert(desk_chosen(mut file,"$home/link\n").kind == "error")
+        assert(desk_chosen(mut file,"relative").kind == "error")
+        assert(desk_chosen(mut file,"$path\n$path\n").kind == "error")
+    }
+}

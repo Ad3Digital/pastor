@@ -1,0 +1,220 @@
+/// Only a Pane resolved by the host's Herdr snapshot may reach these readers.
+/// Session labels are still untrusted input. No cwd, title or recency matching.
+namespace pastor
+
+fn log_uuid(id: str) -> bool {
+    if id.len() != 36 { return false }
+    for i in 0..36 {
+        let b = id.byte(i)
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if b != 45 { return false }
+        } else if !std.text.is_ascii_hexdigit(b) { return false }
+    }
+    true
+}
+
+priv fn log_hermes_id(id: str) -> bool {
+    if id.len() < 17 || id.len() > 128 { return false }
+    for i in 0..id.len() {
+        let b = id.byte(i)
+        if i == 8 || i == 15 {
+            if b != 95 { return false }
+        } else if i < 16 {
+            if !std.text.is_ascii_digit(b) { return false }
+        } else if !std.text.is_ascii_alnum(b) { return false }
+    }
+    true
+}
+
+priv fn log_claw_agent(id: str) -> str {
+    if !id.starts_with("agent:") || id.len() > 512 { return "" }
+    let .Ok(stop) = try id.find_from(":", 6) else { return "" }
+    if stop <= 6 || stop > 70 || stop + 1 >= id.len() { return "" }
+    for i in 6..id.len() {
+        let b = id.byte(i)
+        if b < 32 || b == 127 { return "" }
+        if i < stop && !std.text.is_ascii_lower(b) && !std.text.is_ascii_digit(b) &&
+           (i == 6 || (b != 45 && b != 95)) { return "" }
+    }
+    id[6..stop].clone()
+}
+
+fn log_agy(agent: str) -> bool { agent == "agy" || agent == "antigravity" }
+
+fn log_sql(agent: str) -> bool { agent == "opencode" || agent == "hermes" || agent == "openclaw" }
+
+// A configured root may point at a relocated store. Resolve it first, then
+// reject links and traversal below it (including links to another session).
+priv fn log_root(raw: str) -> str needs { std.sys.Fs } {
+    if !raw.starts_with("/") || raw.len() > 4096 { return "" }
+    let .Ok(root) = try std.sys.Fs.resolve(raw) else { return "" }
+    if root == "/" || !root.starts_with("/") { return "" }
+    let .Ok(meta) = try std.sys.Fs.stat(root) else { return "" }
+    if meta.kind is .Dir { root } else { "" }
+}
+
+fn log_regular(path: str) -> bool needs { std.sys.Fs } {
+    if !path.starts_with("/") || path.len() > 4096 { return false }
+    let .Ok(meta) = try std.sys.Fs.stat(path) else { return false }
+    meta.kind is .File && (std.sys.Fs.resolve(path) ?? "") == path
+}
+
+priv fn log_match(folder: str, suffix: str, codex_log: bool) -> str needs { std.sys.Fs } {
+    let rows = std.sys.Fs.list(folder) ?? []
+    let found = ""
+    for entry in rows {
+        if !(entry.kind is .File) || !entry.name.ends_with(suffix) { continue }
+        if codex_log && !entry.name.starts_with("rollout-") { continue }
+        if found != "" { return "" }
+        found = "${folder}/${entry.name}"
+    }
+    found
+}
+
+priv fn log_date(root: str, agent: str, id: str) -> str needs { std.sys.Fs } {
+    if agent == "codex" { return log_match(root, "-${id}.jsonl", true) }
+    let file = "${root}/${id}/session.jsonl"
+    if log_regular(file) { file } else { "" }
+}
+
+priv fn log_digits(entry: std.sys.DirEntry, size: u64) -> bool {
+    if !(entry.kind is .Dir) || entry.name.len() != size { return false }
+    for i in 0..size { if !std.text.is_ascii_digit(entry.name.byte(i)) { return false } }
+    true
+}
+
+priv fn log_by_date(root: str, agent: str, id: str) -> str needs { std.sys.Fs } {
+    // UUIDv7 embeds the creation date. Search the two adjoining dates too:
+    // the filename can use local time. The complete UUID remains mandatory.
+    if id.byte(14) == 55 {
+        let ms = std.num.parse_u64_radix(id[0..13].clone().replace("-", ""), 16) ?? 0
+        if ms > 86_400_000 && ms < LOG_MAX_MS - 86_400_000 {
+            for candidate in [ms, ms - 86_400_000, ms + 86_400_000] {
+                let date = std.time.format_date(std.time.utc(std.time.Timestamp {ns: candidate.to_i64() * 1_000_000}).date).replace("-", "/")
+                let folder = "${root}/${date}"
+                if (std.sys.Fs.resolve(folder) ?? "") != folder { continue }
+                let found = log_date(folder, agent, id)
+                if found != "" { return found }
+            }
+            // Imported rollouts may live under another date. Keep checking
+            // the exact id using the same bounded walk as a UUIDv4 import.
+        }
+    }
+    let years = std.sys.Fs.list(root) ?? []
+    let scanned = 0u64
+    while (try years.pop()) is .Ok(y) {
+        if !log_digits(y, 4) { continue }
+        let months = std.sys.Fs.list("${root}/${y.name}") ?? []
+        while (try months.pop()) is .Ok(m) {
+            if !log_digits(m, 2) { continue }
+            let month = "${root}/${y.name}/${m.name}"
+            let days = std.sys.Fs.list(month) ?? []
+            while (try days.pop()) is .Ok(d) {
+                if !log_digits(d, 2) { continue }
+                scanned += 1
+                if scanned > 4096 { return "" }
+                let found = log_date("${month}/${d.name}", agent, id)
+                if found != "" { return found }
+            }
+        }
+    }
+    ""
+}
+
+priv fn log_under(root: str, agent: str, id: str) -> str needs { std.sys.Fs } {
+    if log_agy(agent) { return "${root}/${id}/.system_generated/logs/transcript.jsonl" }
+    if agent == "codex" || agent == "muse" { return log_by_date(root, agent, id) }
+    if agent == "hermes" { return "${root}/state.db" }
+    if agent == "openclaw" { return "${root}/agents/${log_claw_agent(id)}/agent/openclaw-agent.sqlite" }
+    let pi = agent == "pi" || agent == "omp"
+    if pi && id.starts_with("/") {
+        if !id.starts_with("${root}/") || !id.ends_with(".jsonl") || id.contains("/../") { return "" }
+        return id.clone()
+    }
+    let dirs = std.sys.Fs.list(root) ?? []
+    if dirs.len() > 4096 { return "" }
+    for entry in dirs {
+        if !(entry.kind is .Dir) { continue }
+        let folder = "${root}/${entry.name}"
+        let file = if pi { log_match(folder, "_${id}.jsonl", false) }
+                   else if agent == "grok" { "${folder}/${id}/chat_history.jsonl" }
+                   else { "${folder}/${id}.jsonl" }
+        if log_regular(file) { return file }
+    }
+    ""
+}
+
+fn log_path(p: Pane) -> str needs { std.sys.Env, std.sys.Fs } {
+    if p.id == "" || p.session == "" || p.session.len() > 4096 { return "" }
+    let id = if log_uuid(p.session) { std.text.lower(p.session) } else { p.session.clone() }
+    let home = std.os.env("HOME") ?? ""
+    if !home.starts_with("/") { return "" }
+    let data = std.os.env("XDG_DATA_HOME") ?? "${home}/.local/share"
+    if p.agent == "opencode" {
+        if !hc_session_id(id) || !p.cwd.starts_with("/") || p.cwd.len() > 4096 { return "" }
+        let file = hc_opencode_db()
+        return if log_regular(file) { file } else { "" }
+    }
+    let pi = p.agent == "pi" || p.agent == "omp"
+    if p.agent == "hermes" {
+        if !log_hermes_id(id) { return "" }
+    } else if p.agent == "openclaw" {
+        if log_claw_agent(id) == "" { return "" }
+    } else if !log_uuid(id) && !(pi && id.starts_with("/")) { return "" }
+    let roots = match p.agent {
+        "codex" => std.os.env("PASTOR_CODEX_ROOT") ?? std.path.join(std.os.env("CODEX_HOME") ?? "${home}/.codex", "sessions")
+        "claude" => std.os.env("PASTOR_TRANSCRIPT_ROOT") ?? std.path.join(std.os.env("CLAUDE_CONFIG_DIR") ?? "${home}/.claude", "projects")
+        "agy" | "antigravity" => std.os.env("PASTOR_AGY_ROOT") ?? "${home}/.gemini/antigravity-cli/brain"
+        "pi" | "omp" => std.os.env("PASTOR_PI_ROOT") ?? (if (try std.os.env("PI_CODING_AGENT_DIR")) is .Ok(dir) {
+            std.path.join(dir, "sessions")
+        } else if p.agent == "pi" {
+            "${home}/.pi/agent/sessions,${home}/.omp/agent/sessions"
+        } else { "${home}/.omp/agent/sessions,${home}/.pi/agent/sessions" })
+        "muse" => std.os.env("PASTOR_MUSE_ROOT") ?? "${data}/muse/sessions"
+        "grok" => std.os.env("PASTOR_GROK_ROOT") ?? std.path.join(std.os.env("GROK_HOME") ?? "${home}/.grok", "sessions")
+        "hermes" => std.os.env("PASTOR_HERMES_ROOT") ?? "${home}/.hermes"
+        "openclaw" => std.os.env("PASTOR_OPENCLAW_ROOT") ?? std.os.env("OPENCLAW_STATE_DIR") ?? "${home}/.openclaw"
+        _ => return ""
+    }
+    for raw in roots.split(",") {
+        let root = log_root(raw.trim())
+        if root == "" { continue }
+        let file = log_under(root, p.agent, id)
+        if file.starts_with("${root}/") && log_regular(file) { return file }
+    }
+    ""
+}
+
+fn log_aux(agent: str, path: str) -> str needs { std.sys.Env } {
+    if agent == "codex" {
+        let folder = path.clone()
+        for _ in 0..4 { folder = std.path.parent(folder) ?? "" }
+        if !folder.ends_with("/sessions") { return "" }
+        let base = std.path.parent(folder) ?? ""
+        if base == "/" || base == "" { return "" }
+        return "${base}/session_index.jsonl"
+    }
+    let home = std.os.env("HOME") ?? ""
+    if !home.starts_with("/") { return "" }
+    if log_agy(agent) { return "${home}/.gemini/antigravity-cli/cache/statusline-last.json" }
+    if agent != "opencode" { return "" }
+    let cache = std.os.env("XDG_CACHE_HOME") ?? "${home}/.cache"
+    if cache.starts_with("/") { "${cache}/opencode/models.json" } else { "" }
+}
+
+priv fn log_stat(path: str) -> str needs { std.sys.Fs } {
+    if path == "" { return "" }
+    let .Ok(m) = try std.sys.Fs.stat(path) else { return "" }
+    if !(m.kind is .File) { return "" }
+    "${m.dev}.${m.inode}.${m.len}.${m.modified.ns}.${m.changed.ns}"
+}
+
+// This key stays on the host. SQLite can update the WAL without touching the DB.
+fn log_stamp(p: Pane) -> str needs { std.sys.Env, std.sys.Fs } {
+    let path = log_path(p)
+    if path == "" { return "" }
+    let wal = if log_sql(p.agent) { log_stat("${path}-wal") } else { "" }
+    let aux = log_stat(log_aux(p.agent, path))
+    let parts: Vec<str> = [p.agent.clone(), p.session.clone(), p.cwd.clone(), log_stat(path), wal, aux]
+    std.json.encode(parts)
+}

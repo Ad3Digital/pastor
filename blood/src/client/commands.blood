@@ -1,0 +1,210 @@
+namespace pastor
+
+fn base_action(m: Model, op: str) -> Action {
+    Action { op:op.clone(), id:m.id.clone(), key:m.key.clone(), expected:m.feed.expected.clone() }
+}
+
+fn confirm(mut m: Model, a: Action, title: str, explanation: str) {
+    m.action = a.clone()
+    m.confirm_title = title.clone()
+    m.confirm_note = explanation.clone()
+    m.previous = m.panel.clone()
+    m.panel = "confirm"
+    m.dirty = true
+}
+
+fn confirmed(mut m: Model) {
+    if m.panel != "confirm" || locked(m) { return }
+    let a = m.action.clone()
+    m.panel = ""
+    if a.op == "logout" { logout(mut m); return }
+    if a.op == "revoke" {
+        let body = std.json.encode(PairRequest {label:a.value.clone()})
+        request(mut m,"revoke","/api/devices/revoke",body,a.value)
+        return
+    }
+    if a.key != m.key || a.id != m.id {
+        warning(mut m,"A conversa mudou. Confira o destino.")
+        return
+    }
+    if a.op=="send" && (a.expected!=m.feed.expected || a.value!=m.draft.text || a.file!=m.draft.file) {
+        warning(mut m,"A conversa ou o rascunho mudou. Confira antes de enviar.")
+        return
+    }
+    a.confirm = true
+    write_action(mut m,a)
+}
+
+fn choose_action(mut m: Model, op: str, value: str) {
+    let .Some(ch) = current(m) else { return }
+    if op=="models" && m.feed.menu.kind!="" {
+        m.panel="models"
+        m.dirty=true
+        return
+    }
+    let action = base_action(m,"control")
+    action.control = Control { action:op.clone(), option:if op == "effort" { "" } else { value.clone() },
+        effort:if op == "effort" {value.clone()} else {""} }
+    if op == "usage" {
+        for pick in quick_actions(ch.agent) {
+            if pick.key == "usage" && pick.detail == "Ver limites" { m.panel = "usage"; return }
+        }
+    }
+    if op == "clear" || op == "compact" {
+        if op == "clear" {
+            confirm(mut m,action,"Limpar contexto?", "Inicia um contexto novo em ${harness_name(ch.agent)}. O agente deixa de usar as mensagens anteriores.")
+        } else { confirm(mut m,action,"Resumir conversa?", "O agente vai compactar o histórico para liberar contexto.") }
+    } else if op == "voice" || op == "voice_stop" {
+        let title = if op == "voice_stop" { "Encerrar ligação?" } else if ch.agent == "codex" { "Alternar voz ao vivo?" } else { "Iniciar ligação?" }
+        confirm(mut m,action,title,"A voz usa o microfone e o áudio do computador onde o agente está rodando.")
+    } else if op == "choose" && m.feed.menu.kind == "approval" {
+        confirm(mut m,action, if value == "once" { "Autorizar esta ação?" } else { "Recusar esta ação?" },m.feed.menu.note.clone())
+    } else {
+        write_action(mut m,action)
+    }
+}
+
+fn quick_for(agent: str, text: str) -> str {
+    let line = std.text.lower(text.trim())
+    if line == "" || !line.starts_with("/") { return "" }
+    for pick in quick_actions(agent) {
+        if (is_models(line) && pick.key == "models") || std.text.lower(pick.detail) == line ||
+            line == "/${pick.key}" { return pick.key.clone() }
+    }
+    ""
+}
+
+fn submit(mut m: Model) {
+    if locked(m) || !m.connected || m.screen != "chat" || !m.online { return }
+    let .Some(ch) = current(m) else { return }
+    if m.draft.text.len()>65536 { warning(mut m,"A mensagem excede 64 KiB. Divida o texto antes de enviar."); return }
+    if m.draft.text.trim() == "" && m.draft.file == "" { push(mut m,Effect {kind:"focus",name:"draft"}); return }
+    if !m.terminal && m.draft.file == "" {
+        let command = quick_for(ch.agent,m.draft.text)
+        if command != "" {
+            if m.feed.menu.kind != "" { m.panel = "models"; return }
+            m.draft.text = ""
+            m.draft.loaded = true
+            store_draft(mut m)
+            push(mut m,Effect {kind:"reset",name:"draft"})
+            choose_action(mut m,command,"")
+            return
+        }
+    }
+    if m.feed.key != m.key || m.feed.expected == "" {
+        warning(mut m,"Aguarde a leitura desta conversa.")
+        read_feed(mut m,false)
+        return
+    }
+    if !m.terminal && (!m.feed.ready || m.feed.menu.kind != "") {
+        if m.feed.menu.kind != "" { m.panel = "models" }
+        else if m.feed.draft_at_host { warning(mut m,"Há um rascunho no computador. Confira o Terminal. Mantive seu texto aqui.") }
+        else { warning(mut m,"O agente tem uma solicitação ou um rascunho aberto. Confira no Terminal.") }
+        return
+    }
+    let action = base_action(m,if m.terminal { "terminal" } else { "send" })
+    action.value = m.draft.text.clone()
+    action.file = m.draft.file.clone()
+    m.sent = action.value.clone()
+    m.sent_file = action.file.clone()
+    if m.terminal { confirm(mut m,action,"Enviar ao terminal?", action.value) }
+    else if ch.agent=="opencode" && m.feed.requested!="" {
+        let model=m.feed.usage.model
+        if model=="" { warning(mut m,"Aguarde o OpenCode mostrar o modelo ativo."); return }
+        let details="Modelo do perfil\n${m.feed.requested}\n\nEm uso no OpenCode\n$model\n\nO provedor pode escolher outro modelo se o solicitado estiver indisponível. Confira antes de enviar."
+        confirm(mut m,action,"Enviar com este modelo?",details)
+    } else { write_action(mut m,action) }
+}
+
+fn switch_terminal(mut m: Model) {
+    let .Some(ch) = current(m) else { return }
+    if m.terminal && ch.agent == "shell" { return }
+    if m.draft.file != "" { warning(mut m,"Envie ou remova o anexo antes de abrir o terminal."); return }
+    forget_reads(mut m)
+    m.terminal = !m.terminal
+    // Never persist or transfer text written to a shell. In the opposite
+    // direction, protect the chat draft while inspecting a terminal.
+    request_draft(mut m)
+    push(mut m,Effect {kind:"reset",name:"draft",value:m.draft.text.clone()})
+    m.panel = ""
+    m.quick_pending = ""
+    m.feed = Feed {}
+    m.work = Activity {}
+    m.error = ""
+    read_feed(mut m,false)
+}
+
+fn use_option(mut m: Model, key: str) {
+    let .Some(ch) = current(m) else { return }
+    if key == "" { return }
+    let agy = ch.agent == "agy" || ch.agent == "antigravity"
+    for i in 0..m.feed.menu.options.len() {
+        let p = m.feed.menu.options[i]
+        if key != p.key { continue }
+        if agy && m.feed.menu.kind == "models" {
+            if !p.selected { choose_action(mut m,"focus",key) }
+        } else {
+            choose_action(mut m,"choose",key)
+        }
+        return
+    }
+}
+
+fn show_files(mut m: Model, value: str) {
+    let id = if value != "" { value.clone() } else { m.id.clone() }
+    if id != "" && !room(mut m,id,false) { return }
+    m.panel = ""
+    m.screen = "files"
+    m.changes = false
+    m.folder = ""
+    m.files = TreePage {path:""}
+    if m.key != "" { read_files(mut m,"",false) }
+}
+
+fn open_new(mut m: Model, tab: bool) {
+    m.previous = if tab && m.id != "" { "tab" } else { "space" }
+    m.launch_name = ""
+    m.profile = ""
+    m.launcher = ""
+    if !m.inbox.launchers.is_empty() { m.launcher = m.inbox.launchers[0].key.clone() }
+    m.panel = "new"
+}
+
+fn create_room(mut m: Model) {
+    if m.panel != "new" || m.launcher == "" { return }
+    let action = if m.previous == "tab" { base_action(m,"launch") } else { Action {op:"launch"} }
+    if m.profile!="" && profile_choice(m.inbox.directory.profiles,m.profile).is_none() {
+        warning(mut m,"O perfil mudou. Escolha um dos perfis disponíveis.")
+        return
+    }
+    action.profile = m.profile.clone()
+    action.launcher = m.launcher.clone()
+    action.value = m.launch_name.trim()
+    write_action(mut m,action)
+}
+
+fn resync(mut m: Model) {
+    m.error = ""
+    list_rooms(mut m)
+    if m.screen == "chat" { read_feed(mut m,false) }
+    if m.screen == "files" {
+        let path = m.folder.clone()
+        read_files(mut m,path,false)
+    }
+}
+
+fn show_event(mut m: Model, index: str, op: str) {
+    let i = std.num.parse_u64(index) ?? m.history.events.len()
+    if i >= m.history.events.len() { return }
+    if op == "tool" {
+        m.open_tool = if m.open_tool == index { "" } else { index.clone() }
+        return
+    }
+    let e = m.history.events[i]
+    let text = if e.result == "" { e.text.clone() } else { "${e.text}\n\n${e.result}" }
+    if op == "copy" { push(mut m,Effect {kind:"copy",value:text}); return }
+    let title = if e.tool == "" { "Mensagem" } else { e.tool.clone() }
+    m.doc = Document {path:title, text,language:if e.tool == "" { "markdown" } else { "text" }}
+    m.document_page = 0
+    m.panel = "document"
+}

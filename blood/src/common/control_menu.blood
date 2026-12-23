@@ -1,0 +1,241 @@
+namespace pastor
+
+/// Buttons refer to a visible position. A label is never a command, and a row
+/// number is never used as a model shortcut (it can persist global settings).
+struct ControlMenu {
+    view: Picker = Picker {}
+    heading: str = ""
+    footer: str = ""
+    filter: str = ""
+    confirm: str = ""
+    reject: str = ""
+    cursor: u64 = 0
+    layout: str = ""
+}
+
+struct ControlNumber {
+    index: u64 = 0
+    text: str = ""
+    pointed: bool = false
+}
+
+const CTL_EMPTY_MODELS: str = "Nenhum modelo encontrado. Limpe a busca para tentar de novo."
+
+fn ctl_empty_models(text: str) -> bool {
+    match std.text.ascii_lower_str(ctl_words(text)) {
+        "no results found" | "no matching models" | "no models found" |
+        "no matching models found" | "no matches found" => true
+        _ => false
+    }
+}
+
+fn ctl_number(row: str) -> ControlNumber {
+    let t = row.trim()
+    if t.starts_with("│") || t.starts_with("┃") { t = t[3..].clone().trim() }
+    let pointed = t.starts_with("❯") || t.starts_with("⟩") || t.starts_with("›") || t.starts_with("➜") ||
+        t.starts_with("→") || t.starts_with("▸") || t.starts_with("➤") || t.starts_with(">")
+    if pointed {
+        let skip = if t.starts_with(">") { 1u64 } else { 3u64 }
+        t = t[skip..].clone().trim()
+    }
+    let i = 0u64
+    while i < t.len() && std.text.is_ascii_digit(t.byte(i)) { i += 1 }
+    if i == 0 || i > 2 || i+2 >= t.len() || t.byte(0) == 48 ||
+       (t.byte(i) != 46 && t.byte(i) != 41) || t.byte(i+1) != 32 { return ControlNumber {} }
+    ControlNumber { index:std.num.parse_u64(t[0..i]) ?? 0, text:t[i+2..].clone().trim(), pointed }
+}
+
+fn ctl_index(picks: Vec<Pick>, key: str) -> u64 {
+    for i in 0..picks.len() {
+        if picks[i].key != "" && picks[i].key == key { return i }
+    }
+    picks.len()
+}
+
+fn ctl_focus(picks: Vec<Pick>) -> u64 {
+    for i in 0..picks.len() {
+        if picks[i].selected { return i }
+    }
+    picks.len()
+}
+
+fn ctl_protected(label: str) -> bool {
+    let name = std.text.ascii_lower_str(label)
+    label == "" || ctl_unsafe(label) || name == "yes" || name == "no" ||
+        name.starts_with("yes,") || name.starts_with("no,") || name.contains("approve") ||
+        name.contains("allow ") || name.contains("permission") || name.contains("decline") ||
+        name.starts_with("deny") || name.contains("don't ask") || name.contains("don’t ask")
+}
+
+priv fn ctl_header(row: str) -> str {
+    let t = std.text.ascii_lower_str(row.trim())
+    if t.starts_with("│") || t.starts_with("┃") || t.starts_with("╭") { t = t[3..].clone().trim() }
+    if t.starts_with("reasoning effort") { return "effort" }
+    if t.starts_with("model selection") { return "models" }
+    let words = std.text.split_whitespace(t)
+    if words.len() < 2 { return "" }
+    if words[0] != "select" && words[0] != "choose" && words[0] != "switch" &&
+       words[0] != "change" && words[0] != "pick" { return "" }
+    let idx = if words[1] == "a" || words[1] == "the" { 2u64 } else { 1u64 }
+    if idx >= words.len() { return "" }
+    match words[idx] {
+        "model" | "model:" => "models"
+        "reasoning" => "effort"
+        _ => ""
+    }
+}
+
+fn ctl_numbered(rows: Vec<str>) -> ControlMenu {
+    let end = rows.len()
+    while end > 0 && (rows[end-1] == "" || rows[end-1].trim() == "│" ||
+        rows[end-1].trim().starts_with("╰──")) { end -= 1 }
+    if end < 4 { return ControlMenu {} }
+    let line = std.text.ascii_lower_str(ctl_words(rows[end-1]))
+    if !line.contains("enter ") || !(line.contains("esc back") || line.contains("esc to cancel") ||
+       line.contains("esc cancel") || line.contains("esc to go back") || line.contains("esc to close") ||
+       line.contains("escape to cancel") || line.contains("esc close")) { return ControlMenu {} }
+    let hints = " $line "
+    let session = hints.contains(" s to use this session only ") || hints.contains(" s session ") ||
+        hints.contains(" s for this session only ")
+    if !session && (line.contains("default") || !(line.contains("enter select") ||
+       line.contains("enter to select") || line.contains("enter confirm") || line.contains("enter to confirm"))) {
+        return ControlMenu {}
+    }
+    let start = end-1
+    let kind = ""
+    while start > 0 && end-start <= 36 {
+        start -= 1
+        kind = ctl_header(rows[start])
+        if kind != "" { break }
+    }
+    if kind == "" { return ControlMenu {} }
+    let view = Picker { kind:kind.clone(), title:if kind == "models" { "Selecionar modelo" } else { "Esforço de raciocínio" } }
+    if session { view.note = "A escolha vale apenas para esta conversa." }
+    let seen = false
+    let layout = ""
+    for i in start+1..end-1 {
+        let row = rows[i].trim()
+        if row == "" { continue }
+        let item = ctl_number(row)
+        layout.push("\n")
+        layout.push(if item.index == 0 { row.clone() } else { item.text.clone() })
+        if item.index == 0 {
+            if row.contains("… +") || row.starts_with("↓") || row.starts_with("↑") ||
+               row.starts_with("❯") || row.starts_with("›") || row.starts_with(">") ||
+               ctl_protected(row) || row.contains("?") { return ControlMenu {} }
+            continue
+        }
+        if item.index != view.options.len()+1 || ctl_protected(item.text) || (item.pointed && seen) { return ControlMenu {} }
+        seen = seen || item.pointed
+        let pieces = std.text.splitn(item.text,"  ",2)
+        let title = pieces[0].replace("✔","").replace("(current)","").trim()
+        let detail = if pieces.len() == 2 { pieces[1].trim() } else { "" }
+        if title == "" || title.len() > 256 { return ControlMenu {} }
+        view.options.push(Pick { key:"$kind-${item.index}", title:redact(title), detail:redact(detail),
+            current:item.text.contains("✔") || item.text.contains("(current)"), selected:item.pointed })
+    }
+    if view.options.len() < 2 || !seen { return ControlMenu {} }
+    ControlMenu { view, heading:rows[start].trim(), layout, footer:line, confirm:if session { "s" } else { "Enter" } }
+}
+
+priv fn ctl_slider(line: str, labels: str) -> Vec<Pick> {
+    let marks: Vec<bool> = []
+    let focus = 0u64
+    for c in line.chars() {
+        if c == 0x25c9 || c == 0x25cb || c == 0x25cf {
+            marks.push(c == 0x25c9)
+            if c == 0x25c9 { focus += 1 }
+        }
+    }
+    let values = std.text.split_whitespace(labels)
+    if focus != 1 || values.len() > 6 || values.len() != marks.len() { return [] }
+    let out: Vec<Pick> = []
+    for i in 0..values.len() {
+        let key = std.text.ascii_lower_str(values[i])
+        if key.len() < 2 || key.len() > 14 || ctl_index(out,key) < out.len() { return [] }
+        for j in 0..key.len() {
+            if !std.text.is_ascii_alpha(key.byte(j)) && key.byte(j) != 45 { return [] }
+        }
+        let title = match key {
+            "low" => "Baixo"
+            "medium" => "Médio"
+            "high" => "Alto"
+            "xhigh" | "max" => "Máximo"
+            _ => values[i].clone()
+        }
+        out.push(Pick { key, title, selected:marks[i] })
+    }
+    out
+}
+
+fn ctl_gravity(rows: Vec<str>) -> ControlMenu {
+    let n = rows.len()
+    let end = n
+    let footer = ""
+    while end > 0 && n-end <= 4 {
+        end -= 1
+        let t = ctl_words(rows[end])
+        if t.starts_with("Keyboard:") { footer = t; break }
+        if ctl_blocked(t) || t.starts_with(">") ||
+           (t != "" && !t.contains(" | ctx ") && !t.contains("5h ")) { return ControlMenu {} }
+    }
+    let slider = footer == "Keyboard: ↑/↓ Navigate ←/→ Effort enter Select esc Go Back"
+    if !slider && footer != "Keyboard: ↑/↓ Navigate enter Select esc Go Back" { return ControlMenu {} }
+    let start = end
+    while start > 0 && end-start <= 62 && rows[start].trim() != "Switch Model" { start -= 1 }
+    if rows[start].trim() != "Switch Model" || end < start+5 || end-start > 62 { return ControlMenu {} }
+    let search = if rows[start+1].trim() == "" { start+2 } else { start+1 }
+    let field = rows[search].trim()
+    if !field.starts_with("Search:") || !ctl_rule(rows[search+1].trim()) { return ControlMenu {} }
+    let filter = field[7..].clone().trim()
+    if filter != "" && !ctl_query(filter) { return ControlMenu {} }
+    let view = Picker { kind:"models", title:"Selecionar modelo", search:filter != "" }
+    let seen = false
+    let marked = false
+    for i in search+2..end {
+        let row = rows[i]
+        if row == "" { continue }
+        if view.note != "" { return ControlMenu {} }
+        if ctl_empty_models(row) {
+            if !view.search || !view.options.is_empty() { return ControlMenu {} }
+            view.note = CTL_EMPTY_MODELS
+            continue
+        }
+        if row.trim().starts_with("Effort ") {
+            if slider && i+1 < end { view.efforts = ctl_slider(row,rows[i+1]) }
+            break
+        }
+        let pointed = row.starts_with("> ")
+        let active = row.ends_with(" (current)")
+        if (!pointed && !row.starts_with("  ")) || (pointed && seen) || (active && marked) ||
+           view.options.len() >= 48 { return ControlMenu {} }
+        seen = seen || pointed
+        marked = marked || active
+        let value = if pointed { row[2..].clone().trim() } else { row.trim() }
+        if active {
+            if value.len() <= 9 { return ControlMenu {} }
+            value = value[0..value.len()-9].clone().trim()
+        }
+        if value.len() > 256 || ctl_protected(value) || value.contains(">") || value.contains("│") ||
+           value.contains("┃") { return ControlMenu {} }
+        let key = "models-${view.options.len()+1}"
+        view.options.push(Pick { key, title:redact(value), current:active, selected:pointed })
+    }
+    if !seen && view.note == "" { return ControlMenu {} }
+    ControlMenu { view, heading:"Switch Model", footer, filter, confirm:"Enter" }
+}
+
+fn ctl_codex_status(rows: Vec<str>) -> ControlMenu {
+    let n = rows.len()
+    if n < 4 || !rows[n-1].contains("tabs") || !rows[n-1].ends_with("esc close") { return ControlMenu {} }
+    let start = n-1
+    while start > 0 && n-start < 110 && !rows[start].trim().starts_with(">_ Session status") { start -= 1 }
+    let header = ctl_words(rows[start])
+    if header != ">_ Session status" && !header.starts_with(">_ Session status v") { return ControlMenu {} }
+    let body: Vec<str> = []
+    for i in start+1..n-1 {
+        if rows[i] != "" { body.push(rows[i].trim()) }
+    }
+    if body.len() < 2 || ctl_words(body[0]) != "Overview Configuration Session" { return ControlMenu {} }
+    ControlMenu { view:Picker { kind:"status", title:"Status", note:redact(std.text.join(body.slice(1,body.len()),"\n")) } }
+}

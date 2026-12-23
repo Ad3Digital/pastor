@@ -1,0 +1,108 @@
+namespace pastor
+
+fn share_percent(n: i64) -> str {
+    if n < 0 || n > 100 { "—" } else { "$n%" }
+}
+
+fn clock_label(ms: u64, now: u64, offset: i64, include_day: bool) -> str {
+    if ms == 0 || ms > 8_800_000_000_000 || offset < -1440 || offset > 1440 { return "" }
+    let local = ms.to_i64()+offset*60000
+    if local < 0 { return "" }
+    let iso = std.time.format_rfc3339(std.time.Timestamp {ns:local*1_000_000})
+    if iso.len() < 16 { return "" }
+    let hour = iso[11..16].clone()
+    if !include_day || (now <= 8_800_000_000_000 && (now.to_i64()+offset*60000)/86400000 == local/86400000) { return hour }
+    "${iso[8..10]}/${iso[5..7]} $hour"
+}
+
+fn bubble_clock(raw: str, m: Model) -> str {
+    let .Ok(stamp) = try std.time.parse_rfc3339(raw) else {
+        return clock_label(std.num.parse_u64(raw) ?? 0,m.now,m.offset,true)
+    }
+    if stamp.ns <= 0 { return "" }
+    clock_label((stamp.ns / 1_000_000).to_u64(),m.now,m.offset,true)
+}
+
+fn tokens(n: u64) -> str {
+    if n < 1000 { return "$n" }
+    let unit: u64 = if n < 1_000_000 {1000} else {1_000_000}
+    let suffix = if unit == 1000 {"k"} else {"M"}
+    let whole = n / unit
+    let remainder = (n % unit) / (unit / 10)
+    if remainder == 0 { "$whole$suffix" } else { "$whole,$remainder$suffix" }
+}
+
+fn metric_tenth(x: f64) -> str {
+    if !(x >= 0.0 && x <= 1_000_000_000.0) { return "—" }
+    let n = (x * 10.0 + 0.5).to_u64()
+    if n % 10 == 0 { "${n/10}" } else { "${n/10},${n%10}" }
+}
+
+fn context_info(u: Usage) -> str {
+    let approx = if u.approximate { "≈" } else { "" }
+    if u.capacity > 0 && (u.tokens > 0 || u.percent == 0.0) {
+        return "$approx${tokens(u.tokens)} / ${tokens(u.capacity)}"
+    }
+    if u.percent >= 0.0 { return "${metric_tenth(u.percent)}%" }
+    if u.tokens > 0 { return "$approx${tokens(u.tokens)}" }
+    "—"
+}
+
+fn speed_info(u: Usage) -> str {
+    if u.speed > 0.0 { metric_tenth(u.speed) } else { "—" }
+}
+
+fn budget(m: Model, title: str, level: i64, reset: u64, short: bool) -> str {
+    let share = share_percent(level)
+    let when = clock_label(reset,m.now,m.offset,true)
+    let bar = if short {
+        if level >= 0 && level <= 100 { "<progress value='$level' max=100></progress>" } else { "<i></i>" }
+    } else if when == "" { "<small>↻ —</small>" } else { "<small>↻ $when</small>" }
+    "<span class=limit><span>$title <b>$share</b></span>$bar</span>"
+}
+
+fn stats(m: Model, summary: bool) -> str {
+    let u = m.feed.usage.clone()
+    let brand = ""
+    if summary {
+        u = Usage {}
+        let found = false
+        for ch in m.inbox.channels {
+            if ch.agent == "shell" { continue }
+            if !found || ch.usage.sampled > u.sampled {
+                u = ch.usage.clone()
+                brand = logo(ch.agent)
+                found = true
+            }
+        }
+    }
+    let left = budget(m,"5 h",u.five,u.reset_five,summary)
+    let week = budget(m,"Semana",u.weekly,u.reset_week,summary)
+    let speed = speed_info(u)
+    let label = if summary { "summary meters" } else { "metrics meters" }
+    let right = if summary { "<span class=rate>${icon("meter")} $speed tok/s</span>" }
+        else { "<span class='limit window'>Contexto<b>${context_info(u)}</b></span><span class='limit rate'>tok/s<b>$speed</b></span>" }
+    button("usage","","Ver uso e limites","$brand$left$week$right",label)
+}
+
+fn usage_card(m: Model) -> str {
+    let list = ""
+    let seen = 0u64
+    for ch in m.inbox.channels {
+        if (m.screen == "chat" && m.id != ch.id) || ch.agent == "shell" { continue }
+        if seen >= 120 { break }
+        seen += 1
+        if m.id==ch.id && m.feed.key==ch.key { usage_item(mut list,m,ch,m.feed.usage) }
+        else { usage_item(mut list,m,ch,ch.usage) }
+    }
+    if seen == 0 { return empty_note("Sem dados de uso","Abra uma conversa de agente para acompanhar os limites.","meter") }
+    "<p class=explain>Os percentuais de 5 h e semana mostram o saldo livre. ↻ indica o horário de renovação. Valores indisponíveis aparecem como —.</p>$list"
+}
+
+fn usage_item(mut list: str, m: Model, ch: Channel, u: Usage) {
+    let model = if u.model == "" { harness_name(ch.agent) } else { u.model.clone() }
+    let effort = if u.effort == "" { "" } else { " · ${html(u.effort)}" }
+    list.push("<article class=usage-card><div class=heading>${logo(ch.agent)}<div><b>${html(model)}$effort</b><small>${html(channel_name(m,ch))}</small></div></div>")
+    list.push("<div class=allowance>${budget(m,"5 h",u.five,u.reset_five,false)}${budget(m,"Semanal",u.weekly,u.reset_week,false)}</div>")
+    list.push("<dl><dt>Contexto usado / total</dt><dd>${context_info(u)}</dd><dt>Tokens por segundo</dt><dd>${speed_info(u)}</dd></dl></article>")
+}

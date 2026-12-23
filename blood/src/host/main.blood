@@ -1,0 +1,69 @@
+namespace pastor
+
+fn local_admin(args: Vec<str>) -> u8
+    needs { std.sys.Env, std.sys.Clock, std.sys.Fs, SystemCrypto, std.sys.Stdio, std.os.Libc } {
+    let root = state_root()
+    if !private_root(root) { std.sys.Stdio.eprintln("O diretório de estado deve ser privado (0700)."); return 2 }
+    let .Ok(lock) = try std.os.lock_file_blocking("$root/.pairing.lock") else { return 1 }
+    defer std.sys.Fs.close_quiet(move lock)
+    let now = wall_ms()
+    if args[0] == "pair" {
+        let days = if args.len() == 1 { 0u64 } else { std.num.parse_u64(args[1]) ?? 4000 }
+        if days > 3650 || args.len() > 2 { return 2 }
+        let code = begin_pair(root, now, days * 86_400_000)
+        if code == "" { std.sys.Stdio.eprintln("Não foi possível gerar o código."); return 1 }
+        if (try std.sys.Stdio.write_out("${code[0..4]}-${code[4..]}\n")).is_err() { return 1 }
+        std.sys.Stdio.eprintln("Use em até 10 minutos. O código só funciona uma vez.")
+        return 0
+    }
+    if args[0] == "devices" {
+        let .Some(reg) = read_registry(root) else { return 1 }
+        let out = std.json.encode(public_list(reg, "", now))
+        if (try std.sys.Stdio.write_out("$out\n")).is_err() { return 1 }
+        return 0
+    }
+    if args[0] == "revoke" && args.len() == 2 {
+        if revoke(root, args[1]) { return 0 }
+        return 1
+    }
+    std.sys.Stdio.eprintln("pastor serve | pair [dias] | devices | revoke NOME")
+    if args[0] == "--help" { 0 } else { 2 }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if !args.is_empty() && args[0] != "serve" { provide { std.os.Libc, SystemCrypto } { return local_admin(args) } }
+        let port = std.num.parse_u64(std.sys.Env.var("PASTOR_PORT") ?? "18797") ?? 0
+        if port < 1024 || port > 65535 { return 2 }
+        let .Some(config) = provide { std.os.Libc } { configuration(port.to_u16()) } else {
+            std.sys.Stdio.eprintln("Confere o endereço, a política e o diretório de estado (0700).")
+            return 2
+        }
+        let shared = std.sync.Shared.new_mutex<Calls>(Calls {})
+        defer std.sync.Shared.release_mutex<Calls>(move shared)
+        let voice = config.voice
+        let voice_path = std.sys.Env.var("CODEX_HOME") ?? "${env("HOME")}/.codex"
+        provide { std.tasks.PoolTasks } {
+            scope {
+                let worker: std.tasks.Task<(),std.tasks.NoError> = fork {
+                    if voice { phone_worker(shared, voice_path) }
+                }
+                let exit = 0u8
+                provide { std.os.Libc, SystemCrypto, Fido, HcSqlite, LogSqlite } {
+                provide { LocalSockets } {
+                    provide { PastorApi(move config, shared) } {
+                        if (try serve(port.to_u16())).is_err() {
+                            std.sys.Stdio.eprintln("Servidor indisponível. Confira a porta.")
+                            exit = 1
+                        }
+                    }
+                }
+                }
+                std.sync.Shared.with_mutex<Calls,()>(shared, |mut state: Calls| { state.stopped = true })
+                let _ = std.tasks.Task.join<(),std.tasks.NoError>(move worker)
+                exit
+            }
+        }
+    }
+}

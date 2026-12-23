@@ -1,0 +1,168 @@
+/// A viewport is only a temporary excerpt. It never establishes a
+/// session id, a page cursor, a title, a timestamp or permission to write.
+namespace pastor
+
+// Rendered grids need no cursor motions or OSC payloads. Accept ordinary
+// SGR formatting but never the conceal attribute (including e.g. 0;08).
+priv fn log_viewport(grid: str) -> bool {
+    if grid.len() > 1_048_576 { return false }
+    let i = 0u64
+    let runs = 0u64
+    while i < grid.len() {
+        let c = grid.byte(i)
+        i += 1
+        if c == 194 && i < grid.len() && grid.byte(i) >= 128 && grid.byte(i) <= 159 { return false }
+        if c == 10 || c >= 32 { continue }
+        if c != 27 || i >= grid.len() || grid.byte(i) != 91 { return false }
+        runs += 1
+        if runs > 8192 { return false }
+        i += 1
+        let start = i
+        while i < grid.len() && (std.text.is_ascii_digit(grid.byte(i)) || grid.byte(i) == 59) { i += 1 }
+        if i >= grid.len() || grid.byte(i) != 109 || i-start > 128 { return false }
+        let args = grid[start..i].clone().split(";")
+        let j = 0u64
+        while j < args.len() {
+            let code = if args[j] == "" { 0u64 } else { std.num.parse_u64(args[j]) ?? 8 }
+            if code == 8 { return false }
+            if code == 38 || code == 48 || code == 58 {
+                if j+1 >= args.len() { return false }
+                if args[j+1] == "2" { j += 4 }
+                else if args[j+1] == "5" { j += 2 }
+                else { return false }
+                if j >= args.len() { return false }
+            }
+            j += 1
+        }
+        i += 1
+    }
+    true
+}
+
+priv fn log_thinking(lower: str) -> bool {
+    for label in ["thinking","thought","analysis","reasoning","raciocínio","raciocinio","pensando","análise interna",
+                  "<think","<private","<analysis","<reasoning","private:","interno:"] {
+        if lower.contains(label) { return true }
+    }
+    false
+}
+
+// Avoid tool headings, command lines, numbered options and sensitive
+// content. In particular, don't clip a credential before inspecting it.
+priv fn log_visible(mut h: History, role: str, value: str) -> bool {
+    let s = value.trim()
+    if s == "" || s.len() > 2048 || ctl_unsafe(s) { return false }
+    if s.byte(0) < 128 && !std.text.is_ascii_alpha(s.byte(0)) { return false }
+    let lower = std.text.lower(s)
+    if !log_public_line(s,lower) || log_thinking(lower) { return false }
+    for token in ["<",">","=","$$","|","\x60","\\","┃","│","▣","△","─","[","]"," · ","ctrl+",
+                  "esc ","shift+","token","passwd","authorization","bearer","api-key","key:","chave:","chave privada",
+                  "private","system:","developer:","tool:","shell:","request user input"] {
+        if lower.contains(token) { return false }
+    }
+    for word in std.text.split_whitespace(s) {
+        if word.len() > 40 { return false }
+    }
+    for prefix in ["ran ","running ","explored","called ","calling ","edited ","added ","deleted ","searched ",
+                   "reading ","read ","writing ","updated plan","working","waiting ","queued ","messages to ",
+                   "deferred ","ask codex ","ask anything","main","bash","shell","edit(","write(","glob(","grep(",
+                   "tool ","plan(","task(","webfetch(","search(","fetch(","apply_patch","exec_command",
+                   "sudo ","export ","echo ","cat ","ls ","cd ","curl ","git ","npm ","python","node ","sh ",
+                   "select model","switch model","choose ","allow ","permission required","approve ","yes,","no,"] {
+        if lower.starts_with(prefix) { return false }
+    }
+    if h.events.len() == 32 && (try h.events.remove(0)).is_err() { return false }
+    h.events.push(Event {role:role.clone(), text:s.clone(), ts:""})
+    true
+}
+
+// The active composer has already been checked by ctl_prompt. Walk back
+// from that anchor, never forward from a transcript prompt or a draft.
+priv fn log_speakers(mut h: History, family: str, rows: Vec<str>) {
+    let n = rows.len()
+    if family == "codex" {
+        if n > 0 && (rows[n-1].contains("? for shortcuts") || rows[n-1].contains("← for agents")) { n -= 1 }
+        while n > 0 && rows[n-1] != "›" && !rows[n-1].starts_with("› ") { n -= 1 }
+        if n == 0 { return }
+        n -= 1
+    } else {
+        while n > 0 && !ctl_rule(rows[n-1]) { n -= 1 }
+        if n < 3 { return }
+        n -= 3
+    }
+    let lead = match family { "agy" => "> ", "claude" => "❯ ", _ => "› " }
+    let blocked = false
+    for i in 0..n {
+        let row = rows[i].replace(" "," ")
+        if row.starts_with(lead) {
+            blocked = !log_visible(mut h,"user",row[lead.len()..])
+            continue
+        }
+        if log_thinking(std.text.lower(row)) { blocked = true; continue }
+        // Codex prints an explicit separator between a completed run of
+        // tool calls and the agent's next public answer.
+        if family == "codex" && row.starts_with("─ Worked for ") && row.ends_with("─") {
+            blocked = false
+            continue
+        }
+        let reply = match family {
+            "agy" => row.starts_with("✦ ") || row.starts_with("● ") || row.starts_with("• ")
+            "claude" => row.starts_with("● ") || row.starts_with("⏺ ")
+            _ => row.starts_with("• ")
+        }
+        if reply && !blocked {
+            // Each allowed reply marker is one three-byte glyph and a space.
+            blocked = !log_visible(mut h,"assistant",row[4..])
+        }
+    }
+}
+
+// OpenCode's transcript and composer both use a left bar. The model
+// row and the bottom rule belong to the last continuous bar run. Crop
+// earlier lines at that rule's width so no sidebar text enters a turn.
+priv fn log_code_speakers(mut h: History, rows: Vec<str>) {
+    let rule = rows.len()
+    while rule > 0 && !rows[rule-1].trim().starts_with("╹▀▀▀▀") { rule -= 1 }
+    if rule == 0 { return }
+    rule -= 1
+    let margin = rows[rule].split("╹")[0]
+    let left = std.text.str_width(margin)
+    let right = std.text.str_width(rows[rule])
+    let top = rule
+    while top > 0 && ctl_crop(rows[top-1],left,right).starts_with("┃") { top -= 1 }
+    let waiting = false
+    let gap = false
+    for i in 0..top {
+        let raw = rows[i]
+        let s = ctl_crop(raw,left,right)
+        if s == "" { gap = true; continue }
+        if s == "┃" { continue }
+        let question = gap && raw.starts_with("${margin}┃  ")
+        let answer = waiting && gap && raw.starts_with("${margin}   ") && !raw.starts_with("${margin}    ")
+        gap = false
+        waiting = false
+        if std.text.str_width(raw) > right && ctl_crop(raw,right-1,right) != "" { continue }
+        if question && s.starts_with("┃  ") { waiting = log_visible(mut h,"user",s[5..]) }
+        else if answer { let _ = log_visible(mut h,"assistant",s) }
+    }
+}
+
+fn log_preview(p: Pane, grid: str) -> History {
+    let h = History {notice:LOG_UNAVAILABLE}
+    if p.id == "" || p.session != "" { return h }
+    let family = match p.agent {
+        "antigravity" | "agy" => "agy"
+        "codex" | "claude" | "opencode" => p.agent.clone()
+        _ => return h
+    }
+    if !log_viewport(grid) { return h }
+    let rows = ctl_rows(grid)
+    for line in rows {
+        if line.contains("-----BEGIN ") || line.contains("-----END ") { return h }
+    }
+    if !ctl_prompt(family,rows,grid).ready || picker(family,grid).kind != "" { return h }
+    if family == "opencode" { log_code_speakers(mut h,rows) }
+    else { log_speakers(mut h,family,rows) }
+    if !h.events.is_empty() { h.notice = "Trecho visível da conversa. O histórico completo ainda não foi confirmado." }
+    h
+}
