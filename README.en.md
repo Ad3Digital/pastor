@@ -1,14 +1,28 @@
-# Pastor Blood
+# Pastor
 
 [Português (Brasil)](README.md) · **English** · [Install Blood](blood/docs/INSTALLATION.md) · [Classic Pastor](#classic-pastor)
 
-**Ask one agent to build. Ask another to review. Follow both from your phone.**
+**One agent builds. Another reviews. You decide.**
 
-Pastor puts the conversations running on your computer in one inbox. Open a chat in OpenCode,
-check the files it changed and ask Codex for a second opinion. You pick the destination and
-review the text before sending it. Each conversation keeps its own draft.
+**Pastor** is a system for orchestrating AI agents, developed by **AD3 Digital**.
+Follow OpenCode, Codex and Antigravity in one inbox on your phone or desktop.
+Choose a model for each agent and switch between your computers.
 
 ![Pastor Blood shows an Antigravity chat and the choice of a worker and reviewer. The phones show sample data in Portuguese.](assets/pastor-blood.png)
+
+## Pastor Blood
+
+We're rewriting Pastor in [Blood](https://blood-lang.org/) and redesigning how people work
+with multiple agents. The new edition already has its own [server and CLI](blood/src/host),
+[mobile interface compiled to WebAssembly](blood/src/mobile) and
+[Linux window built with Blood Native UI](blood/src/desktop).
+
+Say search stops working in your app. Ask OpenCode to fix it, check the files it changed,
+then tap **Revisar com outro agente** (Review with another agent). Choose Codex,
+read the request quoting the latest reply and tap **Inserir no rascunho** (Insert into draft).
+You decide when to send it. The full history stays in the original conversation.
+
+[Explore Pastor Blood](blood/README.en.md) · [Choose an edition](#choose-an-edition) · [See the architecture](ARCHITECTURE.md)
 
 ## What you can do
 
@@ -26,7 +40,7 @@ review the text before sending it. Each conversation keeps its own draft.
 - **Move between phone and desktop.** Attach files, inspect changes and, with a compatible
   account, talk to Codex through the phone's microphone. The Linux window uses Blood Native UI.
 
-[User guide](blood/README.en.md) · [Profiles](blood/docs/INSTALLATION.md#choose-a-worker-reviewer-and-station) · [Voice](blood/docs/INSTALLATION.md#voice) · [Server source](blood/src/host) · [Mobile source](blood/src/mobile)
+[Set up profiles and stations](blood/docs/INSTALLATION.md#choose-a-worker-reviewer-and-station) · [Use voice](blood/docs/INSTALLATION.md#voice)
 
 ## How fast does a chat open?
 
@@ -64,9 +78,9 @@ second measurement using the build published here (`blood-36055ad84fad`).
 | Open Blood on my phone over a private network | [Connect through Tailscale](blood/docs/INSTALLATION.md#access-through-tailscale) |
 | Keep the stable installers and updater | [Classic Pastor](#classic-pastor) |
 
-Blood is an **opt-in preview** on `main`. The server and CLI are native Blood executables.
-The browser runs Blood compiled to WebAssembly with HTML, CSS and JavaScript for platform
-access. This edition runs without React or Bun. The in-app labels are in Brazilian Portuguese.
+Pastor Blood is an **opt-in preview** on `main`. It runs without React or Bun. The browser
+uses HTML, CSS and JavaScript to connect WebAssembly to device features. The interface is in
+Brazilian Portuguese.
 
 > [!IMPORTANT]
 > [Blood](https://blood-lang.org/) is in early pre-alpha. Start with a test project on a
@@ -95,7 +109,9 @@ The existing installers follow the latest stable release. Use the
 for Linux, Windows and other installation options. The stable CLI is `pastor`.
 Each address has its own pairing. Follow the command shown on that address.
 
-[Documentation](docs/) · [Changelog](CHANGELOG.md) · [License](LICENSE) · [Trademarks](TRADEMARKS.md)
+## Origins and credits
 
-Pastor is an independent fork of [ColliePWA](https://github.com/AltanS/collie) by Altan Sarisin,
-maintained by AD3 Digital under the MIT license.
+Pastor began as a fork of [ColliePWA](https://github.com/AltanS/collie), created by Altan Sarisin.
+AD3 Digital develops Pastor independently, with its own design, architecture and roadmap.
+
+[Documentation](docs/) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE) · [Trademarks](TRADEMARKS.md)

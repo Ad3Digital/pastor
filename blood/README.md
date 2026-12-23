@@ -2,12 +2,18 @@
 
 **Português (Brasil)** · [English](README.en.md) · [Instalação](docs/INSTALACAO.md) · [Testes](docs/VALIDACAO.md)
 
+O **Pastor Blood** é a nova edição do sistema de orquestração de agentes de IA da **AD3 Digital**.
+Reúna as conversas do Herdr, escolha um agente para executar a tarefa e peça a outro que revise
+a resposta. Você confere o que cada um recebe antes de enviar.
+
+Estamos reescrevendo o Pastor em Blood. O servidor e a janela Linux já rodam como executáveis
+nativos. As duas telas de navegador usam Blood compilado para WebAssembly. Esta edição tem
+instalação e diretório de dados próprios.
+
 > [!IMPORTANT]
 > Esta prévia para Linux x86-64 e Herdr Core usa [Blood](https://blood-lang.org/) em pré-alfa.
 > Comece em um projeto de teste. Quem já tem o endereço privado da turma pode ir direto ao
 > [guia do celular](docs/INSTALACAO.md#iphone-e-estações-privadas).
-
-O Pastor reúne conversas do Herdr em uma caixa de entrada. Abra pelo celular, confira o que o agente fez e prepare o próximo pedido. O servidor e o aplicativo Linux são executáveis Blood. As duas telas para navegador usam Blood compilado para WebAssembly. Esta versão tem diretório e instalação próprios.
 
 ## No celular
 

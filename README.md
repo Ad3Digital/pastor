@@ -1,14 +1,28 @@
-# Pastor Blood
+# Pastor
 
 **Português (Brasil)** · [English](README.en.md) · [Instalação do Blood](blood/docs/INSTALACAO.md) · [Pastor clássico](#pastor-clássico)
 
-**Um agente implementa. Outro revisa. Você acompanha pelo celular.**
+**Um agente implementa. Outro revisa. Você decide.**
 
-O Pastor reúne as conversas dos agentes que rodam no seu computador. Abra uma conversa no
-OpenCode, confira os arquivos alterados e peça ao Codex uma segunda opinião. Antes de enviar,
-você vê o texto e escolhe o destino. Os rascunhos ficam separados por conversa.
+O **Pastor** é um sistema de orquestração de agentes de IA desenvolvido pela **AD3 Digital**.
+Pelo celular ou pelo desktop, você acompanha o OpenCode, o Codex e o Antigravity em uma
+só caixa de entrada. Escolha o modelo de cada agente e alterne entre seus computadores.
 
 ![Pastor Blood em vermelho com uma conversa do Antigravity e a escolha de executor e revisor no celular. Dados de exemplo.](assets/pastor-blood.png)
+
+## Pastor Blood
+
+Estamos reescrevendo o Pastor em [Blood](https://blood-lang.org/) e redesenhando a forma
+de trabalhar com vários agentes. A nova edição já tem [servidor e linha de comando](blood/src/host)
+próprios, [interface móvel em WebAssembly](blood/src/mobile) e uma
+[janela Linux com Blood Native UI](blood/src/desktop).
+
+Imagine que a busca do seu app parou de funcionar. Você pede ao OpenCode que corrija o problema,
+confere os arquivos alterados e toca em **Revisar com outro agente**. Escolha o Codex,
+leia o pedido com a resposta mais recente e toque em **Inserir no rascunho**. Você decide
+quando enviar. O histórico completo fica na conversa de origem.
+
+[Conheça o Pastor Blood](blood/README.md) · [Escolha sua edição](#qual-versão-instalar) · [Veja a arquitetura](ARCHITECTURE.md)
 
 ## O que muda no dia a dia
 
@@ -27,7 +41,7 @@ você vê o texto e escolhe o destino. Os rascunhos ficam separados por conversa
 - **Use o celular ou a janela Linux.** Abra anexos, confira mudanças e, com uma conta compatível,
   fale com o Codex pelo microfone do celular. A janela Linux usa Blood Native UI.
 
-[Guia de uso](blood/README.md) · [Perfis](blood/docs/INSTALACAO.md#escolher-executor-revisor-e-estação) · [Voz](blood/docs/INSTALACAO.md#voz) · [Código do servidor](blood/src/host) · [Código da interface](blood/src/mobile)
+[Configurar perfis e estações](blood/docs/INSTALACAO.md#escolher-executor-revisor-e-estação) · [Usar a voz](blood/docs/INSTALACAO.md#voz)
 
 ## Quanto tempo leva para abrir uma conversa?
 
@@ -65,9 +79,9 @@ A tabela acima mostra a repetição com a compilação desta publicação (`bloo
 | Abrir o Blood no celular pela rede privada | [Conectar pelo Tailscale](blood/docs/INSTALACAO.md#acesso-pelo-tailscale) |
 | Usar os instaladores e o atualizador da versão estável | [Windows](#instalar-no-windows) ou [Linux](#instalar-no-linux) |
 
-O Blood está na `main` como **prévia opcional**. O servidor e a linha de comando são
-executáveis Blood. O navegador roda Blood em WebAssembly, com HTML, CSS e JavaScript para
-acessar os recursos do aparelho. Essa edição dispensa React e Bun. A interface está em português.
+O Pastor Blood está na `main` como **prévia opcional**. Ele roda sem React ou Bun.
+O navegador usa HTML, CSS e JavaScript para conectar o WebAssembly aos recursos do aparelho.
+A interface está em português.
 
 > [!IMPORTANT]
 > [Blood](https://blood-lang.org/) está em pré-alfa. Comece com um projeto de teste, em uma
@@ -93,39 +107,28 @@ Se a turma já recebeu um endereço privado, use o [guia do celular](blood/docs/
 
 ## Pastor clássico
 
-Os instaladores desta seção acompanham a versão estável. Se você usa duas instalações no mesmo
-PC, cada endereço tem seu próprio pareamento. Use o comando que aparece no celular, `pastor pair`
-no principal ou `pastor-next pair` na prévia clássica separada.
+Esta é a edição estável para quem usa o comando `pastor`. Com o [Tailscale](https://tailscale.com),
+você acompanha os agentes do computador pelo celular e responde a eles de onde estiver.
+Se você mantém duas instalações, cada endereço tem seu próprio pareamento. Use o comando
+indicado na tela, `pastor pair` no principal ou `pastor-next pair` na prévia clássica separada.
 
 <p align="center">
-  <img src="assets/social-card.png" alt="O cajado do Pastor ao lado do nome Pastor e da frase: seus agentes de IA, no seu celular." width="640">
+  <img src="assets/social-card.png" alt="Pastor clássico, edição da AD3 Digital com o cajado azul." width="640">
 </p>
 
-O Pastor coloca no seu celular os agentes de IA que estão rodando no seu computador (Claude Code,
-Codex, OpenCode, pi, omp). Você vê qual agente está esperando por você, lê o que ele escreveu e
-responde pelo teclado do celular, de qualquer lugar, pelo [Tailscale](https://tailscale.com).
-Os agentes rodam dentro do [Herdr](https://herdr.dev).
-
-> **Note.** O Pastor é um fork do [ColliePWA](https://github.com/AltanS/collie), de Altan Sarisin,
-> licenciado em MIT. Não é um projeto oficial do ColliePWA. O nome e o logo do ColliePWA pertencem
-> ao autor original; por isso este fork tem nome e cajado próprios. Mantido pela AD3 Digital.
-
-## O que muda em relação ao ColliePWA
-
-Esta é a linha 1.21 do ColliePWA, a última em que o acesso pelo Tailscale funcionava sem pedir login
-a toda hora, com estes acréscimos:
+### Recursos da edição clássica
 
 - **Pareamento por passkey.** Um aparelho já pareado registra uma passkey e depois entra sozinho,
   sem digitar código de novo.
 - **Ligação ao vivo com o Codex e o OMP.** Você fala no celular, o agente trabalha no PC e a
   resposta volta falada. Veja [Ligação ao vivo](#ligação-ao-vivo-fale-com-o-codex-pelo-celular).
-- **Nome, ícone e textos do Pastor.** O atualizador busca as versões deste repositório.
+- **Atualização pelo aplicativo.** O atualizador acompanha as versões estáveis deste repositório.
 - **Funciona com o Herdr app.** O Pastor mostra no celular os terminais do Herdr app, no Windows
   e no Linux, sem precisar do Herdr de terminal.
 - **Em português do Brasil.** O app segue o idioma do celular, e o instalador e os comandos do
   dia a dia (`start`, `status`, `pair`, `update`) falam português no terminal.
 
-## Compilar a prévia
+### Compilar a prévia clássica
 
 `VITE_PASTOR_BUNDLED_LOCALE=pt bun run build` inclui o português na abertura. Os outros
 idiomas são baixados quando usados. Sem essa variável, o idioma incluído é o inglês.
@@ -229,8 +232,7 @@ herdr plugin install Ad3Digital/pastor
 herdr plugin action invoke start --plugin ad3.pastor
 ```
 
-No macOS não há binário pronto neste fork: instale como plugin do Herdr (acima). Mais opções em
-[docs/install.md](docs/install.md).
+No macOS, instale o Pastor como plugin do Herdr seguindo os comandos acima. O [guia de instalação](docs/install.md) apresenta as outras opções.
 
 ## Usar pelo celular
 
@@ -349,6 +351,12 @@ pastor uninstall
 A documentação técnica, em inglês, está em [docs/](docs/): instalação, Windows, segurança,
 configuração e solução de problemas.
 
+## Origem e créditos
+
+O Pastor começou como um fork do [ColliePWA](https://github.com/AltanS/collie), criado por
+Altan Sarisin. A AD3 Digital conduz o desenvolvimento do Pastor de forma independente,
+com design, arquitetura e planos de evolução próprios.
+
 ## Licença
 
-MIT. Veja [LICENSE](LICENSE) e [TRADEMARKS.md](TRADEMARKS.md).
+[Licença MIT](LICENSE) · [Marcas](TRADEMARKS.md) · [Histórico de versões](CHANGELOG.md)

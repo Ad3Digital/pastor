@@ -2,11 +2,13 @@
 
 [Português (Brasil)](README.md) · **English** · [Installation](docs/INSTALLATION.md) · [Tests](docs/VALIDATION.md)
 
-Pastor puts your Herdr conversations in one inbox. Check what an agent did, look at changes
-and prepare your next message from your phone. You can ask another agent to review the result.
-The server and Linux app are native Blood programs. Both browser views use Blood compiled to
-WebAssembly. The current interface is in Brazilian Portuguese. The steps below use the exact
-labels you will see.
+**Pastor Blood** is the new edition of **AD3 Digital**'s system for orchestrating AI agents.
+Bring your Herdr conversations together, choose one agent to work on a task and ask another
+to review the answer. Check what each agent will receive before you send it.
+
+We're rewriting Pastor in Blood. The server and Linux window already run as native executables.
+Both browser views use Blood compiled to WebAssembly. This edition has its own installation
+and data directory. The steps below use the Brazilian Portuguese labels shown in the app.
 
 > [!IMPORTANT]
 > This Linux x86-64 preview uses [Blood](https://blood-lang.org/) in early pre-alpha.

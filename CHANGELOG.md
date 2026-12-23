@@ -1,9 +1,9 @@
 # Changelog
 
-This file tracks all notable changes to Pastor, ordered newest version first. Pastor is a fork of
-[ColliePWA](https://github.com/AltanS/collie) by Altan Sarisin: every section from 1.21.1 down is
-ColliePWA's own history, kept as it was written, with its links to the upstream repository. The
-project follows [Semantic Versioning](https://semver.org/). A version's changes are grouped under
+This file tracks notable changes to Pastor, newest first. AD3 Digital develops Pastor
+independently. The project began as a fork of [ColliePWA](https://github.com/AltanS/collie)
+by Altan Sarisin. Entries for 1.21.1 and earlier preserve that project's history and links.
+Pastor follows [Semantic Versioning](https://semver.org/). A version's changes are grouped under
 `### Added`, `### Changed`, `### Fixed`, `### Packaging` and `### Docs`, in that order and only
 where there is content, and every bullet opens with a short bold lead sentence, which is the line
 the GitHub Release page prints. The newest numbered `## [x.y.z]` heading **must** match the
@@ -54,6 +54,7 @@ install. Check the result with `pastor version`. The phone app updates itself wi
 ### Docs
 
 - **The Windows install teaches Tailscale and both kinds of Herdr.** The installer's last steps point at the README without a step number, and the README now installs Tailscale with winget, then offers the Herdr app or Herdr in a terminal for a slow PC.
+- **The guides show how to work across agents.** The Portuguese and English introductions walk through a handoff from OpenCode to Codex and explain which parts of Pastor have moved to Blood.
 
 ## [1.25.0] - 2026-11-27
 

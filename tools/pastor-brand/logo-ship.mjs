@@ -1,4 +1,4 @@
-// Rebuild the AD3 fork's logo with "bun tools/pastor-brand/logo-ship.mjs".
+// Rebuild the classic Pastor logo with "bun tools/pastor-brand/logo-ship.mjs".
 // Only a designer changing the art needs librsvg, ImageMagick 7 and Noto Sans.
 // The app, installers and CI use the checked-in outputs.
 import { execFileSync } from "node:child_process";
@@ -152,8 +152,8 @@ const cover = svg(`
   <g transform="translate(84 130) scale(5.9)">${mark(dark)}</g>
   <g font-family="Noto Sans, sans-serif">
     <text x="540" y="318" font-size="146" font-weight="bold" letter-spacing="-8" fill="#f5f8ff">Pastor</text>
-    <text x="547" y="390" font-size="36" letter-spacing="-1" fill="#c9dcff">Seus agentes de IA, no seu celular</text>
-    <text x="550" y="473" font-size="22" fill="#90acdb">Baseado no ColliePWA · AD3 Digital</text>
+    <text x="547" y="390" font-size="36" letter-spacing="-1" fill="#c9dcff">Seus agentes de IA no celular</text>
+    <text x="550" y="473" font-size="22" fill="#90acdb">Edição clássica · AD3 Digital</text>
   </g>`, "0 0 1280 640");
 
 shipIcons();

@@ -1,4 +1,25 @@
-# Architecture — Pastor (a phone web UI for a terminal multiplexer, over Tailscale)
+# Pastor architecture
+
+Pastor coordinates coding agents across models and computers. The user selects the station
+and the program, inspects the work and decides what to send to a second agent for review.
+
+## Pastor Blood
+
+The [Blood edition](blood/README.en.md) has its own server, CLI, state and user interfaces.
+The [native Linux host](blood/src/host) connects to Herdr Core and reads local session history.
+[Shared Blood code](blood/src/client) manages conversation state, drafts, model selection
+and handoffs. A review starts with the latest visible reply, a destination and a draft.
+The user checks the request and sends it explicitly.
+
+The [mobile client](blood/src/mobile) runs in WebAssembly and produces semantic markup.
+The [desktop window](blood/src/desktop) uses Blood Native UI. The optional
+[browser window](blood/src/surface) reuses the desktop views. Browser adapters handle
+platform features including text input, audio and passkeys.
+See [the component map](blood/README.en.md#what-runs-where) for the boundaries.
+
+## Classic Pastor
+
+The rest of this document covers the stable edition and its terminal multiplexer bridge.
 
 > **Why Pastor is shaped the way it is.** The deployment model, the interaction loop, and especially
 > the security posture — the reasoning the code can't state itself. This describes what is built; a
